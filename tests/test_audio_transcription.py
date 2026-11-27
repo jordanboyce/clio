@@ -58,6 +58,97 @@ def test_video_upload_is_transcribed_with_timestamps(tmp_path, monkeypatch):
     assert result.page_texts == {1: "[00:05] Launch moves to March.", 2: "[04:10] Two more engineers."}
 
 
+def _loaded_transcriber(monkeypatch, audio, hear):
+    """A transcriber whose recording is ``audio`` and whose model is ``hear(piece, language)``.
+
+    ``hear`` returns ``(language, [(start, end, text)])`` for the piece it is given.
+    """
+    calls = []
+
+    def transcribe(piece, language=None, vad_filter=True, beam_size=5):
+        calls.append({"samples": len(piece), "language": language})
+        detected, found = hear(piece, language)
+        segments = (SimpleNamespace(start=start, end=end, text=text) for start, end, text in found)
+        return segments, SimpleNamespace(language=detected, duration=len(piece) / 16000)
+
+    transcriber = audio_transcriber.AudioTranscriber()
+    transcriber._model = SimpleNamespace(transcribe=transcribe)
+    monkeypatch.setattr(transcriber, "_decode", lambda path: audio)
+    return transcriber, calls
+
+
+def _speech_with_pauses(seconds, pause_every, rate=16000):
+    """Noise for speech, with a second of quiet ending every ``pause_every`` seconds."""
+    np = pytest.importorskip("numpy")
+    audio = np.random.default_rng(3).normal(0, 0.2, seconds * rate).astype(np.float32)
+    for at in range(pause_every, seconds, pause_every):
+        audio[(at - 1) * rate:at * rate] = 0.0
+    return audio
+
+
+def test_a_short_recording_is_transcribed_in_one_go(monkeypatch):
+    audio = _speech_with_pauses(14 * 60, pause_every=7)
+    transcriber, calls = _loaded_transcriber(monkeypatch, audio, lambda piece, language: ("en", [(1.0, 2.0, " Hello. ")]))
+
+    result = transcriber.transcribe(Path("standup.mp3"))
+
+    assert calls == [{"samples": len(audio), "language": None}]
+    assert result.segments == [{"start": 1.0, "end": 2.0, "text": "Hello."}]
+    assert (result.language, result.duration) == ("en", 14 * 60)
+
+
+def test_a_long_recording_goes_to_whisper_in_pieces_and_keeps_its_times(monkeypatch):
+    """An hour handed over whole needs more memory than the audio helper is allowed."""
+    audio = _speech_with_pauses(60 * 60, pause_every=7)
+    transcriber, calls = _loaded_transcriber(
+        monkeypatch, audio, lambda piece, language: ("en", [(5.0, 8.0, "First words."), (30.0, 33.0, "More.")]))
+
+    result = transcriber.transcribe(Path("all-hands.mp4"))
+
+    lengths = [call["samples"] / 16000 for call in calls]
+    assert len(lengths) == 6 and sum(call["samples"] for call in calls) == len(audio)
+    assert all(9.5 * 60 <= seconds <= 10.5 * 60 for seconds in lengths[:-1]) and lengths[-1] <= 15 * 60
+    # Each piece's times are counted from the start of the recording.
+    starts = [seg["start"] for seg in result.segments if seg["text"] == "First words."]
+    offsets = [sum(lengths[:index]) for index in range(len(lengths))]
+    assert starts == pytest.approx([offset + 5.0 for offset in offsets])
+    assert starts == sorted(starts) and result.duration == 60 * 60
+
+
+def test_a_long_recording_is_cut_where_it_is_quiet(monkeypatch):
+    audio = _speech_with_pauses(40 * 60, pause_every=47)
+    transcriber, _ = _loaded_transcriber(monkeypatch, audio, lambda piece, language: ("en", []))
+
+    cuts = [start for start, _ in transcriber._pieces(audio)][1:]
+
+    assert len(cuts) == 3
+    for cut in cuts:
+        second = cut / 16000
+        assert second % 47 >= 46, f"cut at {second:.2f} s is not in a pause"
+
+
+def test_the_language_first_heard_is_kept_for_the_rest_of_the_recording(monkeypatch):
+    audio = _speech_with_pauses(32 * 60, pause_every=7)
+    heard = iter([("en", []), ("de", [(1.0, 2.0, "Guten Tag.")]), ("fr", [(1.0, 2.0, "Weiter.")])])
+    transcriber, calls = _loaded_transcriber(monkeypatch, audio, lambda piece, language: next(heard))
+
+    result = transcriber.transcribe(Path("call.mp3"))
+
+    # The first piece was silence, so it does not decide. The second does.
+    assert [call["language"] for call in calls] == [None, None, "de"]
+    assert result.language == "de"
+
+
+def test_a_language_set_in_the_settings_is_used_for_every_piece(monkeypatch):
+    audio = _speech_with_pauses(22 * 60, pause_every=7)
+    transcriber, calls = _loaded_transcriber(monkeypatch, audio, lambda piece, language: (language, []))
+
+    result = transcriber.transcribe(Path("call.mp3"), language="nl")
+
+    assert [call["language"] for call in calls] == ["nl", "nl"]
+    assert result.language == "nl"
+
+
 def _stand_in_whisper(monkeypatch, baked):
     """A faster_whisper whose local-only lookup finds a model only when `baked`."""
     from huggingface_hub.utils import LocalEntryNotFoundError

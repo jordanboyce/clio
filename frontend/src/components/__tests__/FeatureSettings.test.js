@@ -16,6 +16,7 @@ const FEATURES = ['semantic', 'reranker', 'ocr', 'transcription', 'figures', 'ai
 
 const CONFIG = {
   enable_reranker: null, enable_ocr: false, enable_transcription: true, whisper_model: 'base',
+  enable_screen_text: false,
   extract_figures: true, research_lookup_enabled: true, research_contact_email: '',
   link_indexing_enabled: true, git_allowed_hosts: '', enable_mcp: true, pii_scan_action: 'label',
   ai_provider: 'openai', ai_model: 'gpt-x', ai_base_url: '', ai_provider_label: '', ai_api_key_set: true,
@@ -52,6 +53,15 @@ describe('FeatureSettings', () => {
     await flushPromises()
     expect(http.post).toHaveBeenCalledWith('/api/config', { link_indexing_enabled: false })
     expect(wrapper.emitted('changed')[0]).toEqual(['links'])
+  })
+
+  it('offers reading what video shows on screen under transcription, off until ticked', async () => {
+    const wrapper = await mountSettings()
+    const box = wrapper.get('[data-feature-row="transcription"] [data-testid="feature-screen-text"]')
+    expect(box.element.checked).toBe(false)
+    await box.setValue(true)
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/config', { enable_screen_text: true })
   })
 
   it('Trust no one is one switch; the personal data choice shows only while it is on', async () => {

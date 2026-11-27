@@ -8,7 +8,7 @@ so it is lazy-loaded on first use and kept in-process for subsequent calls.
 """
 
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 import logging
 import threading
 import time
@@ -71,6 +71,19 @@ class AudioTranscriber:
     # A blocked download can take 20 s to give up. A folder of recordings should
     # not pay that for every file.
     RETRY_AFTER_SECONDS = 60.0
+
+    # Whisper works through a recording thirty seconds at a time, but before
+    # the first of them faster-whisper runs voice detection and feature
+    # extraction over everything it is handed: about 70 MB for each minute,
+    # 4.3 GB for an hour, which the audio helper's memory limit refuses. So a
+    # long recording is handed over in pieces of about PIECE_SECONDS, each cut
+    # at the quietest half second within CUT_SEARCH_SECONDS of where it would
+    # fall, and the times are put back afterwards. What is left at the end
+    # goes with the last piece until it is half a piece long, so a recording
+    # under fifteen minutes is transcribed in one go, as before.
+    SAMPLE_RATE = 16000
+    PIECE_SECONDS = 600
+    CUT_SEARCH_SECONDS = 30
 
     def __init__(
         self,
@@ -154,38 +167,75 @@ class AudioTranscriber:
         self._ensure_loaded()
 
         logger.info(f"Transcribing audio: {audio_path.name}")
-        segments_gen, info = self._model.transcribe(
-            str(audio_path),
-            language=language,
-            vad_filter=vad_filter,
-            beam_size=5,
-        )
+        audio = self._decode(audio_path)
+        pieces = self._pieces(audio)
 
         segments: List[Dict] = []
         text_parts: List[str] = []
-        for seg in segments_gen:
-            segments.append(
-                {
-                    "start": seg.start,
-                    "end": seg.end,
-                    "text": seg.text.strip(),
-                }
+        heard = language
+        for start, end in pieces:
+            offset = start / self.SAMPLE_RATE
+            # With no language given, the first piece with speech in it decides
+            # for the rest, as the start of the recording did when it was whole.
+            segments_gen, info = self._model.transcribe(
+                audio[start:end],
+                language=heard,
+                vad_filter=vad_filter,
+                beam_size=5,
             )
-            text_parts.append(seg.text.strip())
+            spoken = False
+            for seg in segments_gen:
+                spoken = True
+                segments.append(
+                    {
+                        "start": seg.start + offset,
+                        "end": seg.end + offset,
+                        "text": seg.text.strip(),
+                    }
+                )
+                text_parts.append(seg.text.strip())
+            if spoken and heard is None:
+                heard = info.language
 
         full_text = "\n".join(t for t in text_parts if t)
+        detected = heard or info.language
+        duration = len(audio) / self.SAMPLE_RATE
 
         logger.info(
             f"Transcribed {audio_path.name}: {len(segments)} segments, "
-            f"{len(full_text)} chars, language={info.language}, duration={info.duration:.1f}s"
+            f"{len(full_text)} chars, language={detected}, duration={duration:.1f}s"
+            + (f", in {len(pieces)} pieces" if len(pieces) > 1 else "")
         )
 
         return TranscriptionResult(
             text=full_text,
             segments=segments,
-            language=info.language,
-            duration=info.duration,
+            language=detected,
+            duration=duration,
         )
+
+    def _decode(self, audio_path: Path):
+        """The sound of a recording as Whisper takes it: mono, 16 kHz, one float per sample."""
+        from faster_whisper.audio import decode_audio
+
+        return decode_audio(str(audio_path), sampling_rate=self.SAMPLE_RATE)
+
+    def _pieces(self, audio) -> List[Tuple[int, int]]:
+        """Where to cut a recording, as ``(first sample, one past the last)`` for each piece."""
+        import numpy as np
+
+        piece = int(self.PIECE_SECONDS * self.SAMPLE_RATE)
+        search = int(self.CUT_SEARCH_SECONDS * self.SAMPLE_RATE)
+        window = max(1, self.SAMPLE_RATE // 2)
+        cuts = [0]
+        while len(audio) - cuts[-1] > piece * 1.5:
+            low = cuts[-1] + piece - search
+            # The quietest half second near the mark, so no word is cut in two.
+            power = np.cumsum(np.square(audio[low:low + 2 * search], dtype=np.float64))
+            energy = power[window:] - power[:-window]
+            cuts.append(low + int(np.argmin(energy)) + window // 2)
+        cuts.append(len(audio))
+        return list(zip(cuts, cuts[1:]))
 
 
 _transcriber_instance: Optional[AudioTranscriber] = None

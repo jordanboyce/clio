@@ -7,7 +7,7 @@ from config import settings
 from services import feature_status as fs
 from services.config_manager import config_manager
 
-FIELDS = ("enable_reranker", "extract_figures", "enable_transcription", "whisper_model",
+FIELDS = ("enable_reranker", "extract_figures", "enable_transcription", "whisper_model", "enable_screen_text",
           "research_lookup_enabled", "research_contact_email", "link_indexing_enabled", "git_allowed_hosts")
 
 

@@ -286,7 +286,7 @@ first three boxes are not true.
 | Semantic + keyword + hybrid search | ✅ | FAISS/BM25, local embeddings |
 | Reranking | ✅ | Automatic: on whenever the baked/pre-seeded model is present (`ENABLE_RERANKER` unset); the default image bakes it, and nothing downloads under `OFFLINE_MODE` |
 | OCR of scanned PDFs | ✅ | Tesseract in the full image, on by default; Docling if baked; vision-LLM OCR only via local Ollama |
-| Transcribing audio and video recordings | ✅ | Local Whisper; the full image includes the `base` model. Speech only: what appears on screen is not read |
+| Transcribing audio and video recordings | ✅ | Local Whisper; the full image includes the `base` model. With `ENABLE_SCREEN_TEXT=true`, what a video shows on screen is read too, by Tesseract in the full image; that downloads nothing |
 | Grounded chat | ✅ | Via local Ollama or self-hosted OpenAI-compatible server |
 | MCP endpoint for internal agents | ✅ | Embedded, in-process |
 | Search on a static website | ✅ | Export it as a whole site (**Include the model**): it carries the model Clio embeds with and transformers.js, so neither the site nor its visitors need Hugging Face or a CDN ([STATIC_SEARCH.md](STATIC_SEARCH.md#a-site-that-carries-its-own-model)) |

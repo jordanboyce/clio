@@ -51,6 +51,8 @@ VALID_CONFIG_FIELDS = {
     # The rest of what the footer reports (Settings → Features), so every
     # feature shown there can be changed without editing the environment.
     "enable_reranker", "extract_figures", "enable_transcription", "whisper_model", "enable_pra",
+    "enable_screen_text",
+    "enable_screen_text",
     "research_lookup_enabled", "research_contact_email",
     "link_indexing_enabled", "git_allowed_hosts",
     # Classification markings (Admin → Policy)
@@ -66,7 +68,7 @@ DATABASE_ONLY_FIELDS = {"data_classifications", "aup_text"}
 # .env and stop the next start.
 BOOLEAN_CONFIG_FIELDS = {
     "extract_figures", "enable_transcription", "research_lookup_enabled", "link_indexing_enabled",
-    "enable_pra",
+    "enable_pra", "enable_screen_text",
 }
 # Whisper models by name. WHISPER_MODEL may also be a folder, but only from the
 # environment: a path typed in a browser would probe the server's disk.
@@ -173,6 +175,7 @@ class ConfigManager:
             "enable_reranker": settings.enable_reranker,
             "extract_figures": settings.extract_figures,
             "enable_transcription": settings.enable_transcription,
+            "enable_screen_text": settings.enable_screen_text,
             # WHISPER_MODEL may be a folder, and this is readable by anyone signed in.
             "whisper_model": Path(settings.whisper_model).name,
             "research_lookup_enabled": settings.research_lookup_enabled,

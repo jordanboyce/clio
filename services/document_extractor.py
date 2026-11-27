@@ -27,6 +27,7 @@ from services.ocr_engine import create_ocr_engine, get_available_engines
 
 # Audio transcription (meeting recordings)
 from services.audio_transcriber import AUDIO_EXTENSIONS
+from services.video_frames import VIDEO_EXTENSIONS
 
 # Text decoding and the standard-library readers for the lighter formats
 from services.format_readers import (
@@ -655,6 +656,9 @@ class DocumentExtractor:
 
         if file_ext in AUDIO_EXTENSIONS:
             result = self._extract_audio(file_path)
+            if result.ocr_pages:
+                # Text read off the screen is as untrusted as text in an image.
+                result.injection_warnings = self._scan_injection(result, file_path)
             self._scan_policy(result, file_path)
             return result
 
@@ -1011,8 +1015,10 @@ class DocumentExtractor:
         logger.warning(f"No OCR engine available or all failed for {pdf_path.name}")
         return None
 
-    def _local_ocr(self, path: Path, pages: Optional[List[int]] = None) -> Dict[int, str]:
-        """Text per page from the first local engine that can read the file.
+    def _local_ocr(self, path: Path, pages: Optional[List[int]] = None,
+                   engine: Optional[str] = None) -> Dict[int, str]:
+        """Text per page from the first local engine that can read the file,
+        or from ``engine`` alone when one is named.
 
         Runs in an OCR helper process (services/extract_sandbox.py, the "ocr"
         kind), so a scan that hangs Docling or Tesseract, or takes all the
@@ -1022,17 +1028,18 @@ class DocumentExtractor:
         from services import extract_sandbox
 
         return extract_sandbox.run(
-            "ocr_local", path, lambda: self._local_ocr_here(path, pages=pages),
-            args={"pages": list(pages) if pages else None}, kind="ocr",
+            "ocr_local", path, lambda: self._local_ocr_here(path, pages=pages, engine=engine),
+            args={"pages": list(pages) if pages else None, "engine": engine}, kind="ocr",
         )
 
-    def _local_ocr_here(self, path: Path, pages: Optional[List[int]] = None) -> Dict[int, str]:
+    def _local_ocr_here(self, path: Path, pages: Optional[List[int]] = None,
+                        engine: Optional[str] = None) -> Dict[int, str]:
         """:meth:`_local_ocr` in this process.
 
         Tries each engine in turn: Docling needs model files a locked-down site
         may not have, and Tesseract can still read the page when it cannot.
         """
-        for name in get_available_engines():
+        for name in ([engine] if engine else get_available_engines()):
             try:
                 engine = create_ocr_engine(engine_name=name, fallback=False)
                 logger.info(f"Running {name} OCR on {path.name}")
@@ -1795,6 +1802,9 @@ class DocumentExtractor:
         Each ~4-minute chunk of the transcript becomes its own "page" so
         retrieval can surface the relevant portion of a long meeting instead
         of returning the entire recording as a single blob.
+
+        With ENABLE_SCREEN_TEXT, what a video showed on screen is read too and
+        put on the page for the time it appeared (:meth:`_screen_text`).
         """
         from config import settings
         from services.audio_transcriber import get_transcriber, format_transcript_with_timestamps
@@ -1824,28 +1834,155 @@ class DocumentExtractor:
             kind="audio",
         )
 
-        if not result.segments:
+        screen: List[Tuple[float, str]] = []
+        if settings.enable_screen_text and audio_path.suffix.lower() in VIDEO_EXTENSIONS:
+            screen = self._screen_text(audio_path)
+
+        if not result.segments and not screen:
             logger.warning(f"No speech detected in {audio_path.name}")
             return ExtractionResult({1: ""}, method="whisper")
 
         # Group segments into ~4-minute pages so long meetings chunk nicely.
+        # What was on screen goes in where it appeared, as a block of its own.
+        # Its time is not at the start of a line, so a transcript export
+        # (services/static_export/transcripts.py) does not take it for speech.
         page_seconds = 240
-        pages: Dict[int, List[str]] = {}
-        for seg in result.segments:
-            page_num = int(seg["start"] // page_seconds) + 1
-            mm = int(seg["start"] // 60)
-            ss = int(seg["start"] % 60)
-            line = f"[{mm:02d}:{ss:02d}] {seg['text']}"
-            pages.setdefault(page_num, []).append(line)
 
-        page_texts = {p: "\n".join(lines) for p, lines in sorted(pages.items())}
+        def stamp(seconds: float) -> str:
+            return f"[{int(seconds // 60):02d}:{int(seconds % 60):02d}]"
+
+        entries = [(seg["start"], 1, f"{stamp(seg['start'])} {seg['text']}") for seg in result.segments]
+        entries += [(start, 0, f"On screen {stamp(start)}:\n{text}") for start, text in screen]
+        pages: Dict[int, str] = {}
+        spoken: Dict[int, bool] = {}
+        for start, is_speech, text in sorted(entries):
+            page_num = int(start // page_seconds) + 1
+            if page_num in pages:
+                text = ("\n" if is_speech and spoken[page_num] else "\n\n") + text
+            pages[page_num] = pages.get(page_num, "") + text
+            spoken[page_num] = bool(is_speech)
+
+        page_texts = dict(sorted(pages.items()))
+        screen_pages = sorted({int(start // page_seconds) + 1 for start, _ in screen})
 
         logger.info(
             f"Transcribed {audio_path.name} into {len(page_texts)} page(s), "
             f"language={result.language}, duration={result.duration:.1f}s"
+            + (f", {len(screen)} picture(s) read from the screen" if screen else "")
         )
 
-        return ExtractionResult(page_texts, method="whisper")
+        return ExtractionResult(page_texts, method="whisper", ocr_pages=screen_pages)
+
+    def _screen_text(self, video_path: Path) -> List[Tuple[float, str]]:
+        """What a video shows on screen: ``(seconds, text)`` for each distinct picture.
+
+        The pictures are found in the audio helper (services/video_frames.py)
+        and each is read once, by the vision model when one is configured and
+        allowed for this source, or else by a local OCR engine
+        (:meth:`_read_frames`).
+
+        Empty, with the reason logged, whenever the screen cannot be read: no
+        vision model and no OCR engine here, a picture PyAV cannot decode, a
+        helper out of time. The speech is indexed either way.
+        """
+        import shutil
+        import tempfile
+
+        from config import settings
+        from services import extract_sandbox, video_frames
+
+        vision = self._get_vision_ocr_engine()
+        # Tesseract before Docling: a frame is clean rendered text, there can
+        # be a hundred of them, and Tesseract reads one in about a second.
+        engines = get_available_engines()
+        local = "pytesseract" if "pytesseract" in engines else (engines[0] if engines else None)
+        if vision is None and local is None:
+            logger.info(
+                f"What {video_path.name} shows on screen is not read: this server has no OCR engine "
+                f"and no vision model. Its speech is indexed."
+            )
+            return []
+
+        # On the data volume, not the container's /tmp, which may be a small tmpfs.
+        work = Path(settings.data_dir) / "tmp"
+        try:
+            work.mkdir(parents=True, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(dir=work, prefix="frames-"))
+        except OSError as e:
+            logger.warning(f"What {video_path.name} shows on screen was not read ({e}). Its speech is indexed.")
+            return []
+        shots: List[Dict[str, Any]] = []
+        read: Dict[str, str] = {}
+        try:
+            options = {"interval": video_frames.SAMPLE_SECONDS, "max_shots": video_frames.MAX_SHOTS}
+            shots = extract_sandbox.run(
+                "video_shots", video_path,
+                lambda: video_frames.write_shots(video_path, folder, **options),
+                args={"out_dir": str(folder), **options}, kind="audio",
+            )
+            if vision is not None:
+                for shot in shots:
+                    try:
+                        read[shot["file"]] = vision.describe_screen(str(folder / shot["file"]))
+                    except Exception as e:  # noqa: BLE001 - not asked again for this recording
+                        logger.warning(
+                            f"The vision model could not read a frame of {video_path.name} ({e}); "
+                            + ("the rest are read with local OCR." if local else "the rest are left out.")
+                        )
+                        break
+            unread = [shot["file"] for shot in shots if shot["file"] not in read]
+            if unread and local is not None:
+                read.update(self._read_frames(folder, unread, local))
+        except Exception as e:  # noqa: BLE001 - the transcript is worth having without it
+            logger.warning(f"What {video_path.name} shows on screen was not read ({e}). Its speech is indexed.")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        return video_frames.settle(
+            (float(shot["start"]), read[shot["file"]]) for shot in shots if shot["file"] in read
+        )
+
+    def _read_frames(self, folder: Path, files: List[str], engine: str) -> Dict[str, str]:
+        """The text on each of a recording's frames, by file name, from one local engine.
+
+        One task in an OCR helper for all of them, under OCR_TIMEOUT_SECONDS
+        and OCR_MEMORY_LIMIT_MB like any other local OCR.
+        """
+        from config import settings
+        from services import extract_sandbox
+
+        workers = max(1, int(settings.bulk_extract_workers))
+        return extract_sandbox.run(
+            "ocr_frames", folder, lambda: self._read_frames_here(folder, files, engine, workers),
+            args={"files": list(files), "engine": engine, "workers": workers}, kind="ocr",
+        )
+
+    def _read_frames_here(self, folder: Path, files: List[str], engine: str, workers: int = 1) -> Dict[str, str]:
+        """:meth:`_read_frames` in this process.
+
+        Tesseract is a program run once per image, and its own threads gain it
+        nothing on a frame (measured: the same total time with one thread as
+        with twelve). So each run gets one thread and ``workers`` of them go
+        at once, which is about that many times faster.
+        """
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+
+        def read(name: str) -> Tuple[str, str]:
+            pages = self._local_ocr_here(Path(folder) / name, engine=engine)
+            return name, "\n".join(t for t in pages.values() if t)
+
+        if engine != "pytesseract" or workers <= 1 or len(files) <= 1:
+            return dict(read(name) for name in files)
+        before = os.environ.get("OMP_THREAD_LIMIT")
+        os.environ["OMP_THREAD_LIMIT"] = "1"
+        try:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="frame-ocr") as pool:
+                return dict(pool.map(read, files))
+        finally:
+            if before is None:
+                os.environ.pop("OMP_THREAD_LIMIT", None)
+            else:
+                os.environ["OMP_THREAD_LIMIT"] = before
 
     def _extract_code(self, code_path: Path) -> ExtractionResult:
         """

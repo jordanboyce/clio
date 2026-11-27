@@ -188,8 +188,9 @@ pip install -r requirements-postgres.txt  # PostgreSQL for the app database
 1. **Add sources** — files, a folder, a git repository, links, or text you
    type or paste in. PDF, Office,
    Markdown, text, HTML, JSON, CSV/XLSX, sixty-plus programming languages,
-   audio and video recordings (the speech is transcribed) and images (described
-   by a vision model). A folder or repository can be kept in sync.
+   audio and video recordings (the speech is transcribed, and what a video
+   shows on screen can be read too) and images (described by a vision model).
+   A folder or repository can be kept in sync.
 2. **Ask** — pick a model in the top bar and ask; answers cite their sources
    and say when the sources do not establish something. **Find** searches
    passages and needs no model at all.
@@ -961,9 +962,38 @@ model you host.
 PDF, Word (DOCX), PowerPoint (PPTX), Markdown, text, HTML, JSON/JSONL,
 CSV/XLSX (as queryable tables), PRA models (Open-PSA MEF and SAPHIRE MAR-D
 exports, or a zip of one; [details](docs/PRA.md)), sixty-plus programming and configuration
-languages, audio and video recordings (the speech is transcribed; what appears
-on screen is not read), and images (described by a vision model). Scanned PDFs are read with OCR when it is enabled, and Settings → Custom file
+languages, audio and video recordings (the speech is transcribed; what a video
+shows on screen is read as well once that is turned on, see the next
+question), and images (described by a vision model). Scanned PDFs are read with OCR when it is enabled, and Settings → Custom file
 types teaches it a format of your own.
+
+**Can it read the slides and shared screens in a meeting recording?**
+Yes, once it is turned on: Settings → Features → Transcription → *Read what
+video recordings show on screen*, or `ENABLE_SCREEN_TEXT=true`. It is off by
+default. Clio then looks at the picture about once a second, and each time it
+changes to something that stays put (the next slide, a shared window after a
+scroll) that one frame is read: by the vision model if one is chosen for OCR,
+otherwise by Tesseract. The text goes into the transcript at the moment it
+appeared, as `On screen [12:40]:` followed by what was read, so a search finds
+a recording by a word that was only ever on a slide, and the result says when.
+A speaker's camera in the corner is ignored, and a stretch of people on camera
+adds nothing.
+
+- **What it needs.** The full image, which has the video decoder (PyAV, no
+  ffmpeg binary) and Tesseract. With no OCR engine and no vision model the
+  recording is transcribed as before and nothing else changes. The slim image
+  has neither and refuses recordings, as it always has.
+- **What it costs.** A one-hour 1080p recording on four CPU cores took
+  4 minutes 30 seconds to index with speech alone and 6 minutes with the screen
+  read as well: half a minute to find the pictures and the rest for Tesseract
+  to read 120 of them, several at a time. At most 120 pictures are read from one
+  recording, the ones shown longest, so a vision model is called at most 120
+  times for it.
+- **What to expect.** Tesseract reads slides well; small text in a shared
+  editor or terminal comes out with mistakes, and a vision model does better
+  there. A slide is timed from the first keyframe that shows it, which in
+  most recordings is the moment it appears. Recordings indexed before this
+  was turned on are not changed; index them again to add what they show.
 
 **How do I know an answer is right?**
 Every answer cites numbered sources you can open at the passage and page, and

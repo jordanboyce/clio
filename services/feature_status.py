@@ -160,6 +160,18 @@ def _ocr() -> Dict[str, Any]:
                     "Use the full image, install Tesseract and Poppler, or choose a vision model in Settings.")
 
 
+def _screen_reader() -> str:
+    """What reads the frames of a video, as the footer says it; empty when nothing can."""
+    from services.ocr_engine import get_available_engines
+
+    if _vision_usable():
+        return f"by a vision model ({_vision_provider()})"
+    engines = get_available_engines()
+    if "pytesseract" in engines:
+        return "with Tesseract"
+    return f"with {ENGINE_NAMES.get(engines[0], engines[0])}" if engines else ""
+
+
 def _transcription() -> Dict[str, Any]:
     from services import audio_transcriber, embedder
 
@@ -174,9 +186,17 @@ def _transcription() -> Dict[str, Any]:
     # WHISPER_MODEL may be a folder, and this report names no paths.
     model = Path(settings.whisper_model).name
     if audio_transcriber.model_on_disk(settings.whisper_model):
-        return _feature("transcription", label, ON,
-                        f"Speech in audio and video recordings is transcribed locally (Whisper {model}). "
-                        "What appears on screen is not read.")
+        speech = f"Speech in audio and video recordings is transcribed locally (Whisper {model})."
+        if not settings.enable_screen_text:
+            return _feature("transcription", label, ON, f"{speech} What appears on screen is not read.")
+        reader = _screen_reader()
+        if reader:
+            return _feature("transcription", label, ON,
+                            f"{speech} What a video shows on screen is read too, {reader}.")
+        return _feature("transcription", label, LIMITED,
+                        f"{speech} Reading what is on screen is turned on, but no OCR engine or vision "
+                        "model can run here, so only the speech is indexed.",
+                        "Use the full image, install Tesseract, or choose a vision model in Settings.")
     if embedder.hub_offline():
         return _feature("transcription", label, UNAVAILABLE,
                         f"The Whisper model '{model}' is not on this server and offline mode cannot download "

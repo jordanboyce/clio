@@ -1137,6 +1137,14 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "int8"   # "int8" (fast, CPU) | "float16" (GPU) | "float32"
     whisper_language: str = ""           # "" = auto-detect, else ISO code like "en"
 
+    # What a video recording shows on screen (slides, a shared window) read as
+    # well as what is said (services/video_frames.py). Off unless turned on:
+    # it adds a pass over the picture and one OCR or vision-model call for
+    # each distinct picture, 120 at most for one recording. Needs the audio
+    # extras (PyAV) and either a local OCR engine or a vision model; with
+    # neither, recordings are transcribed as before and nothing else changes.
+    enable_screen_text: bool = False
+
     # The env file is overridable so the test suite can run against the
     # shipped defaults instead of whatever .env sits next to the checkout
     # (a developer's real deployment posture). Not a documented knob.

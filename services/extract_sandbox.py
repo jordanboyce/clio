@@ -35,7 +35,8 @@ needs different room:
 * ``ocr``: the local OCR engines, Docling and Tesseract, which take minutes on
   a long scan (``OCR_TIMEOUT_SECONDS``, ``OCR_MEMORY_LIMIT_MB``);
 * ``audio``: Whisper transcription, which runs for about as long as a
-  recording on a CPU and keeps its model loaded between files
+  recording on a CPU and keeps its model loaded between files, and the pass
+  over a video's picture that finds what was on screen
   (``TRANSCRIBE_TIMEOUT_SECONDS``, ``TRANSCRIBE_MEMORY_LIMIT_MB``).
 
 The vision OCR engine stays in the server: it is a call to a model endpoint,
@@ -112,7 +113,7 @@ KINDS = {
 _PRELOAD = {
     "parse": ("docx", "pptx", "pandas", "openpyxl", "pypdfium2", "pdfplumber", "bs4", "PIL"),
     "ocr": ("pdf2image", "pytesseract", "PIL", "pypdfium2", "docling.document_converter"),
-    "audio": ("faster_whisper", "ctranslate2", "av"),
+    "audio": ("faster_whisper", "ctranslate2", "av", "numpy", "PIL"),
 }
 # A test seam: the module this environment variable names may add tasks
 # (a dict TASKS of name -> function(extractor, path, args)). Unset outside tests.
@@ -177,7 +178,14 @@ def _run_task(extractor, task: str, path: Path, args: Optional[Dict[str, Any]] =
                                 fetch_remote=bool(args.get("fetch_remote")))
         return [_figure_to_json(f) for f in found]
     if task == "ocr_local":
-        return _pages(extractor._local_ocr_here(path, pages=args.get("pages")))
+        return _pages(extractor._local_ocr_here(path, pages=args.get("pages"), engine=args.get("engine")))
+    if task == "ocr_frames":
+        return extractor._read_frames_here(path, list(args["files"]), args["engine"], int(args.get("workers") or 1))
+    if task == "video_shots":
+        from services import video_frames
+
+        return video_frames.write_shots(path, Path(args["out_dir"]), interval=float(args["interval"]),
+                                        max_shots=int(args["max_shots"]))
     if task == "transcribe":
         from services.audio_transcriber import get_transcriber
 

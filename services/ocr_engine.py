@@ -402,6 +402,19 @@ class VisionOCREngine(OCREngine):
         "beyond what is visible. Output only the description, no commentary."
     )
 
+    SCREEN_PROMPT = (
+        "This image is one frame from a recording of a meeting or a presentation. "
+        "Write down what it shows on screen so the recording can be found by it.\n\n"
+        "1. Transcribe the text exactly as written and in reading order: slide titles "
+        "and bullets, the contents of a shared window, code, tables, the labels and "
+        "values on charts and diagrams.\n"
+        "2. For a chart or a diagram, add one sentence saying what it shows.\n"
+        "3. Leave out the meeting software's own controls and the name labels on "
+        "people's camera tiles.\n\n"
+        "If the frame shows nothing to read (only people on camera, a blank or loading "
+        "screen), answer with the single word NONE. Output only the text, no commentary."
+    )
+
     CLEANUP_PROMPT_TEMPLATE = (
         "You are an expert OCR post-processor. The text below was extracted by a vision model from a "
         "scanned document page and contains OCR noise mixed with real content.\n\n"
@@ -533,6 +546,17 @@ class VisionOCREngine(OCREngine):
         chunk.
         """
         return self._describe(data, label=f"figure ({media_type})", prompt=self.FIGURE_PROMPT, max_tokens=1024)
+
+    def describe_screen(self, image_path: str) -> str:
+        """The text on one frame of a recording (services/video_frames.py).
+
+        Empty when the model says the frame has nothing to read, so a stretch
+        of people on camera adds nothing to the transcript.
+        """
+        with open(image_path, "rb") as f:
+            data = f.read()
+        text = self._describe(data, label=str(image_path), prompt=self.SCREEN_PROMPT, max_tokens=2048)
+        return "" if text.strip(" .\n").upper() == "NONE" else text
 
     def _describe(self, data: bytes, *, label: str, prompt: str, max_tokens: int) -> str:
         import base64

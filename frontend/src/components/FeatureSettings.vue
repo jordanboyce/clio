@@ -84,6 +84,25 @@
             </select>
             <span class="text-xs text-base-content/45">Runs on this server. Larger is slower and more accurate.</span>
           </div>
+          <label
+            v-if="f.id === 'transcription' && form.enable_transcription"
+            class="mt-3 flex items-start gap-2.5 max-w-[60ch] cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              class="checkbox checkbox-primary checkbox-sm mt-0.5"
+              :checked="form.enable_screen_text"
+              data-testid="feature-screen-text"
+              @change="save('transcription', { enable_screen_text: $event.target.checked })"
+            />
+            <span class="text-xs">
+              <span class="font-medium">Read what video recordings show on screen</span>
+              <span class="block text-base-content/45 mt-0.5 leading-relaxed">
+                Slides and shared windows are read with OCR, or with the vision model when one is chosen,
+                and indexed beside what was said at that moment. Each recording takes a little longer to index.
+              </span>
+            </span>
+          </label>
 
           <!-- This server's model -->
           <div v-if="f.id === 'ai'" class="mt-3 space-y-3 max-w-xl">
@@ -270,6 +289,7 @@ const form = reactive({
   enable_reranker: null,
   enable_ocr: false,
   enable_transcription: true,
+  enable_screen_text: false,
   whisper_model: 'base',
   extract_figures: true,
   research_lookup_enabled: true,
