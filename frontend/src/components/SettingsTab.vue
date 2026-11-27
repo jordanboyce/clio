@@ -1657,6 +1657,17 @@ const loadOCRSettings = (data) => {
 }
 
 const saveOCRSettings = async () => {
+  if (!serverConfigLoaded.value) {
+    // The controls show built-in defaults until the server's settings have
+    // been read. Saving them would switch the vision model off and blank
+    // its key along with whatever was just changed.
+    await loadServerConfig()
+    ui.notify(serverConfigLoaded.value
+      ? 'The OCR settings had not been read yet. They are shown now: make the change again.'
+      : 'Scanned page reading (OCR) was not saved: the current settings could not be read. Reload the page, then try again.',
+      serverConfigLoaded.value ? 'info' : 'error', { duration: 8000 })
+    return
+  }
   try {
     await http.post('/api/config', {
       enable_ocr: ocrEnabled.value,
@@ -1695,6 +1706,7 @@ const saveInferenceSettings = async () => {
 }
 
 // Single /api/config fetch on mount, fanned out to the per-domain loaders.
+const serverConfigLoaded = ref(false)
 const loadServerConfig = async () => {
   try {
     const response = await http.get('/api/config')
@@ -1702,8 +1714,9 @@ const loadServerConfig = async () => {
     loadEmbeddingSettings(data)
     loadOCRSettings(data)
     loadInferenceSettings(data)
+    serverConfigLoaded.value = true
   } catch {
-    // Use defaults
+    // The controls keep their defaults; saveOCRSettings will not send them.
   }
 }
 
@@ -1780,6 +1793,14 @@ watch(() => backgroundJobsStore.reindexJob?.status, (newStatus, oldStatus) => {
 
 const startReindex = async () => {
   const collectionId = collectionStore.currentCollection?.id || 'default'
+  // It runs for as long as the collection is large, and cannot be stopped.
+  const sure = await ui.confirm({
+    title: `Re-index ${collectionStore.currentCollection?.name || 'this collection'}?`,
+    message: 'Every source is read and embedded again. This cannot be stopped once it starts, ' +
+      'sources cannot be added or removed until it finishes, and search may miss sources while it runs.',
+    confirmLabel: 'Re-index',
+  })
+  if (!sure) return
   reindexing.value = true
   reindexError.value = ''
   reindexSuccess.value = false
@@ -2119,7 +2140,15 @@ const connectProvider = async (id) => {
   connectingProvider.value = null
 }
 
-const removeProvider = (id) => {
+const removeProvider = async (id) => {
+  const sure = await ui.confirm({
+    title: 'Remove this provider?',
+    message: 'Its key and settings are deleted from this browser, and it can no longer be chosen for ' +
+      'answers. A copy of the key saved on the server for indexing stays there until it is replaced.',
+    confirmLabel: 'Remove',
+    danger: true,
+  })
+  if (!sure) return
   removeProviderConfig(id)
   invalidateModelCache(id)
   const next = { ...modelState.value }

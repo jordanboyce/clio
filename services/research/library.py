@@ -45,7 +45,8 @@ def document_path(collection_id: str, doc: dict) -> Optional[Path]:
     if doc.get("source_type") == "local_reference" and doc.get("source_path"):
         path = Path(doc["source_path"])
     else:
-        path = collection_service.get_documents_path(collection_id) / doc["filename"]
+        from services.governance import document_file
+        path = document_file(collection_service.get_documents_path(collection_id), doc)
     return path if path.exists() else None
 
 

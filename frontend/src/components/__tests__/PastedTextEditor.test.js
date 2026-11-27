@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import PastedTextEditor from '../PastedTextEditor.vue'
+import PastedTextEditor, { clearDraft } from '../PastedTextEditor.vue'
 
 // The editor the Sources panel shows for "Text": a contenteditable box that
 // cleans what is pasted into it and hands the parent a title and markup.
 
 let wrapper
-afterEach(() => { wrapper?.unmount(); wrapper = null })
+afterEach(() => { wrapper?.unmount(); wrapper = null; clearDraft() })
 
 const mountEditor = async (props = {}) => {
   wrapper = mount(PastedTextEditor, { props, attachTo: document.body })
@@ -27,6 +27,31 @@ const paste = async (types) => {
 }
 
 describe('PastedTextEditor', () => {
+  it('keeps what was written while the panel is closed', async () => {
+    // Pressing Link, or Text again, takes the panel down: the note went with it.
+    await mountEditor()
+    await wrapper.get('input[aria-label="Title for the text"]').setValue('Site visit')
+    await typeHtml('<p>Pump 3 was <b>leaking</b>.</p>')
+    wrapper.unmount()
+
+    await mountEditor()
+
+    expect(wrapper.get('input[aria-label="Title for the text"]').element.value).toBe('Site visit')
+    expect(editor().element.innerHTML).toBe('<p>Pump 3 was <b>leaking</b>.</p>')
+    expect(wrapper.text()).toContain('characters')
+  })
+
+  it('forgets the note once it has been added', async () => {
+    await mountEditor()
+    await typeHtml('<p>Added already.</p>')
+    wrapper.vm.clear()
+    wrapper.unmount()
+
+    await mountEditor()
+
+    expect(editor().element.innerHTML).toBe('')
+  })
+
   it('cannot add nothing, and reports how much has been written', async () => {
     const w = await mountEditor()
     const add = w.get('button.btn-primary')

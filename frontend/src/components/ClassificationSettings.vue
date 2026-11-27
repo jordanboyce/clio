@@ -46,9 +46,12 @@
       </p>
 
       <div class="flex items-center justify-end gap-2">
-        <span v-if="error" class="text-xs text-error" role="alert">{{ error }}</span>
+        <span v-if="error" class="text-xs text-error" role="alert">
+          {{ error }}
+          <button v-if="!loaded" type="button" class="link" data-testid="classification-retry" @click="load">Try again</button>
+        </span>
         <span v-if="saved" class="text-xs text-success" role="status">Saved</span>
-        <button class="btn btn-sm btn-primary" :disabled="saving" data-testid="classification-save" @click="save">
+        <button class="btn btn-sm btn-primary" :disabled="saving || !loaded" data-testid="classification-save" @click="save">
           <span v-if="saving" class="loading loading-spinner loading-xs"></span>
           Save classification settings
         </button>
@@ -70,6 +73,10 @@ const embeddingExternal = ref(false)
 const saving = ref(false)
 const saved = ref(false)
 const error = ref('')
+// Set once the server's list has been read. Before that the list here is
+// empty, and saving it would delete every marking, and with them the rule
+// that keeps local-only data on this network.
+const loaded = ref(false)
 
 function apply(data) {
   markings.value = (data.data_classifications || []).map((m) => ({ ...m }))
@@ -77,16 +84,19 @@ function apply(data) {
 }
 
 async function load() {
+  error.value = ''
   try {
     const { data } = await http.get('/api/config')
     apply(data || {})
     embeddingExternal.value = userStore.embeddingExternal
+    loaded.value = true
   } catch {
-    error.value = 'Could not read the classification settings.'
+    error.value = 'Could not read the classification settings, so they cannot be changed yet.'
   }
 }
 
 async function save() {
+  if (!loaded.value) return
   saving.value = true
   saved.value = false
   error.value = ''

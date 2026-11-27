@@ -327,7 +327,29 @@ class VectorStore:
         self._dirty = False
         if self.index_path.exists():
             logger.info("Loading existing FAISS index")
-            loaded = faiss.read_index(str(self.index_path))
+            try:
+                loaded = faiss.read_index(str(self.index_path))
+            except Exception as e:  # noqa: BLE001 - FAISS raises its own RuntimeError for a bad file
+                # A truncated or corrupted file (a full disk, a partial
+                # restore). Every chunk's text is still in metadata.db, so
+                # this costs the vectors and nothing else: the collection
+                # opens, keyword search works, and the vectors are made again
+                # (fill_missing_vectors, or a re-index). Left to raise, it
+                # made every route of the collection answer 500, and the
+                # re-index offered as the fix failed on the same read.
+                aside = self.index_path.with_name(
+                    f"{self.index_path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+                try:
+                    os.replace(self.index_path, aside)
+                    kept = f"The file was kept as {aside.name}."
+                except OSError:
+                    kept = "The file could not be moved aside and will be replaced."
+                logger.error(
+                    f"The vector index at {self.index_path} cannot be read ({str(e)[:200]}). {kept} "
+                    "Starting an empty one: search is by keyword until the vectors are made again."
+                )
+                self._index = self._new_index()
+                return
 
             if self.embedding_dim is None and loaded.ntotal:
                 self.embedding_dim = int(loaded.d)

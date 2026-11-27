@@ -20,6 +20,7 @@ async function mountWith(chunks) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useStatsStore().chunks = chunks
+  useStatsStore().loaded = true
   const w = mount(SearchTab, {
     global: { plugins: [pinia], stubs: { SearchSettings: true, SlashCommandPicker: true } },
   })

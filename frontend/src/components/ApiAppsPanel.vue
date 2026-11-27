@@ -133,6 +133,7 @@
 import { onMounted, ref } from 'vue'
 import http from '../utils/http'
 import { useUiStore } from '../stores/uiStore'
+import { copyOrShow } from '../utils/clipboard'
 
 const ROTATION_GRACE_HOURS = 24
 const BUDGETS = [
@@ -170,7 +171,7 @@ const load = async () => {
     apps.value = listed.data.apps || []
     collections.value = known.data.collections || []
   } catch (err) {
-    loadError.value = err.response?.data?.detail || 'Could not load registered apps.'
+    loadError.value = err?.message || 'Could not load registered apps.'
   }
 }
 
@@ -198,20 +199,17 @@ const register = async () => {
     copied.value = false
     await load()
   } catch (err) {
-    const detail = err.response?.data?.detail
-    formError.value = typeof detail === 'string' ? detail : 'Could not register the app. Check the fields and try again.'
+    // utils/http rejects with {status, message}: there is no err.response,
+    // so a duplicate name or a refused field always read as this sentence.
+    formError.value = err?.message || 'Could not register the app. Check the fields and try again.'
   } finally {
     saving.value = false
   }
 }
 
 const copyKey = async () => {
-  try {
-    await navigator.clipboard.writeText(issued.value.key)
-    copied.value = true
-  } catch {
-    ui.notify('Could not reach the clipboard. Select the key and copy it by hand.', 'warning')
-  }
+  // Shown once: on a plain-HTTP host it is put up selected for a manual copy.
+  copied.value = await copyOrShow(issued.value.key, 'App key')
 }
 const dismissKey = () => { issued.value = null }
 

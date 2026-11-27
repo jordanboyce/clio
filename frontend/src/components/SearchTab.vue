@@ -56,6 +56,10 @@
         <button type="button" class="btn btn-ghost btn-sm min-h-11 gap-1.5" :disabled="loading" @click="toggleSlashPicker" :aria-expanded="slashPickerOpen" title="Slash commands, such as /tools and /stats"><span class="font-mono" aria-hidden="true">/</span><span>Commands</span></button>
       </div>
       <p v-if="searchDisabled" class="text-sm text-base-content/75 mt-2">No searchable passages yet. Add sources to this collection to get started.</p>
+      <p v-else-if="statsStore.failed && !statsStore.loaded" class="text-sm text-base-content/75 mt-2" role="status" data-testid="counts-failed">
+        This collection's size could not be read just now. You can still search.
+        <button type="button" class="link" @click="statsStore.fetchStats()">Try again</button>
+      </p>
     </div>
 
     <!-- Loading indicator -->
@@ -249,6 +253,7 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import http from '../utils/http'
 import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon } from 'lucide-vue-next'
 import { answerWithReferences } from '../utils/answerEvidence'
+import { copyOrShow } from '../utils/clipboard'
 import AnswerEvidence from './AnswerEvidence.vue'
 import SearchResult from './SearchResult.vue'
 import { storeToRefs } from 'pinia'
@@ -281,7 +286,8 @@ const statsStore = useStatsStore()
 
 // Computed to check if search is available (chunk count previously
 // prop-drilled from App; now read from statsStore)
-const searchDisabled = computed(() => statsStore.chunks === 0)
+// Known to be empty, not merely not counted yet (or not countable just now).
+const searchDisabled = computed(() => statsStore.loaded && statsStore.chunks === 0)
 
 const searchButtonDisabled = computed(() => {
   if (loading.value || !searchStore.query.trim()) return true
@@ -306,7 +312,8 @@ const sourceCount = computed(() => new Set(searchStore.results.map(result => res
 let copyTimer
 async function copyAnswer(response, index) {
   try {
-    await navigator.clipboard.writeText(answerWithReferences({ content: response.synthesis, sources: response.results || searchStore.results }))
+    const text = answerWithReferences({ content: response.synthesis, sources: response.results || searchStore.results })
+    if (!(await copyOrShow(text, 'Answer with its references'))) return
     copiedAnswer.value = index
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copiedAnswer.value = null }, 2000)

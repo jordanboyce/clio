@@ -8,11 +8,12 @@ Handles:
 """
 
 import json
+import os
 import logging
 import asyncio
 import re
 from pathlib import Path
-from typing import Optional, List, Callable, Dict, Any
+from typing import Optional, List, Callable, Dict, Any, Tuple
 from services.app_database import app_db
 from services.collection_locks import collection_write_lock
 from services.document_extractor import DocumentExtractor, is_supported_filename
@@ -93,6 +94,113 @@ def _refuse_while_removing(collection_id: str) -> None:
         )
 
 
+def _decisions_before(metadata_store: MetadataStore) -> Dict[str, Dict[str, Any]]:
+    """Each document's row as it stands, read before a full re-index empties the table.
+
+    The rebuild writes every row afresh. Without this, an administrator's
+    hold was lifted (a quarantined document came back servable), labels and
+    classification markings were dropped, and who added each source, and
+    when, was forgotten.
+    """
+    return {
+        row["document_id"]: (metadata_store.get_document_info(row["document_id"]) or {})
+        for row in metadata_store.list_documents()
+    }
+
+
+def _restore_decisions(metadata_store: MetadataStore, document_id: str, prior: Dict[str, Any]) -> None:
+    """Put a document's earlier decisions and attribution back on its rebuilt row."""
+    if not prior:
+        return
+    from types import SimpleNamespace
+
+    from services.sqlite_utils import sqlite_connect
+
+    fresh = metadata_store.get_document_info(document_id) or {}
+    ReindexService._carry_over_review(
+        metadata_store, SimpleNamespace(document_id=document_id, policy_status=fresh.get("policy_status")), prior)
+    if prior.get("written_by"):
+        metadata_store.set_document_writer(document_id, prior["written_by"])
+    kept = {name: prior[name] for name in ("uploaded_by", "upload_timestamp") if prior.get(name)}
+    if kept:
+        with sqlite_connect(metadata_store.db_path) as conn:
+            conn.execute(
+                f"UPDATE documents SET {', '.join(f'{name} = ?' for name in kept)} WHERE document_id = ?",
+                (*kept.values(), document_id))
+            conn.commit()
+
+
+# What a full re-index is in the middle of, kept beside the index it is
+# rebuilding. The rebuild empties the index first and reads its list of
+# sources from that same index, so a server that stopped part-way (a deploy,
+# a power cut, the memory limit) came back listing only the sources it had
+# reached. The rest stayed on disk with nothing pointing at them, and running
+# the re-index again rebuilt only what was listed. With this file the next
+# run finishes the work, decisions included.
+REINDEX_PENDING = "reindex-pending.json"
+# Beside it while the collection was local only when the rebuild began: its
+# markings are among the rows being rebuilt (data_controls.holds_local_only).
+REINDEX_LOCAL_ONLY = "reindex-local-only"
+
+
+def _write_pending(indexes_dir: Path, document_list: List[Dict[str, Any]],
+                   decisions: Dict[str, Dict[str, Any]], local_only: bool) -> None:
+    if local_only:
+        (indexes_dir / REINDEX_LOCAL_ONLY).write_text("", encoding="utf-8")
+    payload = {
+        "documents": [{**doc, "path": str(doc["path"])} for doc in document_list],
+        "decisions": decisions,
+        "local_only": bool(local_only),
+    }
+    tmp = indexes_dir / (REINDEX_PENDING + ".tmp")
+    tmp.write_text(json.dumps(payload, default=str), encoding="utf-8")
+    os.replace(tmp, indexes_dir / REINDEX_PENDING)
+
+
+def _read_pending(indexes_dir: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]], bool]:
+    """What an interrupted re-index of this collection had still to do: (documents, decisions, local only)."""
+    try:
+        payload = json.loads((indexes_dir / REINDEX_PENDING).read_text(encoding="utf-8"))
+        documents = [{**doc, "path": Path(doc["path"])} for doc in payload.get("documents") or []
+                     if isinstance(doc, dict) and doc.get("path")]
+        decisions = {k: v for k, v in (payload.get("decisions") or {}).items() if isinstance(v, dict)}
+        return documents, decisions, bool(payload.get("local_only")) or (indexes_dir / REINDEX_LOCAL_ONLY).exists()
+    except FileNotFoundError:
+        return [], {}, (indexes_dir / REINDEX_LOCAL_ONLY).exists()
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        logger.error(f"Could not read {indexes_dir / REINDEX_PENDING}: {e}")
+        return [], {}, True
+
+
+def _clear_pending(indexes_dir: Path) -> None:
+    for name in (REINDEX_PENDING, REINDEX_LOCAL_ONLY):
+        try:
+            (indexes_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning(f"Could not remove {indexes_dir / name}: {e}")
+
+
+def _refuse_while_adding(collection_id: str) -> None:
+    """A re-index swaps the collection's index for a rebuilt one when it ends.
+
+    A job still adding sources holds the old one: the rest of its files then
+    failed against a closed index, and what it had added after the re-index
+    read its list was wiped.
+    """
+    from services.upload_service import upload_service
+
+    if upload_service.has_live_job(collection_id):
+        raise RuntimeError(
+            "Sources are still being added to this collection. Re-index once that job has finished."
+        )
+
+
+REINDEXING_REFUSAL = ("This collection is being re-indexed. Add or remove its sources once that has "
+                      "finished; the jobs list shows how far it is.")
+
+
 def _safe_supersede_marks(store) -> list:
     """Owners' 'replaced by' marks, read before a reindex rebuilds the table.
     A reindex must not fail because of this bookkeeping."""
@@ -157,7 +265,8 @@ class ReindexService:
         }
 
     def _reindex_documents(self, job_id: int, indexer: DocumentIndexer, vector_store: VectorStore,
-                           document_list: List[Dict[str, Any]]) -> List[str]:
+                           document_list: List[Dict[str, Any]],
+                           decisions: Optional[Dict[str, Dict[str, Any]]] = None) -> List[str]:
         """Index these documents again, reporting as it goes. Returns the failures.
 
         The caller has already cleared the index, so a file that fails here is
@@ -186,6 +295,9 @@ class ReindexService:
                 )
 
                 _restore_source(vector_store.metadata_store, metadata.document_id, doc_info)
+                # By the id it had: a file read in place may have changed since.
+                _restore_decisions(vector_store.metadata_store, metadata.document_id,
+                                   (decisions or {}).get(doc_info.get("document_id") or metadata.document_id))
 
                 logger.info(
                     f"Indexed {doc_path.name}: "
@@ -272,6 +384,7 @@ class ReindexService:
                 f"Re-indexing job {active_job['id']} is already running"
             )
         _refuse_while_removing(collection_id)
+        _refuse_while_adding(collection_id)
 
         # Create job record with collection info
         config_snapshot = {
@@ -445,6 +558,17 @@ class ReindexService:
                 documents_dir
             )
 
+            # What an interrupted re-index had not reached is not in the
+            # index any more, so it is not in that list. It is in the record
+            # that run left.
+            left_documents, left_decisions, left_local_only = _read_pending(indexes_dir)
+            listed = {str(doc["path"]) for doc in document_list}
+            carried = [doc for doc in left_documents if str(doc["path"]) not in listed]
+            if carried:
+                logger.warning(f"Re-index of {collection_id}: taking up {len(carried)} source(s) an "
+                               f"interrupted re-index had not reached")
+                document_list.extend(carried)
+
             total_docs = len(document_list)
             app_db.update_reindex_job(job_id, total_documents=total_docs)
 
@@ -457,6 +581,7 @@ class ReindexService:
                         self.reload_callback(collection_id)
                     except Exception as e:  # noqa: BLE001
                         logger.error(f"Failed to reload indexer for collection {collection_id}: {e}")
+                _clear_pending(indexes_dir)
                 app_db.update_reindex_job(
                     job_id,
                     status="completed",
@@ -470,9 +595,17 @@ class ReindexService:
             # Owners' "replaced by" calls live in the table clear_index empties;
             # document ids are content hashes, so they can be put back below.
             supersede_marks = _safe_supersede_marks(vector_store.metadata_store)
+            # So are the decisions about each document, and the marking that
+            # keeps a collection's text on this network.
+            # What the index says now wins over what an interrupted run
+            # recorded: it holds what that run had already put back.
+            decisions = {**left_decisions, **_decisions_before(vector_store.metadata_store)}
+            was_local_only = data_controls.holds_local_only(collection_id) or left_local_only
+            _write_pending(indexes_dir, document_list, decisions, was_local_only)
             vector_store.clear_index()
 
-            failures = self._reindex_documents(job_id, indexer, vector_store, document_list)
+            with data_controls.keeping_local(collection_id, was_local_only):
+                failures = self._reindex_documents(job_id, indexer, vector_store, document_list, decisions)
 
             _safe_restore_supersede_marks(vector_store.metadata_store, supersede_marks)
 
@@ -480,6 +613,8 @@ class ReindexService:
             logger.info("Saving re-indexed data to disk...")
             self._set_live(job_id, "saving", "Saving the new index")
             vector_store.save()
+            # Every source was either put back or named as a failure below.
+            _clear_pending(indexes_dir)
             # B8: the new vectors are on disk; only now does the collection's
             # record name the model that made them.
             self._relabel(collection_id, relabel_to)
@@ -762,7 +897,8 @@ class ReindexService:
                         seen_paths.add(str(path))
                 else:
                     # A stored copy, or orphan chunks - use documents_dir
-                    path = documents_dir / filename
+                    from services.governance import document_file
+                    path = document_file(documents_dir, {"filename": filename})
                     if not path.exists():
                         missing.append(f"{filename} (expected at {path})")
                     elif str(path) not in seen_paths:

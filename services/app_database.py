@@ -813,6 +813,14 @@ class SQLiteBackend(DatabaseBackend):
             return False
         with sqlite_connect(self.db_path) as conn:
             cursor = conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+            if cursor.rowcount > 0:
+                # The schema says ON DELETE CASCADE, but SQLite only obeys it
+                # with foreign keys switched on, which this connection does
+                # not do. So a deleted collection kept its share links and
+                # its list of documents. Removed here, in the same transaction.
+                conn.execute("DELETE FROM collection_documents WHERE collection_id = ?", (collection_id,))
+                conn.execute("DELETE FROM collection_shares WHERE collection_id = ?", (collection_id,))
+                conn.execute("DELETE FROM config WHERE key = ?", (f"sync_folders:{collection_id}",))
             conn.commit()
             return cursor.rowcount > 0
 

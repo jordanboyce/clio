@@ -277,8 +277,8 @@
               @click="toggleRecording"
               class="btn btn-xs flex-1 gap-1"
               :class="isRecording ? 'btn-error' : 'btn-outline'"
-              :disabled="indexing || transcribing"
-              :title="isRecording ? 'Stop recording' : 'Record a meeting'"
+              :disabled="indexing || transcribing || (!!pendingRecording && !isRecording)"
+              :title="isRecording ? 'Stop recording' : (pendingRecording ? 'The last recording has not been added yet: try again, save it or discard it first' : 'Record a meeting')"
             >
               <Square v-if="isRecording" :size="10" class="fill-current" />
               <Mic v-else :size="12" />
@@ -301,9 +301,14 @@
               <span class="loading loading-spinner loading-xs"></span>
               <span class="flex-1">{{ transcribeStatus || 'Transcribing recording…' }}</span>
             </div>
-            <div v-else-if="recordError" class="flex items-start gap-2">
-              <span class="flex-1 text-error">{{ recordError }}</span>
-              <button class="btn btn-ghost btn-xs" @click="recordError = ''">Dismiss</button>
+            <div v-else-if="recordError" class="space-y-1" data-testid="record-error">
+              <p class="text-error" role="alert">{{ recordError }}</p>
+              <div v-if="pendingRecording" class="flex flex-wrap items-center gap-1">
+                <button class="btn btn-xs btn-primary" data-testid="record-retry" @click="retryRecording">Try again</button>
+                <button class="btn btn-xs" data-testid="record-save" @click="saveRecording">Save the audio</button>
+                <button class="btn btn-ghost btn-xs ml-auto" data-testid="record-discard" @click="discardRecording">Discard</button>
+              </div>
+              <button v-else class="btn btn-ghost btn-xs" @click="recordError = ''">Dismiss</button>
             </div>
           </div>
 
@@ -482,11 +487,11 @@
             <!-- compact path list. Only a preview renders: a 75k-file folder
                  selection must not become 75k DOM rows. -->
             <div class="max-h-24 overflow-y-auto space-y-0.5">
-              <div v-for="item in visibleSelectedPaths" :key="item.path" class="flex items-center gap-1 text-xs">
-                <span class="flex-1 truncate text-base-content/70" :title="item.path">{{ item.name }}</span>
+              <div v-for="item in visibleSelectedPaths" :key="selectionKey(item)" class="flex items-center gap-1 text-xs">
+                <span class="flex-1 truncate text-base-content/70" :title="item.path || item.name">{{ item.name }}</span>
                 <button
                   class="btn btn-ghost btn-xs btn-circle p-0 w-5 h-5 min-h-0"
-                  @click="removePath(item.path)"
+                  @click="removePath(item)"
                   :disabled="indexing"
                   :aria-label="`Remove ${item.name} from selection`"
                 >
@@ -752,6 +757,13 @@
         <span class="loading loading-spinner loading-sm"></span>
       </div>
 
+      <!-- The list could not be read: say so here, where the list would be.
+           It used to read "No sources yet" over an error line below the fold. -->
+      <div v-else-if="error && documents.length === 0" class="py-8 px-4 text-center" data-testid="sources-load-error">
+        <p class="text-xs text-error" role="alert">This collection's sources could not be listed: {{ error }}</p>
+        <button class="btn btn-xs mt-2" @click="loadDocuments">Try again</button>
+      </div>
+
       <!-- Empty state -->
       <div v-else-if="documents.length === 0" class="py-8 px-4 text-center">
         <template v-if="justIndexed">
@@ -991,7 +1003,10 @@
       </div>
 
       <!-- Error -->
-      <div v-if="error" class="mx-3 my-2 text-xs text-error bg-error/10 rounded px-2 py-1.5">{{ error }}</div>
+      <div v-if="error && documents.length > 0" class="mx-3 my-2 text-xs text-error bg-error/10 rounded px-2 py-1.5">
+        The list may be out of date: {{ error }}
+        <button class="ml-1 underline" @click="loadDocuments">Try again</button>
+      </div>
 
     </div>
 
@@ -1304,7 +1319,7 @@
 </template>
 
 <script setup>
-import { ref, computed, markRaw, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, shallowRef, computed, markRaw, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import http from '../utils/http'
 import EmbeddingMismatchNotice from './EmbeddingMismatchNotice.vue'
 import FailedSources from './FailedSources.vue'
@@ -1624,7 +1639,19 @@ function stopRecording() {
   }
 }
 
-function cancelRecording() {
+async function cancelRecording() {
+  // A slip of the hand should not cost a meeting. Recording carries on while
+  // the question is open.
+  if (elapsedSeconds.value >= 10) {
+    const sure = await ui.confirm({
+      title: 'Discard this recording?',
+      message: `${formattedElapsed.value} recorded so far will be thrown away. Stop keeps it and adds it as a source.`,
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep recording',
+      danger: true,
+    })
+    if (!sure) return
+  }
   cancelled = true
   stopRecording()
 }
@@ -1643,41 +1670,93 @@ function extensionForMime(mime) {
   return 'webm'
 }
 
-async function uploadRecording(blob) {
+// A finished recording, kept until the server has it. It used to live only
+// in the call that sent it: a dropped connection or a proxy timeout left an
+// error and nothing to send again.
+const pendingRecording = shallowRef(null)
+
+function recordingName(blob) {
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  return `meeting-${stamp}.${extensionForMime(blob.type)}`
+}
+
+// Sent the way a picked file is: transferred, then transcribed by a
+// background job. One request that also transcribed had to stay open for the
+// whole of it, which a proxy cuts off after a minute or two, and a failure
+// there was the end of the recording.
+async function uploadRecording(blob, name = recordingName(blob)) {
+  pendingRecording.value = { blob, name }
+  const collectionId = collectionStore.currentCollectionId
   transcribing.value = true
-  transcribeStatus.value = 'Uploading recording…'
+  transcribeStatus.value = 'Sending the recording…'
+  recordError.value = ''
   try {
-    const ext = extensionForMime(blob.type)
-    const now = new Date()
-    const pad = (n) => String(n).padStart(2, '0')
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-    const filename = `meeting-${stamp}.${ext}`
-    const file = new File([blob], filename, { type: blob.type })
-
     const form = new FormData()
-    form.append('files', file)
-
-    transcribeStatus.value = 'Transcribing with Whisper (may take a minute)…'
-    const response = await http.post('/documents/upload', form, {
-      params: { collection_id: collectionStore.currentCollectionId },
+    form.append('files', new File([blob], name, { type: blob.type }), name)
+    const sent = await http.post('/documents/upload-staged', form, {
+      params: { collection_id: collectionId },
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 0, // extraction + Whisper can far exceed the default timeout
+      timeout: 0,
     })
-
-    indexSuccess.value = true
-    indexResult.value = {
-      count: response.data.documents_processed || 1,
-      chunks: response.data.total_chunks || 0,
+    const paths = (sent.data.staged || []).map((s) => s.path)
+    if (!paths.length) {
+      const why = (sent.data.failed || [])[0]
+      throw new Error(why ? `${why.reason || why.error} ${why.fix || ''}`.trim() : 'the server did not take it')
     }
-    await loadDocuments()
+    const { data } = await http.post('/documents/index-local-async', {
+      file_paths: paths,
+      collection_id: collectionId,
+      copy_to_library: false,
+    })
+    // The server has it now. If transcription fails, its copy is kept there
+    // and the row above the sources offers Retry.
+    pendingRecording.value = null
+    backgroundJobsStore.addUploadJob(data)
+    indexSuccess.value = true
+    indexResult.value = { count: 1, jobs: 1, background: true }
+    ui.notify(`${name} is being transcribed. It appears in Sources when it is ready.`, 'info')
+    loadDocuments()
     emit('document-deleted')
   } catch (err) {
     console.error('Recording upload failed:', err)
-    recordError.value = err?.message || 'Failed to transcribe recording'
+    recordError.value = `The recording was not added: ${err?.message || 'it could not be sent'}. It is still here.`
   } finally {
     transcribing.value = false
     transcribeStatus.value = ''
   }
+}
+
+function retryRecording() {
+  const kept = pendingRecording.value
+  if (kept) uploadRecording(kept.blob, kept.name)
+}
+
+function saveRecording() {
+  const kept = pendingRecording.value
+  if (!kept) return
+  const url = URL.createObjectURL(kept.blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = kept.name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+async function discardRecording() {
+  const sure = await ui.confirm({
+    title: 'Discard this recording?',
+    message: 'It has not been added, and this is the only copy.',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep it',
+    danger: true,
+  })
+  if (!sure) return
+  pendingRecording.value = null
+  recordError.value = ''
 }
 
 // Content-policy findings modal state
@@ -1944,11 +2023,17 @@ const openFolderPicker = async () => {
   }
 }
 
-const removePath = (path) => {
-  // By path, not position: the list is a preview of a larger selection and
-  // rows are removed from the middle, so an index key would hand the next
-  // row's DOM node (and focus) to the wrong item.
-  const index = selectedPaths.value.findIndex((p) => p.path === path)
+// What tells one picked item from another. A file picked in the browser has
+// no path (it is ''), so by path alone every such row was the same row: the
+// X beside the fourth file removed the first, and the fourth was added.
+const selectionKey = (item) => item.path || `file:${item.name}`
+
+const removePath = (item) => {
+  // By identity, not position: the list is a preview of a larger selection
+  // and rows are removed from the middle, so an index key would hand the
+  // next row's DOM node (and focus) to the wrong item.
+  const key = selectionKey(item)
+  const index = selectedPaths.value.findIndex((p) => selectionKey(p) === key)
   if (index !== -1) selectedPaths.value.splice(index, 1)
 }
 
@@ -1983,6 +2068,13 @@ const indexFiles = async () => {
   indexError.value = ''
 
   const errors = []
+  // Files the server would not take, each with why: they go to the lasting
+  // "could not be added" row. In the error line they were hidden the moment
+  // the panel closed, so a refused file simply was not there afterwards.
+  const refused = []
+  // Picked files whose transfer failed: they stay in the selection, so the
+  // next "Add to Collection" sends exactly those.
+  const unsent = []
   let jobsStarted = 0
   let upToDate = 0
   let filesQueued = 0
@@ -2027,9 +2119,11 @@ const indexFiles = async () => {
           if (uploadCancelled.value) break
           const formData = new FormData()
           for (const item of group) formData.append('files', item.file, item.name)
-          formData.append('collection_id', collectionId)
           try {
+            // In the address, where every version of the server reads it. In
+            // the form it was ignored, so the files were staged under Default.
             const response = await http.post('/documents/upload-staged', formData, {
+              params: { collection_id: collectionId },
               headers: { 'Content-Type': 'multipart/form-data' },
               timeout: 0, // large batches stream for as long as they need
               signal: uploadController.signal,
@@ -2038,11 +2132,13 @@ const indexFiles = async () => {
               },
             })
             for (const staged of response.data.staged || []) stagedPaths.push(staged.path)
-            for (const f of response.data.failed || []) errors.push(`${f.filename}: ${f.error}`)
+            for (const f of response.data.failed || []) refused.push(f)
           } catch (err) {
             if (uploadCancelled.value) break
-            errors.push(`Upload of ${group.length} file(s) starting with ${group[0].name}: ` +
-                        describe(err, 'transfer failed'))
+            unsent.push(...group)
+            const which = group.length === 1 ? group[0].name : `${group.length} files starting with ${group[0].name}`
+            errors.push(`${which} could not be sent (${describe(err, 'the transfer failed')}). ` +
+                        'They are still listed here: Add to Collection sends them again.')
           }
           uploaded += group.length
           sentBefore += group.reduce((n, item) => n + sizeOf(item), 0)
@@ -2077,9 +2173,7 @@ const indexFiles = async () => {
         backgroundJobsStore.addUploadJob(data, { localPaths: files.map(f => f.path) })
         jobsStarted += 1
         filesQueued += data.total_files || localPaths.length
-        for (const skipped of data.skipped_files || []) {
-          errors.push(`${skipped.filename}: ${skipped.error}`)
-        }
+        for (const skipped of data.skipped_files || []) refused.push(skipped)
       } catch (err) {
         errors.push(describe(err, 'Could not start indexing'))
       }
@@ -2131,12 +2225,16 @@ const indexFiles = async () => {
     return
   }
 
+  if (refused.length) backgroundJobsStore.rememberRefused(collectionId, refused)
+
   if (jobsStarted > 0) {
     indexSuccess.value = true
     indexResult.value = { count: filesQueued, jobs: jobsStarted, background: true }
     justIndexed.value = true
-    addSectionOpen.value = false
-    selectedPaths.value = []
+    // Open while there is something to read or send again; closed, the
+    // error line below is out of sight.
+    addSectionOpen.value = errors.length > 0
+    selectedPaths.value = unsent
     // The job may land its first documents before anyone looks again;
     // the store's throttled refresh tick keeps the list growing after this.
     loadDocuments()
@@ -2145,8 +2243,11 @@ const indexFiles = async () => {
 
   if (errors.length > 0) {
     indexError.value = errors.join('; ')
+    if (jobsStarted === 0 && unsent.length) selectedPaths.value = unsent
   } else {
     selectedPaths.value = []
+    // Every file was refused: the reasons are in the row above the list.
+    if (jobsStarted === 0 && refused.length) addSectionOpen.value = false
   }
 }
 
@@ -2762,6 +2863,19 @@ const loadSyncFolders = async () => {
 }
 const runFolderSync = async (folder, prune) => {
   const collectionId = collectionStore.currentCollectionId
+  if (prune) {
+    // One click removed every source whose file was not found, which on a
+    // share that happens to be disconnected is all of them.
+    const sure = await ui.confirm({
+      title: 'Remove sources whose files are gone?',
+      message: `Every source from ${folder.path} whose file is no longer there is removed from this ` +
+        'collection. If the folder is only unreachable right now, that is all of them. ' +
+        'Adding a file back indexes it again.',
+      confirmLabel: 'Sync and remove',
+      danger: true,
+    })
+    if (!sure) return
+  }
   syncingPath.value = folder.path
   try {
     const { data } = await http.post('/documents/sync-folder', {
@@ -2800,6 +2914,11 @@ const runFolderSync = async (folder, prune) => {
 watch(() => collectionStore.currentCollectionId, (newId) => {
   docKind.value = ''
   kindCounts.value = {}
+  // Not the last collection's rows under this one's name while its own load,
+  // or if they fail to: ticking one put another collection's source into
+  // this one's selection.
+  documents.value = []
+  docTotal.value = 0
   loadDocuments()
   loadSyncFolders()
   // The selection is kept per collection (selectionStore), so switching

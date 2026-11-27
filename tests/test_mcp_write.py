@@ -1211,8 +1211,18 @@ def test_identical_bytes_under_another_name_keep_a_quarantine_and_label(indexer,
     doc_id = _rows(indexer, "note.md")[0]["document_id"]
     label = _decide(indexer, doc_id)
 
-    upload("copy.md", NOTES.encode())
+    # The same bytes under another name are refused now, not swapped in under
+    # the new name: either way the hold and the label stay, and a held source
+    # is not named to whoever tried.
+    from fastapi import HTTPException
 
+    try:
+        upload("copy.md", NOTES.encode())
+    except HTTPException as refused:
+        assert refused.status_code == 422
+        assert "note.md" not in str(refused.detail) and "identical to a source" in str(refused.detail)
+
+    assert not _rows(indexer, "copy.md")
     _assert_decided(indexer, doc_id, label)
 
 

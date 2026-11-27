@@ -1,4 +1,5 @@
 import { ref, watch } from 'vue'
+import { copyOrShow } from './clipboard'
 
 // Citation helpers shared by the Library, the source panel and Ask. The server
 // builds every citation (one implementation of the style rules, from the
@@ -57,10 +58,14 @@ export async function copyRich(text, html) {
         'text/plain': new Blob([text], { type: 'text/plain' }),
         'text/html': new Blob([html], { type: 'text/html' }),
       })])
-      return
+      return true
     } catch { /* fall through to plain text */ }
   }
-  await navigator.clipboard.writeText(text)
+  // On a plain-HTTP host there is no navigator.clipboard at all, and this
+  // line used to throw "Cannot read properties of undefined". copyOrShow
+  // copies the older way, or shows the text selected for a manual copy.
+  // Resolves to true when the text reached the clipboard.
+  return copyOrShow(text, 'Text to copy')
 }
 
 export function downloadText(content, filename, mediaType = 'text/plain') {

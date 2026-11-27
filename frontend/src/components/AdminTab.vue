@@ -555,8 +555,12 @@
         </div>
 
         <div class="flex items-center justify-end gap-2">
+          <span v-if="policyLoadError" class="text-xs text-error" role="alert" data-testid="policy-load-error">
+            {{ policyLoadError }}
+            <button type="button" class="link" @click="loadPolicy">Try again</button>
+          </span>
           <span v-if="policySaved" class="text-xs text-success">Saved</span>
-          <button class="btn btn-sm btn-primary" :disabled="policySaving" @click="savePolicy">
+          <button class="btn btn-sm btn-primary" :disabled="policySaving || !policyLoaded" data-testid="policy-save" @click="savePolicy">
             <span v-if="policySaving" class="loading loading-spinner loading-xs"></span>
             Save policy settings
           </button>
@@ -921,17 +925,30 @@ const policyForm = reactive({
 const policySaving = ref(false)
 const policySaved = ref(false)
 
+// Until the server's settings have been read the form shows built-in
+// defaults, and Save sends the whole form: saving then turned the
+// acceptable-use prompt off, blanked its text and reset the scan actions.
+const policyLoaded = ref(false)
+const policyLoadError = ref('')
+
 const loadPolicy = async () => {
+  policyLoadError.value = ''
   try {
     const resp = await http.get('/api/config')
     for (const k of Object.keys(policyForm)) {
       if (resp.data[k] !== undefined && resp.data[k] !== null) policyForm[k] = resp.data[k]
     }
     policyForm.aup_version = String(policyForm.aup_version)
-  } catch { /* leave defaults */ }
+    policyLoaded.value = true
+  } catch (err) {
+    if (!policyLoaded.value) {
+      policyLoadError.value = 'The current policy settings could not be read, so they cannot be changed yet.'
+    }
+  }
 }
 
 const savePolicy = async () => {
+  if (!policyLoaded.value) return
   policySaving.value = true
   policySaved.value = false
   try {

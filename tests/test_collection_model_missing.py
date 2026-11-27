@@ -163,7 +163,9 @@ def test_a_reindex_with_a_model_relabels_only_after_the_new_index_is_saved(monke
     monkeypatch.setattr(rs, "VectorStore", Store)
     monkeypatch.setattr(rs, "DocumentIndexer", lambda **kw: SimpleNamespace(collection_id=None))
     service = rs.ReindexService()
-    monkeypatch.setattr(service, "_get_documents_to_reindex", lambda store, d: [{"document_id": "d1"}])
+    monkeypatch.setattr(service, "_get_documents_to_reindex",
+                        lambda store, d: [{"document_id": "d1", "path": tmp_path / "d1.txt"}])
+    monkeypatch.setattr(rs, "_decisions_before", lambda store: {})
     monkeypatch.setattr(service, "_reindex_documents", lambda *a, **k: order.append("embed") or [])
     monkeypatch.setattr(service, "_finish_reindex", lambda *a, **k: None)
     monkeypatch.setattr(rs, "_safe_supersede_marks", lambda store: [])

@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 from pathlib import Path
 import shutil
 
-from fastapi import HTTPException, Query, Response, UploadFile, File, status
+from fastapi import Form, HTTPException, Query, Response, UploadFile, File, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -41,6 +41,7 @@ from models.schemas import (
     SyncFoldersResponse,
 )
 from services.upload_service import new_staged_path, upload_service
+from services.safe_names import safe_upload_name
 from services.form_field_extractor import (
     extract_form_fields,
     estimate_form_likelihood,
@@ -84,6 +85,19 @@ def _require_ingest(collection_id: str) -> None:
     """
     _require_write(collection_id)
     governance.require_aup(get_request_user())
+    _refuse_while_reindexing(collection_id)
+
+
+def _refuse_while_reindexing(collection_id: str) -> None:
+    """A full re-index rebuilds the collection in a second copy of its index
+    and swaps it in at the end. A source added or removed meanwhile is not in
+    that copy: an upload that answered 201 was gone when the re-index
+    finished, with its file left on disk. Bulk delete always refused; every
+    other way of changing the sources does now."""
+    from services.reindex_service import REINDEXING_REFUSAL, is_reindexing
+
+    if is_reindexing(collection_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=REINDEXING_REFUSAL)
 
 
 # The action an unrestricted server path needs an operator for (see below).
@@ -186,6 +200,27 @@ def _storage_error(error: StorageLimitExceeded) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.to_detail())
 
 
+def _upload_collection(in_url: Optional[str], in_form: Optional[str]) -> str:
+    """The collection an upload is for, from the URL or from the form beside the files.
+
+    Only the URL was read, while the browser sent it in the form. Every file
+    added from a browser to a collection other than Default was therefore
+    staged under Default, and its index job, finding a path outside its own
+    staging folder, recorded a reference to that temporary copy instead of
+    storing the file. Both places are read now, and they must agree.
+    """
+    # A caller inside the server passes one of them and leaves the other at
+    # its FastAPI default, which is not a string.
+    in_url = in_url.strip() if isinstance(in_url, str) else ""
+    in_form = in_form.strip() if isinstance(in_form, str) else ""
+    if in_url and in_form and in_url != in_form:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"collection_id: the address says '{in_url}' and the form says '{in_form}'. Send one.",
+        )
+    return in_url or in_form or "default"
+
+
 def _unsupported_message(filename: str) -> str:
     """Why a file was refused: the specific reason, plus any admin-registered types."""
     reason = unsupported_reason(filename)
@@ -204,7 +239,8 @@ def _unsupported_message(filename: str) -> str:
 )
 def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool, not on the event loop
     files: List[UploadFile] = File(...),
-    collection_id: str = "default",
+    collection_id: Optional[str] = Query(None),
+    collection_id_field: Optional[str] = Form(None, alias="collection_id"),
 ) -> UploadResponse:
     """
     Upload one or more documents and automatically index their contents.
@@ -224,6 +260,7 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
         )
 
     # Get indexer for the collection
+    collection_id = _upload_collection(collection_id, collection_id_field)
     _require_ingest(collection_id)
     try:
         indexer = get_indexer(collection_id)
@@ -254,6 +291,7 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
     policy_refusals = 0
     storage_refusals = 0
     unreadable_files = 0
+    plainly_said = 0
     total_pages = 0
     total_chunks = 0
     uploaded_by = get_request_user()
@@ -269,16 +307,8 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
             # Preserve relative path context by replacing separators with underscores
             # This handles folder uploads where file.filename may be "src/utils/helper.py"
             # Converting to "src_utils_helper.py" prevents collisions and preserves context
-            raw_filename = file.filename.replace('\\', '/').lstrip('/')
-            if '/' in raw_filename:
-                # Folder upload - flatten path to safe filename
-                safe_filename = raw_filename.replace('/', '_')
-            else:
-                # Single file upload - use as-is
-                safe_filename = raw_filename
-            # Neutralize path traversal / reserved names that survive flattening
-            if safe_filename in ("..", ".") or safe_filename.startswith(".."):
-                safe_filename = safe_filename.replace("..", "_")
+            # (services/safe_names.py: also drives, devices and over-long names.)
+            safe_filename = safe_upload_name(file.filename)
             # Indexed from a private folder, and only then moved to its name: a
             # re-upload that fails must leave the version already there.
             with collection_write_lock(collection_id), tempfile.TemporaryDirectory(
@@ -288,16 +318,38 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
                 with open(staged, "wb") as f:
                     shutil.copyfileobj(file.file, f)
 
+                # The same bytes under another name are already a source here.
+                store = indexer.vector_store.metadata_store
+                document_id = governance.content_hash_of(staged)[:16]
+                twin = governance.twin_under_another_name(store, document_dir, document_id, safe_filename)
+                if twin:
+                    raise upload_failures.DuplicateSource(safe_filename, governance.twin_name(twin))
+                was_here = store.get_document_info(document_id) is not None
+
                 # Index the document
                 doc_metadata = indexer.index_document(
                     staged, safe_filename,
                     collection_id=collection_id, uploaded_by=uploaded_by,
                 )
-                os.replace(staged, document_dir / safe_filename)
+                try:
+                    os.replace(staged, document_dir / safe_filename)
 
-                # Register document with collection
-                collection_service.add_document(collection_id, doc_metadata.document_id)
-                governance.retire_older_versions(collection_id, indexer, doc_metadata.document_id, actor=uploaded_by)
+                    # Register document with collection
+                    collection_service.add_document(collection_id, doc_metadata.document_id)
+                    governance.retire_older_versions(collection_id, indexer, doc_metadata.document_id, actor=uploaded_by)
+                except Exception:
+                    # Indexed, but its file could not be put in place (a
+                    # locked file on Windows, a busy database). Left as it
+                    # was, the source was listed and searchable with no file,
+                    # and its missing file stopped every later re-index.
+                    if not was_here:
+                        try:
+                            indexer.delete_document(doc_metadata.document_id)
+                            collection_service.remove_document(collection_id, doc_metadata.document_id)
+                            indexer.save_index()
+                        except Exception as undo:  # noqa: BLE001
+                            logger.error(f"Could not undo the half-added {safe_filename}: {undo}")
+                    raise
             logger.info(f"Saved uploaded file: {safe_filename} to collection {collection_id}")
 
             indexed_docs.append(doc_metadata.document_id)
@@ -314,6 +366,12 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
             elif _is_unreadable_file(e):
                 unreadable_files += 1
                 logger.warning(f"Could not read {file.filename}: {e}")
+            elif upload_failures.callers_problem(e):
+                # An empty file, a damaged one, a name too long to store, a
+                # duplicate: about the file, not the server. These answered
+                # 500 with the raw error, which can name a server path.
+                plainly_said += 1
+                logger.warning(f"Could not add {file.filename}: {e}")
             else:
                 logger.error(f"Failed to index {file.filename}: {e}")
             # D1: the reason and the next step, not only the raw error.
@@ -341,13 +399,21 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
                 status_code=413,
                 detail=error_details,
             )
+        callers = policy_refusals + storage_refusals + unreadable_files + plainly_said == len(failed_docs)
+        if callers and plainly_said:
+            # The reason and the next step for each file. The raw error, which
+            # can name a server path, stays in the log.
+            said = "; ".join(f"{f['filename']}: {f['reason']} {f['fix']}" for f in failed_docs[:5])
+            more = f" (and {len(failed_docs) - 5} more)" if len(failed_docs) > 5 else ""
+            detail = (said if len(failed_docs) == 1
+                      else f"None of the {len(failed_docs)} files could be added. {said}{more}")
+        else:
+            # A policy refusal or a reader's own verdict is written for the
+            # person who uploaded the file, so it is passed on as it is.
+            detail = f"All files failed to index. Errors: {error_details}"
         raise HTTPException(
-            status_code=(
-                422
-                if policy_refusals + storage_refusals + unreadable_files == len(failed_docs)
-                else status.HTTP_500_INTERNAL_SERVER_ERROR
-            ),
-            detail=f"All files failed to index. Errors: {error_details}",
+            status_code=422 if callers else status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=detail,
         )
 
     if failed_docs:
@@ -378,7 +444,8 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
 )
 def stage_uploads(  # sync: disk writes run in FastAPI's threadpool
     files: List[UploadFile] = File(...),
-    collection_id: str = "default",
+    collection_id: Optional[str] = Query(None),
+    collection_id_field: Optional[str] = Form(None, alias="collection_id"),
 ) -> dict:
     """
     Save uploaded files into the collection's staging folder WITHOUT indexing
@@ -399,6 +466,7 @@ def stage_uploads(  # sync: disk writes run in FastAPI's threadpool
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No files provided",
         )
+    collection_id = _upload_collection(collection_id, collection_id_field)
     _require_ingest(collection_id)
     try:
         get_indexer(collection_id)
@@ -420,25 +488,30 @@ def stage_uploads(  # sync: disk writes run in FastAPI's threadpool
             failed.append({"filename": "", "error": "missing filename"})
             continue
         if not is_supported_upload(file.filename, file.file):
-            failed.append({"filename": file.filename, "error": _unsupported_message(file.filename)})
+            message = _unsupported_message(file.filename)
+            failed.append({"error": message, **upload_failures.explain(file.filename, f"unsupported: {message}")})
             continue
         try:
             _check_upload_file_size(file)
         except UploadTooLarge as e:
-            failed.append({"filename": file.filename, "error": str(e)})
+            failed.append({"error": str(e), **upload_failures.explain(file.filename, e)})
             continue
-        raw_filename = file.filename.replace('\\', '/').lstrip('/')
-        safe_filename = raw_filename.replace('/', '_') if '/' in raw_filename else raw_filename
-        if safe_filename in ("..", ".") or safe_filename.startswith(".."):
-            safe_filename = safe_filename.replace("..", "_")
+        file_path = None
         try:
+            safe_filename = safe_upload_name(file.filename)
             file_path = new_staged_path(collection_id, safe_filename)
+            if file_path.resolve().parent.parent != collection_service.get_staging_path(collection_id).resolve():
+                raise ValueError("The file has no usable name.")
             with open(file_path, "wb") as f:
                 shutil.copyfileobj(file.file, f)
             staged.append({"filename": safe_filename, "path": str(file_path)})
         except Exception as e:
+            if file_path is not None:
+                shutil.rmtree(file_path.parent, ignore_errors=True)
             logger.error(f"Failed to stage {file.filename}: {e}")
-            failed.append({"filename": file.filename, "error": str(e)})
+            # The reason in plain words: the raw error can name a server path.
+            said = upload_failures.explain(file.filename, e)
+            failed.append({"error": said["reason"], **said})
 
     return {"staged": staged, "failed": failed, "collection_id": collection_id}
 
@@ -1371,6 +1444,9 @@ def index_local_files_async(request: IndexLocalAsyncRequest) -> UploadJobRespons
             continue
         valid_paths.append(file_path)
 
+    # The reason and the next step beside each raw error, as for a failed file.
+    skipped = [{**s, **upload_failures.explain(s["filename"], s["error"])} for s in skipped]
+
     if not valid_paths:
         detail = "No files could be indexed"
         if skipped:
@@ -1821,7 +1897,7 @@ def list_documents(
                 doc_path = Path(source_path)
             else:
                 # Uploaded file - use documents directory
-                doc_path = document_dir / doc["filename"]
+                doc_path = governance.document_file(document_dir, doc)
 
             # Get timestamp from file modification time or upload_timestamp
             # Handle None values by defaulting to empty string. The stat()
@@ -1909,7 +1985,7 @@ def _resolve_document_file(document_id: str, collection_id: str) -> tuple[dict, 
                 detail=f"Source file no longer exists at: {doc_info['source_path']}. The file may have been moved or deleted.",
             )
     else:
-        doc_path = indexer_manager.get_documents_path(collection_id) / doc_info["filename"]
+        doc_path = governance.document_file(indexer_manager.get_documents_path(collection_id), doc_info)
         if not doc_path.exists():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -2494,6 +2570,7 @@ def delete_document(  # sync: FAISS rebuild on delete runs in the threadpool
             )
 
         _require_write(collection_id)
+        _refuse_while_reindexing(collection_id)
 
         # A document held for review looks absent to everyone but an admin,
         # here as in /api/v1: only the reviewer may remove it.

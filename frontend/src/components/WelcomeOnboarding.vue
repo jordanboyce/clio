@@ -253,6 +253,7 @@ import { ref, computed, nextTick, watch, onMounted, toRef } from 'vue'
 import { useOverlayFocus } from '../composables/useOverlayFocus'
 import { Check, ScrollText } from 'lucide-vue-next'
 import http from '../utils/http'
+import { useUiStore } from '../stores/uiStore'
 import EmbeddingSetup from './EmbeddingSetup.vue'
 import { useUserStore } from '../stores/userStore'
 import { useCollectionStore } from '../stores/collectionStore'
@@ -439,7 +440,9 @@ const connectKey = async () => {
     // Best-effort server-side store so the MCP chat path can use it too.
     await http.post('/api/agent/config', { provider: id, api_key: key })
   } catch (e) {
-    console.warn('Could not store key server-side:', e?.message || e)
+    // As Settings says it: connected here is not connected everywhere.
+    useUiStore().notify(`Connected in this browser, but the key was not saved on the server (${e?.message || 'it did not accept it'}), `
+      + 'so background work such as reading scans cannot use it.', 'warning', { duration: 10000 })
   }
   setActiveProviderLS(id)
   busy.value = false

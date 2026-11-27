@@ -50,8 +50,22 @@
   </div>
 </template>
 
+<script>
+// What has been typed and not yet added. The panel is taken down whenever it
+// is not showing (pressing Link, pressing Text again, closing Add sources),
+// and the text went with it: a long pasted note was gone on one stray click.
+// Kept here, outside the component, it is there when the panel comes back.
+const draft = { title: '', html: '' }
+
+/** Forget the draft (the tests start each case clean). */
+export function clearDraft() {
+  draft.title = ''
+  draft.html = ''
+}
+</script>
+
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Bold, ClipboardPaste, Code, Heading2, Italic, List, ListOrdered, RemoveFormatting, TextQuote } from 'lucide-vue-next'
 import { plainTextToHtml, readableLength, sanitizeRichText } from '../utils/richText'
 
@@ -61,8 +75,9 @@ const props = defineProps({
 const emit = defineEmits(['submit'])
 
 const editor = ref(null)
-const title = ref('')
-const html = ref('')
+const title = ref(draft.title)
+const html = ref(draft.html)
+watch(title, (value) => { draft.title = value })
 const chars = computed(() => readableLength(html.value))
 const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl'
 
@@ -80,7 +95,10 @@ const TOOLS = [
   { label: 'Clear formatting', title: 'Clear formatting', icon: RemoveFormatting, command: 'removeFormat' },
 ]
 
-const sync = () => { html.value = editor.value ? editor.value.innerHTML : '' }
+const sync = () => {
+  html.value = editor.value ? editor.value.innerHTML : ''
+  draft.html = html.value
+}
 
 const focusEditor = () => editor.value?.focus()
 
@@ -166,10 +184,16 @@ const clear = () => {
   title.value = ''
   if (editor.value) editor.value.innerHTML = ''
   html.value = ''
+  draft.title = ''
+  draft.html = ''
 }
 defineExpose({ clear, focus: focusEditor })
 
-onMounted(() => nextTick(focusEditor))
+onMounted(() => {
+  // Through the same cleaning as a paste: nothing is put in the page as markup unchecked.
+  if (draft.html && editor.value) editor.value.innerHTML = sanitizeRichText(draft.html)
+  nextTick(focusEditor)
+})
 </script>
 
 <style scoped>

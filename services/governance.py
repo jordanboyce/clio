@@ -37,6 +37,7 @@ from fastapi import HTTPException
 from config import settings
 from services import audit
 from services.collection_locks import holding_collection_lock
+from services.safe_names import stored_path
 
 logger = logging.getLogger(__name__)
 
@@ -226,11 +227,39 @@ def remove_document(
     }
 
 
+def twin_under_another_name(store: Any, documents_dir: Path, document_id: str,
+                            filename: str) -> Optional[Dict[str, Any]]:
+    """The source that already holds these bytes under another name, if its file is still there.
+
+    With its file gone (an original lost to an earlier fault, say) there is
+    nothing to keep, and adding the bytes again under any name is how the
+    source gets its file back. Returns the source's row; ``twin_name`` gives
+    the name it may be called by.
+    """
+    row = store.get_document_info(document_id)
+    if not row or row.get("filename") == filename:
+        return None
+    try:
+        present = document_file(documents_dir, row).is_file()
+    except OSError:
+        present = False
+    return row if present else None
+
+
+def twin_name(row: Dict[str, Any]) -> Optional[str]:
+    """What to call the source a duplicate matches: nothing, when it is held for review."""
+    return None if is_hidden(row) else row.get("filename")
+
+
 def document_file(documents_dir: Path, doc_info: Dict[str, Any]) -> Path:
     """Where a document's bytes are: its stored copy, or a local reference's original."""
     if doc_info.get("source_type") == "local_reference" and doc_info.get("source_path"):
         return Path(doc_info["source_path"])
-    return documents_dir / doc_info["filename"]
+    # Never outside the folder, whatever the row says (services/safe_names.py).
+    try:
+        return stored_path(documents_dir, doc_info.get("filename"))
+    except ValueError:
+        return Path(documents_dir) / ".no-such-file"
 
 
 @holding_collection_lock
@@ -308,13 +337,23 @@ def remove_source_file(documents_dir: Path, doc_info: Dict[str, Any],
     """
     if doc_info.get("source_type") == "local_reference":
         return False
-    path = documents_dir / doc_info["filename"]
+    try:
+        path = stored_path(documents_dir, doc_info.get("filename"))
+    except ValueError:
+        return False
     try:
         if written_before is not None and path.stat().st_mtime > written_before:
             logger.info(f"Keeping {path.name}: it was written after its removal was requested")
             return False
         path.unlink()
     except FileNotFoundError:
+        return False
+    except OSError as e:
+        # A file held open by a viewer or a virus scan on Windows. The source
+        # is already out of the index, so failing here answered 500 for a
+        # delete that had happened, skipped saving the index, and then said
+        # "not found" to the retry. The file is reported as left behind.
+        logger.warning(f"Could not delete the stored file {path.name}: {e}")
         return False
     return True
 

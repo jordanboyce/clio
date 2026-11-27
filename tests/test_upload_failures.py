@@ -12,6 +12,10 @@ from services.upload_failures import explain
     (RuntimeError("PDF is encrypted with a password"), "password", "without the password"),
     (RuntimeError("Collection storage limit reached"), "storage limit", "Remove sources"),
     (RuntimeError("weird internal failure at /srv/clio/data/x"), "could not be indexed", "Retry"),
+    (ValueError("Could not create any chunks from notes.txt"), "No text was found", "not empty"),
+    (OSError(36, "File name too long", "/srv/clio/data/collections/x/.staged/t/aaaa.txt"), "name is too long", "Shorten"),
+    ("file not found", "no longer where it was", "add it again"),
+    (RuntimeError("Audio transcription requires the optional audio extras."), "cannot transcribe", "full image"),
 ])
 def test_each_failure_names_a_reason_and_a_fix(error, reason, fix):
     out = explain("f.pdf", error)
@@ -28,8 +32,12 @@ def test_the_upload_response_lists_failed_files_with_their_reason(monkeypatch, t
 
     from api import documents as docs_api
 
+    class Store:
+        def get_document_info(self, document_id):
+            return None
+
     class Indexer:
-        vector_store = type("VS", (), {"vectors_pending": False})()
+        vector_store = type("VS", (), {"vectors_pending": False, "metadata_store": Store()})()
 
         def index_document(self, path, name, **kw):
             if name == "scan.pdf":

@@ -9,6 +9,7 @@ Each collection has:
 
 import logging
 import shutil
+import time
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -17,6 +18,48 @@ from services.app_database import app_db
 from config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def checked_collection_settings(*, name=None, description=None, color=None,
+                                chunk_size=None, chunk_overlap=None) -> Dict[str, int]:
+    """Refuse values a collection cannot be opened with. Returns the chunk sizes as whole numbers.
+
+    The global CHUNK_SIZE and CHUNK_OVERLAP were range-checked; a collection's
+    own were stored as they came. An overlap larger than the chunk size, a
+    size of 0 or the word "big" was accepted with 201, and the collection
+    could then not be opened at all: every route answered 404 or 500. Both
+    sizes are checked together, so pass the one already in force with the one
+    being changed. Raises ValueError, one sentence for each problem.
+    """
+    from config import setting_problems
+
+    problems = []
+    for label, value, longest in (("name", name, None), ("description", description, None), ("color", color, 32)):
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            problems.append(f"{label} must be text.")
+        elif longest and len(value) > longest:
+            problems.append(f"{label} must be at most {longest} characters.")
+    sizes = {}
+    for label, value in (("chunk_size", chunk_size), ("chunk_overlap", chunk_overlap)):
+        if value is None:
+            continue
+        try:
+            if isinstance(value, bool) or float(value) != int(float(value)):
+                raise ValueError
+            sizes[label] = int(float(value))
+        except (TypeError, ValueError):
+            problems.append(f"{label} must be a whole number (it is {value!r}).")
+    if not problems:
+        problems = setting_problems(sizes, env_names=False)
+    if problems:
+        raise ValueError(" ".join(problems))
+    return sizes
+
+
+# The folder of a deleted collection whose files were in use when it was deleted.
+_DELETED_PREFIX = ".deleted-"
 
 
 class CollectionService:
@@ -64,12 +107,14 @@ class CollectionService:
         Returns:
             Collection details
         """
+        sizes = checked_collection_settings(name=name, description=description, color=color,
+                                            chunk_size=chunk_size, chunk_overlap=chunk_overlap)
         collection_id = app_db.create_collection(
             name=name,
             description=description,
             color=color,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
+            chunk_size=sizes["chunk_size"],
+            chunk_overlap=sizes["chunk_overlap"],
             embedding_model=embedding_model,
             owner_id=owner_id,
             mcp_display_name=None,
@@ -116,7 +161,8 @@ class CollectionService:
             if (doc.get("source_type") or "upload") == "local_reference" and source_path:
                 path = Path(source_path)
             else:
-                path = documents_dir / (doc.get("filename") or "")
+                from services.governance import document_file
+                path = document_file(documents_dir, doc)
             key = str(path)
             if key in seen or not path.is_file():
                 continue
@@ -298,6 +344,16 @@ class CollectionService:
         # clone) lands here, so the scan lives here too: the verdict is stored
         # with the text and cannot be skipped by a new caller. '' means
         # "scanned, clean"; NULL would mean "never scanned".
+        if chunk_size is not None or chunk_overlap is not None:
+            # Checked against the one that is staying, not only on its own.
+            current = app_db.get_collection(collection_id) or {}
+            sizes = checked_collection_settings(
+                chunk_size=chunk_size if chunk_size is not None else current.get("chunk_size"),
+                chunk_overlap=chunk_overlap if chunk_overlap is not None else current.get("chunk_overlap"),
+            )
+            chunk_size = sizes.get("chunk_size") if chunk_size is not None else None
+            chunk_overlap = sizes.get("chunk_overlap") if chunk_overlap is not None else None
+        checked_collection_settings(name=name, description=description, color=color)
         guide_flag = None
         if guide is not None:
             guide_flag = authored_text.dump_flag(authored_text.scan(guide, f"guide of {collection_id}"))
@@ -331,12 +387,29 @@ class CollectionService:
             try:
                 shutil.rmtree(collection_dir)
                 logger.info(f"Deleted collection directory: {collection_dir}")
-            except PermissionError as e:
-                logger.warning(f"Could not delete collection directory (files may be locked): {e}")
-            except Exception as e:
-                logger.error(f"Error deleting collection directory: {e}")
+            except Exception as e:  # noqa: BLE001 - a locked file on Windows, usually
+                # The collection is gone from the list, so its files must not
+                # stay where a new collection could find them, or stay for
+                # good with nothing pointing at them. Set aside under a name
+                # no collection has, and removed at the next start.
+                aside = self.base_dir / f"{_DELETED_PREFIX}{collection_id}-{int(time.time())}"
+                try:
+                    collection_dir.rename(aside)
+                    logger.warning(f"Could not delete {collection_dir} ({e}); it was set aside as "
+                                   f"{aside.name} and is removed at the next start.")
+                except OSError:
+                    logger.error(f"Could not delete the files of collection '{collection_id}' ({e}). "
+                                 f"They are still at {collection_dir}; remove that folder by hand.")
 
         return True
+
+    def sweep_deleted(self) -> int:
+        """Remove the folders of deleted collections that could not be removed at the time."""
+        removed = 0
+        for folder in self.base_dir.glob(f"{_DELETED_PREFIX}*"):
+            shutil.rmtree(folder, ignore_errors=True)
+            removed += 0 if folder.exists() else 1
+        return removed
 
     def get_documents_path(self, collection_id: str) -> Path:
         self._ensure_collection_dirs(collection_id)

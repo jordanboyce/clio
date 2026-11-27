@@ -54,6 +54,7 @@ import ipaddress
 import json
 import logging
 import re
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Set
@@ -275,6 +276,33 @@ def effective_classification(collection: Any, doc_classification: Optional[str])
     return own or inherited
 
 
+# Collections held local only while a job rebuilds the rows that say so.
+_kept_local: set = set()
+_kept_local_lock = threading.Lock()
+
+
+@contextmanager
+def keeping_local(collection_id: str, local_only: bool):
+    """Hold a collection local only for the length of a job that empties its index.
+
+    A full re-index deletes every document row and writes them again one by
+    one. A collection kept local by a marking on one document therefore
+    stopped being local the moment the rows went, and the rest of its text
+    was sent to the outside embedding provider. The caller reads
+    ``holds_local_only`` before clearing and passes the answer here.
+    """
+    if not local_only:
+        yield
+        return
+    with _kept_local_lock:
+        _kept_local.add(collection_id)
+    try:
+        yield
+    finally:
+        with _kept_local_lock:
+            _kept_local.discard(collection_id)
+
+
 def holds_local_only(collection_id: Optional[str]) -> bool:
     """Whether the collection is local only or has a local-only document in it.
 
@@ -282,6 +310,17 @@ def holds_local_only(collection_id: Optional[str]) -> bool:
     """
     if not collection_id:
         return False
+    if collection_id in _kept_local:
+        return True
+    try:
+        # A re-index of a local-only collection that the server stopped in the
+        # middle of: the rows that carried the marking are not all back yet.
+        from services.collection_service import collection_service
+
+        if (collection_service.base_dir / collection_id / "indexes" / "reindex-local-only").exists():
+            return True
+    except Exception:  # noqa: BLE001 - the ordinary checks below still run
+        pass
     try:
         if collection_local_only(collection_id):
             return True

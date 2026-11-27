@@ -8,7 +8,26 @@ name a path or a library's internals, and says nothing a person can act on.
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, Optional
+
+
+class DuplicateSource(ValueError):
+    """A file whose bytes are already a source in the collection, under another name.
+
+    A source's id is the hash of its bytes, so one collection holds each file
+    once. Adding the same bytes under a second name used to rename the source
+    without a word: the first name vanished from the list, its file stayed on
+    disk with no row pointing at it, and deleting the source left that file
+    behind. The first name is kept now, and the person is told.
+    """
+
+    def __init__(self, filename: str, same_as: Optional[str]):
+        # ``same_as`` is None when the source it matches is held for review:
+        # that one looks absent to everyone but a reviewer, name included.
+        self.filename = filename
+        self.same_as = same_as
+        self.where = f"'{same_as}', which is" if same_as else "a source that is"
+        super().__init__(f"{filename} is identical to {self.where} already in this collection.")
 
 
 def explain(filename: str, error: BaseException | str) -> Dict[str, str]:
@@ -17,16 +36,43 @@ def explain(filename: str, error: BaseException | str) -> Dict[str, str]:
     return {"filename": filename, "reason": reason, "fix": fix}
 
 
+GENERIC_REASON = "It could not be indexed."
+
+
+def callers_problem(error: BaseException | str) -> bool:
+    """Whether the failure is about the file or the request, not about the server.
+
+    An empty file, a damaged one or a name too long to store is the caller's
+    to put right, and answers 422. Only a failure nobody can name, or a model
+    that is out of reach, is the server's (500).
+    """
+    reason, _ = _classify(error)
+    return reason not in (GENERIC_REASON, MODEL_REASON)
+
+
 def retryable(error: BaseException | str) -> bool:
     """False for a refusal the same file meets again: blocked, or rejected by policy."""
     from services.content_policy import BlockedContentError, ContentRejectedError
-    return not isinstance(error, (BlockedContentError, ContentRejectedError))
+    return not isinstance(error, (BlockedContentError, ContentRejectedError, DuplicateSource))
 
 
 def _classify(error: BaseException | str) -> tuple:
     name = type(error).__name__ if isinstance(error, BaseException) else ""
     text = str(error or "").lower()
+    errno_ = getattr(error, "errno", None)
 
+    if isinstance(error, DuplicateSource):
+        return (f"It is identical to {error.where} already in this collection.",
+                "Nothing to do: it does not need adding twice.")
+
+    # ENAMETOOLONG (36 on Linux, 63 on macOS), or Windows' path limit.
+    if errno_ in (36, 63) or "file name too long" in text or "filename too long" in text             or (name == "FileNotFoundError" and len(str(getattr(error, "filename", "") or "")) > 255):
+        return ("Its name is too long for this server to store.",
+                "Shorten the file's name, then add it again.")
+
+    if "audio transcription requires" in text or "audio extras" in text:
+        return ("This install cannot transcribe recordings.",
+                "Use the full image rather than the slim one, or add a written transcript instead.")
     if "image-only" in text or ("ocr" in text and ("disabled" in text or " off" in text)):
         return ("It is a scan with no text to read, and reading scans (OCR) is off on this server.",
                 "Turn on OCR in Settings, Features (or choose a vision model there), then retry.")
@@ -42,7 +88,7 @@ def _classify(error: BaseException | str) -> tuple:
     if "password" in text or "encrypted" in text:
         return ("The file is protected with a password.",
                 "Save a copy without the password, then add that copy.")
-    if "unsupported" in text or "not supported" in text or "no reader" in text or "unknown file type" in text:
+    if "unsupported" in text or "not supported" in text or "no reader" in text or "unknown file type" in text             or "clio can't read" in text:
         return ("Clio cannot read this kind of file.",
                 "Save it as PDF, Word or plain text, or register its type under Settings, Custom file types.")
     if name in ("ExtractionLimitExceeded", "ArchiveLimitError") or "limit" in text and "pars" in text:
@@ -52,11 +98,24 @@ def _classify(error: BaseException | str) -> tuple:
             or "could not be read" in text or "failed to extract" in text or "no text" in text:
         return ("The file could not be read: it may be damaged, or not the format its name says.",
                 "Open it to check it, save it again, then retry.")
+    if "could not create any chunks" in text or "could not extract any pages" in text             or "no content" in text or "is empty" in text:
+        return ("No text was found in it, so there is nothing to search.",
+                "Check that the file is not empty. A scanned page or a picture needs OCR, "
+                "which is turned on in Settings, Features.")
+    if "local_source_roots" in text or "only an admin may add files" in text:
+        return ("This server does not take files from that folder.",
+                "Add the file from your browser instead, or ask an admin to allow the folder.")
+    if name in ("FileNotFoundError", "NotADirectoryError", "IsADirectoryError")             or "file not found" in text or "not a file" in text or "no such file" in text:
+        return ("The file is no longer where it was.",
+                "Check that it still exists, then add it again.")
     if name == "LinkError" or (" from http" in text and "http " in text):
         return ("The page could not be fetched: the site answered with an error or did not answer.",
                 "Check that the address opens in a browser, then retry.")
     if "embedding" in text and ("unavailable" in text or "not available" in text):
-        return ("The search model was not available.",
+        return (MODEL_REASON,
                 "Retry once the search model is ready (the footer says when).")
-    return ("It could not be indexed.",
+    return (GENERIC_REASON,
             "Retry. If it fails again, an admin can find the reason in the server log.")
+
+
+MODEL_REASON = "The search model was not available."

@@ -60,7 +60,19 @@ def new_staged_path(collection_id: str, filename: str) -> Path:
 
 
 def _is_staged(collection_id: str, path: Path) -> bool:
-    return path.resolve().parent.parent == collection_service.get_staging_path(collection_id).resolve()
+    """Whether ``path`` is an upload waiting in a staging folder: this collection's or any other.
+
+    A file in any staging folder is an upload on its way into the library and
+    is never a file to refer to where it lies: the folder is temporary, and
+    is cleared a day later or at the next start. Asking only about this
+    collection's folder is what turned an upload staged under another
+    collection into a reference to a copy that was then deleted.
+    """
+    resolved = Path(path).resolve()
+    if resolved.parent.parent == collection_service.get_staging_path(collection_id).resolve():
+        return True
+    staging = resolved.parent.parent
+    return staging.name == ".staged" and staging.parent.parent == collection_service.base_dir.resolve()
 
 
 def _install_staged(indexer, document_id: str, staged: Path, documents_dir: Path) -> None:
@@ -250,6 +262,9 @@ class UploadService:
     # A waiting list this long means something is submitting in a loop; past
     # here we refuse rather than accept work we will not get to.
     MAX_QUEUED_JOBS = 50
+
+    # adopt_misfiled_uploads has run in this process (once is enough).
+    _misfiled_uploads_checked = False
 
     def __init__(self):
         self._active_threads: Dict[int, threading.Thread] = {}
@@ -581,6 +596,10 @@ class UploadService:
                 requeue.append((job["id"], spec, items))
         self.sweep_staged_uploads(max_age=0, keep=keep_staged)
         try:
+            collection_service.sweep_deleted()
+        except Exception as e:  # noqa: BLE001 - never a reason not to start
+            logger.warning(f"Could not remove the folders of deleted collections: {e}")
+        try:
             counts = app_db.fail_interrupted_jobs(INTERRUPTED_REASON, keep_job_ids=[j for j, _, _ in requeue])
         except Exception as e:
             logger.error(f"Could not reconcile interrupted jobs: {e}")
@@ -606,6 +625,15 @@ class UploadService:
         with self._lock:
             busy = set(self._active_collections.values()) | {q.collection_id for q in self._queue}
         kept = {Path(k).resolve() for k in keep}
+        if not self._misfiled_uploads_checked:
+            # Once for each process, and before anything is removed: these
+            # folders hold the only copy of some sources.
+            self._misfiled_uploads_checked = True
+            try:
+                kept |= self.adopt_misfiled_uploads()
+            except Exception as e:  # noqa: BLE001 - never a reason not to start
+                logger.error(f"Could not check for uploads recorded as references to their staged copy: {e}")
+                return
         for staged in collection_service.base_dir.glob("*/.staged/*"):
             try:
                 if kept and staged.resolve() in kept:
@@ -614,6 +642,83 @@ class UploadService:
                     shutil.rmtree(staged, ignore_errors=True)
             except OSError as e:
                 logger.warning(f"Could not check staged upload {staged}: {e}")
+
+    def adopt_misfiled_uploads(self) -> set:
+        """Store the uploads that were recorded as references to their staged copy.
+
+        From v1.3.0 until this was fixed, a file added from a browser to any
+        collection but Default was staged under Default and indexed as a
+        reference to that temporary copy (see ``_is_staged``). Its text is
+        searchable, but its file is in a folder that the next start clears.
+        Each such file is moved into its collection and its source becomes an
+        ordinary upload. Where the copy is already gone the source stays
+        searchable and is named in the log, so the file can be added again.
+
+        Returns the staged folders that must be kept because their source
+        could not be put right this time.
+        """
+        import sqlite3
+
+        from services.governance import content_hash_of
+
+        keep = set()
+        for db_path in sorted(collection_service.base_dir.glob("*/indexes/metadata.db")):
+            collection_id = db_path.parent.parent.name
+            if collection_id.startswith("."):
+                continue  # a deleted collection's folder, waiting to be removed
+            try:
+                with sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True) as conn:
+                    rows = conn.execute(
+                        "SELECT document_id, filename, source_path FROM documents "
+                        "WHERE source_type = 'local_reference' AND source_path LIKE '%.staged%'"
+                    ).fetchall()
+            except sqlite3.Error:
+                continue  # no such columns yet, or not readable: nothing recorded this way
+            rows = [(doc_id, name, Path(src)) for doc_id, name, src in rows
+                    if name and src and _is_staged(collection_id, Path(src))]
+            if not rows:
+                continue
+            try:
+                store = indexer_manager.get_indexer(collection_id).vector_store.metadata_store
+                documents_dir = indexer_manager.get_documents_path(collection_id)
+            except Exception as e:  # noqa: BLE001 - one damaged collection must not stop the rest
+                logger.error(f"Could not open collection '{collection_id}' to store its staged uploads: {e}")
+                keep |= {staged.parent.resolve() for _, _, staged in rows}
+                continue
+            stored, lost = 0, []
+            with collection_write_lock(collection_id):
+                for document_id, filename, staged in rows:
+                    try:
+                        if staged.is_file():
+                            target = documents_dir / filename
+                            if not target.exists():
+                                os.replace(staged, target)
+                            elif content_hash_of(target) != content_hash_of(staged):
+                                # The name belongs to another source's file.
+                                target = _claim_stored_path(documents_dir, filename)
+                                os.replace(staged, target)
+                                store.rename_document(document_id, target.name)
+                            shutil.rmtree(staged.parent, ignore_errors=True)
+                            stored += 1
+                        else:
+                            lost.append(filename)
+                        store.update_document_source(document_id, None, "upload")
+                    except Exception as e:  # noqa: BLE001
+                        logger.error(f"Could not store the staged upload {filename} in '{collection_id}': {e}")
+                        keep.add(staged.parent.resolve())
+            if stored:
+                logger.warning(
+                    f"Collection '{collection_id}': {stored} uploaded file(s) were held in a temporary "
+                    "folder and are now stored in the collection."
+                )
+            if lost:
+                shown = ", ".join(lost[:20]) + (f" and {len(lost) - 20} more" if len(lost) > 20 else "")
+                logger.warning(
+                    f"Collection '{collection_id}': the stored file of {len(lost)} uploaded source(s) was "
+                    f"cleared from a temporary folder by an earlier version. They are still searchable, "
+                    f"but cannot be opened or re-indexed until the files are added again: {shown}"
+                )
+        return keep
 
     def subscribe_to_events(self, job_id: int) -> queue.Queue:
         """Subscribe to real-time progress events for a job.
@@ -825,6 +930,12 @@ class UploadService:
         with self._lock:
             return collection_id in self._active_collections.values()
 
+    def has_live_job(self, collection_id: str) -> bool:
+        """True while a job for this collection is running or waiting for its turn."""
+        with self._lock:
+            return (collection_id in self._active_collections.values()
+                    or any(q.collection_id == collection_id for q in self._queue))
+
     def is_live(self, job_id: int) -> bool:
         """True while a job is waiting for a slot or running."""
         with self._lock:
@@ -958,12 +1069,23 @@ class UploadService:
                                      size_bytes=_size_of(source_path), staged_source=source_path)
 
             if copy_to_library:
+                copied = {}
+
                 def stage_copy() -> Path:
                     final_path = _claim_stored_path(documents_dir, source_path.name)
+                    copied["path"] = final_path
                     shutil.copy2(str(source_path), str(final_path))
                     return final_path
 
-                return _BulkFileWork(display_name=source_path.name, stage=stage_copy,
+                def remove_copy():
+                    # A file that failed or was cancelled left its copy in the
+                    # library with no source for it, and each retry added
+                    # another under name_1, name_2 and so on.
+                    path = copied.pop("path", None)
+                    if path is not None:
+                        path.unlink(missing_ok=True)
+
+                return _BulkFileWork(display_name=source_path.name, stage=stage_copy, cleanup=remove_copy,
                                      size_bytes=_size_of(source_path))
 
             def finalize(indexer, doc_metadata):
@@ -1556,6 +1678,19 @@ class UploadService:
             str(root), source_type=self.FOLDER_SYNC_SOURCE_TYPE
         )
 
+        if prune_missing and tracked and not files_found:
+            # A share that is not mounted, or a clone that came up empty,
+            # looks exactly like a folder whose every file was deleted. Taking
+            # it at its word removed every source synced from the folder,
+            # with their review decisions, on a watched folder with nobody
+            # asked. Nothing is removed; the person can delete the sources
+            # themselves if the files really are gone.
+            raise ValueError(
+                f"{root} has no files in it right now, so nothing was removed. A folder that is "
+                f"unreachable looks the same as one that was emptied. If its {len(tracked)} "
+                f"source(s) really are gone, delete them from the list."
+            )
+
         replaced: List[str] = []
         pruned: List[str] = []
         replaced_paths: List[str] = []
@@ -1792,7 +1927,7 @@ class UploadService:
         submission order, so per-file progress events and the processed_files
         counter behave like the old one-file-at-a-time loop.
         """
-        from services import governance
+        from services import governance, upload_failures
 
         results = {
             "documents_processed": 0,
@@ -1822,6 +1957,11 @@ class UploadService:
 
         try:
             app_db.update_upload_job(job_id, status="running")
+            # A job started some other way than through a route (a watched
+            # folder's sync) meets the same rule the routes apply.
+            from services.reindex_service import REINDEXING_REFUSAL, is_reindexing
+            if is_reindexing(collection_id):
+                raise RuntimeError(REINDEXING_REFUSAL)
             indexer = indexer_manager.get_indexer(collection_id)
             # One clear job error up front beats fetching and extracting every
             # file only to fail each at the embedding step. A model that is
@@ -2022,6 +2162,11 @@ class UploadService:
                 for (idx, work, _), meta in zip(batch, metas):
                     complete_file(idx, work, meta)
 
+            # document id -> the first file of this job with those bytes
+            claimed: Dict[str, str] = {}
+            twins_lock = threading.Lock()
+            documents_dir = indexer_manager.get_documents_path(collection_id)
+
             batcher = ChunkBatcher(settings.bulk_flush_chunks)
             max_workers = max(1, settings.bulk_extract_workers)
             executor = ThreadPoolExecutor(
@@ -2035,6 +2180,18 @@ class UploadService:
                     collection_id, work.size_bytes, work.display_name
                 )
                 index_path = work.stage()
+                if work.staged_source is not None:
+                    # A browser upload whose bytes are already a source here
+                    # under another name, or are another file of this job.
+                    document_id = governance.content_hash_of(index_path)[:16]
+                    with twins_lock:
+                        first = claimed.setdefault(document_id, work.display_name)
+                    if first != work.display_name:
+                        raise upload_failures.DuplicateSource(work.display_name, first)
+                    twin = governance.twin_under_another_name(
+                        indexer.vector_store.metadata_store, documents_dir, document_id, index_path.name)
+                    if twin:
+                        raise upload_failures.DuplicateSource(work.display_name, governance.twin_name(twin))
                 return index_path, indexer.prepare_document(
                     index_path, index_path.name,
                     collection_id=collection_id, uploaded_by=uploaded_by,

@@ -940,7 +940,7 @@
     </dialog>
 
     <!-- Edit Collection Modal -->
-    <dialog :ref="editModal.dialogRef" class="modal" @close="editModal.onClosed" aria-labelledby="edit-collection-title">
+    <dialog :ref="editModal.dialogRef" class="modal" @close="editModal.onClosed" @cancel.prevent="closeEditCollection" aria-labelledby="edit-collection-title">
       <div class="modal-box">
         <h3 id="edit-collection-title" class="font-bold text-lg mb-4">Edit Collection</h3>
 
@@ -1099,7 +1099,7 @@
           </button>
           <div v-else></div>
           <div class="flex gap-2">
-            <button class="btn btn-ghost" @click="editModal.close()" :disabled="updatingCollection">
+            <button class="btn btn-ghost" @click="closeEditCollection" :disabled="updatingCollection">
               Cancel
             </button>
             <button
@@ -1113,9 +1113,10 @@
           </div>
         </div>
       </div>
-      <form method="dialog" class="modal-backdrop">
-        <button>close</button>
-      </form>
+      <!-- Not a plain dialog form: a click outside asks first when there are unsaved changes. -->
+      <div class="modal-backdrop">
+        <button type="button" @click="closeEditCollection">close</button>
+      </div>
     </dialog>
 
     <!-- Export / import (portable .clio.zip bundles): both state which
@@ -2400,6 +2401,28 @@ const editClassificationOptions = computed(() => {
   const info = editClassificationInfo.value
   return info?.retired ? [...userStore.classifications, info] : userStore.classifications
 })
+
+// Closing the dialog with changes in it (a click just outside, Escape,
+// Cancel) threw them away without a word: several paragraphs of guide text
+// were gone, and reopening showed the old guide.
+const editCollectionChanged = () => {
+  const stored = collectionStore.collections.find(c => c.id === editingCollectionId.value)
+  if (!stored) return false
+  return editCollectionName.value !== stored.name
+    || editCollectionDescription.value !== (stored.description || '')
+    || editCollectionGuide.value !== (stored.guide || '')
+}
+const closeEditCollection = async () => {
+  if (updatingCollection.value) return
+  if (editCollectionChanged() && !(await ui.confirm({
+    title: 'Discard your changes?',
+    message: 'What you changed in this collection\'s name, description or guide has not been saved.',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing',
+    danger: true,
+  }))) return
+  editModal.close()
+}
 
 const openEditCollectionModal = (collection) => {
   editingCollectionId.value = collection.id

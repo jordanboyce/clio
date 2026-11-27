@@ -626,6 +626,9 @@ class PostgresBackend(DatabaseBackend):
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM collections WHERE id = %s", (collection_id,))
                 deleted = cur.rowcount > 0
+                if deleted:
+                    # Its remembered folders are a config row, which no foreign key reaches.
+                    cur.execute("DELETE FROM config WHERE key = %s", (f"sync_folders:{collection_id}",))
             conn.commit()
             return deleted
         finally:

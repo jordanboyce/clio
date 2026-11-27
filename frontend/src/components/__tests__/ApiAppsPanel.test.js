@@ -91,7 +91,8 @@ describe('ApiAppsPanel', () => {
 
   it('keeps the form open and says why when registration fails', async () => {
     const wrapper = await mounted([])
-    http.post.mockRejectedValue({ response: { data: { detail: "An app named 'portal' already exists." } } })
+    // The shape utils/http rejects with: the server's own sentence in `message`.
+    http.post.mockRejectedValue({ status: 409, message: "An app named 'portal' already exists." })
     await byId(wrapper, 'apps-new').trigger('click')
     await wrapper.find('input[placeholder="invoice-portal"]').setValue('portal')
     await wrapper.find('input[type="checkbox"][value="c1"]').setValue(true)

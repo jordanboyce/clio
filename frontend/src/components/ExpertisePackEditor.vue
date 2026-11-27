@@ -116,6 +116,7 @@ Example:
 import { ref, computed, watch } from 'vue'
 import { X, Save, Trash2 } from 'lucide-vue-next'
 import { useExpertiseStore } from '../stores/expertiseStore'
+import { useUiStore } from '../stores/uiStore'
 
 const props = defineProps({
   pack: {
@@ -196,6 +197,14 @@ async function handleSave() {
 
 async function handleDelete() {
   if (!props.pack) return
+  // The list's own delete asks first; this button, beside Cancel and Save, did not.
+  const sure = await useUiStore().confirm({
+    title: `Delete "${props.pack.name || 'these instructions'}"?`,
+    message: 'They are removed from every collection they are applied to. This cannot be undone.',
+    confirmLabel: 'Delete',
+    danger: true,
+  })
+  if (!sure) return
   saving.value = true
   saveError.value = ''
   try {

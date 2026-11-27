@@ -258,6 +258,21 @@ def test_sync_folder_replaces_the_document_of_a_changed_file(env, service, folde
     assert "scenario 4" in (env["docs_dir"] / "notes.md").read_text(encoding="utf-8")
 
 
+def test_a_folder_that_comes_up_empty_is_not_taken_for_one_that_was_emptied(env, service, folder):
+    """An unmounted share is an empty folder. Pruning it removed every source."""
+    import shutil
+
+    service.sync_folder(str(folder), COLLECTION)
+    assert len(_docs(env)) == 3
+    for child in list(folder.iterdir()):
+        shutil.rmtree(child) if child.is_dir() else child.unlink()
+
+    with pytest.raises(ValueError, match="nothing was removed"):
+        service.sync_folder(str(folder), COLLECTION, prune_missing=True)
+
+    assert len(_docs(env)) == 3
+
+
 def test_sync_folder_prunes_documents_whose_file_is_gone(env, service, folder):
     service.sync_folder(str(folder), COLLECTION)
     (folder / "docs" / "guide.txt").unlink()

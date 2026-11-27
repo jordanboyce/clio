@@ -191,6 +191,10 @@
       </AISettingsDrawer>
 
       <!-- No data notice / mid-ingest status -->
+      <div v-if="statsStore.failed && !statsStore.loaded" class="notice flex-shrink-0" role="status" data-testid="counts-failed">
+        <span>This collection's sources could not be counted just now. You can still ask.</span>
+        <button type="button" class="link ml-1" @click="statsStore.fetchStats()">Try again</button>
+      </div>
       <div v-if="documentCount === 0 && indexingActive" class="notice flex-shrink-0" role="status">
         <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
         <span>Indexing in progress — Ask becomes available as sources land.</span>
@@ -987,7 +991,9 @@ const sendDisabled = computed(() => {
   // Find search instead, from the button exactly as from Enter. Touch
   // keyboards rely on the button (Enter adds a line there), so a disabled
   // button left them no way to send at all.
-  return documentCount.value === 0
+  // Only a collection known to be empty: a count that could not be read is
+  // not a reason to refuse a question.
+  return statsStore.loaded && documentCount.value === 0
 })
 
 // Known to have no model (not merely still loading the server's list).
@@ -1360,7 +1366,8 @@ const copyWithCitations = async (msg, index) => {
   try {
     const cited = await citeSources(msg.sources || [], citationStyle.value, collectionStore.currentCollectionId, researchApi)
     const { text, html } = answerWithCitations(msg.content, cited)
-    await copyRich(text, html)
+    // False: it was shown for a manual copy instead, so nothing says "Copied".
+    if (!(await copyRich(text, html))) return
     citedMessageIndex.value = index
     if (citedResetTimer) clearTimeout(citedResetTimer)
     citedResetTimer = setTimeout(() => { citedMessageIndex.value = null }, 1600)
@@ -1676,8 +1683,7 @@ const sendMessage = async (resend = null) => {
           })
           if (again?.replaces?.length) chatStore.removeMessages(stream, again.replaces)
         } else if (event.type === 'error') {
-          chatStore.removeStreamingMessage(stream)
-          setChatError(event.message, failed)
+          keepPartialOrFail(stream, event.message, failed)
         }
       }
     }
@@ -1702,8 +1708,7 @@ const sendMessage = async (resend = null) => {
       if (partial?.content) chatStore.finalizeStreamingMessage(stream, { depth: depthOverride.value || depth.value, provider: selectedProvider.value, scope: scope.value })
       else chatStore.removeStreamingMessage(stream)
     } else {
-      chatStore.removeStreamingMessage(stream)
-      setChatError(err.message, failed)
+      keepPartialOrFail(stream, err.message, failed)
     }
   } finally {
     chatStore.setController(null)
@@ -1730,6 +1735,23 @@ const setChatError = (message, retry = null) => {
   error.value = presented.message
   errorDetail.value = presented.detail
   chatStore.ask.retry = retry
+}
+
+// A failure while an answer is being written (the provider's rate limit, a
+// dropped connection). The paragraphs already on screen used to vanish with
+// only the error left; a clean close and Stop both kept them. They are kept
+// here too, with the reason, and no Retry: that would answer twice.
+const keepPartialOrFail = (stream, message, retry) => {
+  const partial = chatStore.getStreamingMessage(stream)
+  if (!partial?.content) {
+    chatStore.removeStreamingMessage(stream)
+    setChatError(message, retry)
+    return
+  }
+  chatStore.finalizeStreamingMessage(stream, { depth: depthOverride.value || depth.value, provider: selectedProvider.value, scope: scope.value })
+  setChatError(message)
+  error.value = `The answer stopped part-way: ${String(error.value || 'the connection failed').replace(/\.$/, '')}. ` +
+    'What was written so far is kept above. Ask again for the full answer.'
 }
 
 const dismissError = () => {

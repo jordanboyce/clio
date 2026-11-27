@@ -44,6 +44,16 @@ async def start_reindex():
     from api.deps import require_admin
     require_admin("re-index the whole deployment")
 
+    # This rebuilt the one index Clio had before collections, from a folder
+    # (data/documents) no install has any more. It answered "started" and the
+    # job then failed on its first line. Each collection is re-indexed on its
+    # own now, which is what the app's own buttons do.
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="There is no deployment-wide re-index any more. Re-index each collection from its "
+               "settings, or with POST /api/collections/{collection_id}/reindex.",
+    )
+
     try:
         # Get current config (from database with .env fallback)
         current_config = config_manager.get_current_config()
@@ -407,10 +417,22 @@ def create_collection(collection_data: dict, user_id: str = Depends(get_current_
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+    from services.collection_service import checked_collection_settings
+
+    try:
+        # Before anything is made: a collection with settings it cannot be
+        # opened with would otherwise be created and then answer 404 forever.
+        checked_collection_settings(
+            name=name, description=collection_data.get("description"), color=collection_data.get("color"),
+            chunk_size=collection_data.get("chunk_size", 500), chunk_overlap=collection_data.get("chunk_overlap", 50),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
     collection = collection_service.create_collection(
         name=name,
-        description=collection_data.get("description", ""),
-        color=collection_data.get("color", "#3b82f6"),
+        description=collection_data.get("description") or "",
+        color=collection_data.get("color") or "#3b82f6",
         chunk_size=collection_data.get("chunk_size", 500),
         chunk_overlap=collection_data.get("chunk_overlap", 50),
         # None = the server's configured model. A literal MiniLM here gave every
@@ -688,19 +710,23 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
         audit.record("collection.published", actor=user_id, collection_id=collection_id,
                      detail={"published": False, "reason": "restricted"})
 
-    collection = collection_service.update_collection(
-        collection_id=collection_id,
-        name=updates.get("name"),
-        description=updates.get("description"),
-        color=updates.get("color"),
-        chunk_size=updates.get("chunk_size"),
-        chunk_overlap=updates.get("chunk_overlap"),
-        embedding_model=updates.get("embedding_model"),
-        guide=updates.get("guide"),
-        sensitivity=sensitivity,
-        published=published,
-        classification=classification,
-    )
+    try:
+        collection = collection_service.update_collection(
+            collection_id=collection_id,
+            name=updates.get("name"),
+            description=updates.get("description"),
+            color=updates.get("color"),
+            chunk_size=updates.get("chunk_size"),
+            chunk_overlap=updates.get("chunk_overlap"),
+            embedding_model=updates.get("embedding_model"),
+            guide=updates.get("guide"),
+            sensitivity=sensitivity,
+            published=published,
+            classification=classification,
+        )
+    except ValueError as e:
+        # Chunk sizes the collection could not be opened with, or a name that is not text.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     if classification is not None:
         # Answers written before the marking may have come from a model the
         # collection can no longer reach.
@@ -1298,10 +1324,23 @@ def delete_collection(collection_id: str, user_id: str = Depends(get_current_use
             detail="Cannot delete the default collection"
         )
 
+    # A job still writing into the collection would index into files that
+    # are being removed, and put the folder back afterwards.
+    from services.reindex_service import is_reindexing
+    from services.upload_service import upload_service
+
+    if upload_service.has_live_job(collection_id) or is_reindexing(collection_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A job is still working on this collection (indexing, importing or re-indexing). "
+                   "Stop it in the jobs list, or wait for it to finish, then delete the collection.",
+        )
+
     row = collection_service.get_collection(collection_id) or {}
     try:
-        # Remove cached indexer first (before files are deleted)
-        indexer_manager.remove_indexer(collection_id)
+        # Close the index first: it holds files open, and on Windows an open
+        # file cannot be deleted.
+        indexer_manager.close_indexer(collection_id)
 
         success = collection_service.delete_collection(collection_id)
         if not success:

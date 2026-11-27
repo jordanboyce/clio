@@ -378,7 +378,7 @@ def export_collection(collection_id: str, include_sources: bool = False,
                 if doc.get("source_type") == "local_reference" and doc.get("source_path"):
                     path = Path(doc["source_path"])
                 else:
-                    path = documents_dir / doc["filename"]
+                    path = governance.document_file(documents_dir, doc)
                 if path.is_file():
                     sources[doc["document_id"]] = str(path)
 
@@ -584,12 +584,51 @@ def read_manifest(zip_path: Path) -> Dict[str, Any]:
         raise BundleError("That zip is not a Clio collection export.")
     if manifest.get("format") != BUNDLE_FORMAT:
         raise BundleError("That zip is not a Clio collection export.")
+    _check_manifest_shape(manifest)
     if int(manifest.get("version") or 0) > BUNDLE_VERSION:
         raise BundleError(
             f"This bundle was made by a newer Clio (format v{manifest.get('version')}); "
             f"this server reads up to v{BUNDLE_VERSION}. Update Clio to import it."
         )
     return manifest
+
+
+def _check_manifest_shape(manifest: Dict[str, Any]) -> None:
+    """Refuse a manifest whose values are not the kinds the importer reads.
+
+    The preview and the import read these with ``int()`` and ``.get()``. A
+    version of "three", a list where a section should be, or chunk sizes a
+    collection cannot be opened with raised a plain error (a 500), or, for
+    the chunk sizes, made a collection that nothing could open afterwards.
+    """
+    from services.collection_service import checked_collection_settings
+
+    wrong = "The bundle's manifest.json is not one Clio wrote: "
+    version = manifest.get("version")
+    if isinstance(version, bool) or not isinstance(version, (int, type(None))):
+        raise BundleError(wrong + "its version is not a number.")
+    for section in ("collection", "embedding", "contents"):
+        if manifest.get(section) is not None and not isinstance(manifest[section], dict):
+            raise BundleError(wrong + f"'{section}' is not a set of named values.")
+    if manifest.get("documents") is not None and not isinstance(manifest["documents"], list):
+        raise BundleError(wrong + "'documents' is not a list.")
+    meta = manifest.get("collection") or {}
+    for field in ("name", "description", "color", "guide", "classification", "sensitivity"):
+        if meta.get(field) is not None and not isinstance(meta[field], str):
+            raise BundleError(wrong + f"the collection's {field} is not text.")
+    embedding = manifest.get("embedding") or {}
+    for field in ("signature", "model"):
+        if embedding.get(field) is not None and not isinstance(embedding[field], str):
+            raise BundleError(wrong + f"the embedding {field} is not text.")
+    for field, value in (manifest.get("contents") or {}).items():
+        if field in ("chunks", "sources_included", "quarantined_excluded") and (
+                isinstance(value, bool) or not isinstance(value, (int, type(None)))):
+            raise BundleError(wrong + f"'{field}' is not a number.")
+    try:
+        checked_collection_settings(chunk_size=meta.get("chunk_size") or 500,
+                                    chunk_overlap=meta.get("chunk_overlap") or 50)
+    except ValueError as e:
+        raise BundleError(f"The bundle's collection settings cannot be used: {e}") from e
 
 
 def _check_member(name: str) -> None:
@@ -750,11 +789,40 @@ def _sanitise_imported_db(db_path: Path) -> None:
             elif kind == "table" and name.lower().startswith("csv_data_") and name not in registered:
                 conn.execute(f"DROP TABLE IF EXISTS {_quote_identifier(name)}")
         conn.execute("DELETE FROM chunks WHERE document_id NOT IN (SELECT document_id FROM documents)")
+        _plain_filenames(conn, tables)
         conn.commit()
     except sqlite3.DatabaseError as e:
         raise BundleError("The bundle's metadata.db is not a readable Clio index.") from e
     finally:
         conn.close()
+
+
+def _plain_filenames(conn: sqlite3.Connection, tables: set) -> None:
+    """Cut every document's filename down to a plain name.
+
+    The name on a row is joined to the collection's documents folder to open,
+    export, rename and delete the source's file. A bundle whose database said
+    ``filename = /app/.env`` therefore had the download route serve that file
+    and the delete route remove it. Clio only ever writes plain names, so
+    anything else is cut to its last component here (and every reader goes
+    through ``safe_names.stored_path`` as well).
+    """
+    from services.safe_names import stored_name
+
+    for document_id, filename in conn.execute("SELECT document_id, filename FROM documents").fetchall():
+        try:
+            plain = stored_name(filename if isinstance(filename, str) else "")
+        except ValueError:
+            plain = f"unnamed-{document_id}"
+        if plain == filename:
+            continue
+        conn.execute("UPDATE documents SET filename = ? WHERE document_id = ?", (plain, document_id))
+        conn.execute("UPDATE chunks SET filename = ? WHERE document_id = ?", (plain, document_id))
+        if "csv_schemas" in tables:
+            try:
+                conn.execute("UPDATE csv_schemas SET filename = ? WHERE document_id = ?", (plain, document_id))
+            except sqlite3.OperationalError:
+                pass  # an older layout without that column
 
 
 def _structured_tables(conn: sqlite3.Connection, document_id: str) -> List[str]:
@@ -1114,9 +1182,16 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
         record_policy_decision(decision["status"], decision["flags"], filename=doc.get("filename") or "",
                                document_id=document_id, collection_id=cid, actor=actor)
     held = sum(1 for i in kept if decisions.get(i, {}).get("status") == "quarantined")
-    job_id = upload_service.submit_job(
-        cid, "import", 1, _run_import, args=(cid, embedding.get("model")),
-    )
+    try:
+        job_id = upload_service.submit_job(
+            cid, "import", 1, _run_import, args=(cid, embedding.get("model")),
+        )
+    except Exception:
+        # A full queue, or a busy database. Without its job the collection
+        # has rows but no index, and each retry would make another like it.
+        indexer_manager.close_indexer(cid)
+        collection_service.delete_collection(cid)
+        raise
     audit.record(
         "collection.imported", actor=actor, collection_id=cid, target=str(job_id),
         detail={

@@ -166,8 +166,9 @@ def rename_document(collection_id: str, indexer, document_id: str, new_name: str
     else:
         directory = collection_service.get_documents_path(collection_id)
         final = _available_name(directory, new_name, current)
-        source = directory / current
-        target = directory / final
+        from services.safe_names import stored_path
+        source = stored_path(directory, current)
+        target = stored_path(directory, final)
         if final != current and source.exists():
             source.rename(target)
             file_moved = True

@@ -31,6 +31,7 @@ import { Check, Quote } from 'lucide-vue-next'
 import { pageUrl, researchApi } from '../utils/researchApi.js'
 import { styleLabel, useCitationStyle } from '../utils/citations.js'
 import { useUiStore } from '../stores/uiStore'
+import { copyOrShow } from '../utils/clipboard'
 
 // One verified statement per row: what it says, the source's own words that
 // back it, and a link to the page. Nothing renders here without its quote —
@@ -63,7 +64,7 @@ async function copyQuote(item, index) {
     })
     const cite = out.passages[0]
     const text = `“${item.quote}” ${cite.in_text}\n\n${cite.reference}`
-    await navigator.clipboard.writeText(text)
+    if (!(await copyOrShow(text, 'Quote with its citation'))) return
     copied.value = index
     clearTimeout(timer)
     timer = setTimeout(() => { copied.value = null }, 1500)

@@ -91,6 +91,7 @@ describe('Asking with no model connected', () => {
 
   it('still refuses to send into a collection with no sources', async () => {
     useStatsStore().documents = 0
+    useStatsStore().loaded = true
     const wrapper = await mountChat()
     await wrapper.get('textarea').setValue('Anything?')
     expect(wrapper.get('[data-testid="chat-send"]').attributes('disabled')).toBeDefined()

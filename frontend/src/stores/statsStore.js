@@ -30,15 +30,33 @@ export const useStatsStore = defineStore('stats', () => {
   const loaded = ref(false)
   let embeddingPollTimer = null
 
+  // True when the last attempt to read the counts failed. "0 sources" and
+  // "could not find out" are different things: with only the first, a failed
+  // or slow request made Find say the collection was empty and refuse to search.
+  const failed = ref(false)
+  // The collection the counts describe.
+  let countsFor = null
+
   let inFlight = null
+  let inFlightFor = null
   let debounceTimer = null
 
   async function fetchStats() {
     const collectionStore = useCollectionStore()
     const collectionId = collectionStore.currentCollectionId
-    // Coalesce: concurrent callers share one request.
-    if (inFlight) return inFlight
-    inFlight = (async () => {
+    // Coalesce: concurrent callers share one request, when it is for this
+    // collection. Sharing one that was already under way for the previous
+    // collection gave the new one the old one's counts: a collection just
+    // filled with the sample documents read "is empty" until the next poll.
+    if (inFlight && inFlightFor === collectionId) return inFlight
+    if (countsFor !== collectionId) {
+      // Not the last collection's numbers while this one's are fetched.
+      loaded.value = false
+      documents.value = 0
+      pages.value = 0
+      chunks.value = 0
+    }
+    const request = (async () => {
       try {
         // SQL-backed aggregates — never the unpaginated /documents list,
         // which is a ~25MB response at 63k documents.
@@ -46,6 +64,10 @@ export const useStatsStore = defineStore('stats', () => {
           http.get(`/api/collections/${encodeURIComponent(collectionId)}/stats`),
           http.get(`/health?collection_id=${encodeURIComponent(collectionId)}`),
         ])
+        // Answered for a collection that is no longer the one on screen.
+        if (collectionStore.currentCollectionId !== collectionId) return
+        countsFor = collectionId
+        failed.value = false
         documents.value = statsResponse.data.total_documents || 0
         pages.value = statsResponse.data.total_pages || 0
         chunks.value = statsResponse.data.total_chunks || 0
@@ -56,13 +78,20 @@ export const useStatsStore = defineStore('stats', () => {
         applyEmbedding(healthResponse.data.embedding)
         loaded.value = true
       } catch {
-        // Stats are decorative; the http interceptor already surfaced any
-        // real connectivity problem via the offline banner.
+        // The http interceptor already surfaced any real connectivity
+        // problem via the offline banner; here only note that the counts
+        // on screen are not this collection's.
+        if (collectionStore.currentCollectionId === collectionId) failed.value = true
       } finally {
-        inFlight = null
+        if (inFlight === request) {
+          inFlight = null
+          inFlightFor = null
+        }
       }
     })()
-    return inFlight
+    inFlight = request
+    inFlightFor = collectionId
+    return request
   }
 
   function applyEmbedding(info) {
@@ -105,7 +134,7 @@ export const useStatsStore = defineStore('stats', () => {
 
   return {
     documents, pages, chunks, storageBytes, storageLimitBytes, storagePercent,
-    offline, embeddingModelMissing, embedding, loaded, fetchStats, fetchStatsDebounced,
+    offline, embeddingModelMissing, embedding, loaded, failed, fetchStats, fetchStatsDebounced,
     refreshEmbedding, warmEmbedding, applyEmbedding,
   }
 })

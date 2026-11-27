@@ -81,6 +81,7 @@ import { Check, Copy, Download, Pencil, TriangleAlert } from 'lucide-vue-next'
 import { researchApi } from '../utils/researchApi.js'
 import { CITATION_STYLES, EXPORT_FORMATS, copyRich, downloadText, missingLabel, useCitationStyle } from '../utils/citations.js'
 import { useUiStore } from '../stores/uiStore'
+import { copyOrShow } from '../utils/clipboard'
 
 const props = defineProps({
   paper: { type: Object, required: true },
@@ -205,8 +206,10 @@ let copyTimer = null
 async function copy(which) {
   if (!entry.value) return
   try {
-    if (which === 'reference') await copyRich(entry.value.reference, entry.value.reference_html)
-    else await navigator.clipboard.writeText(entry.value.in_text)
+    const done = which === 'reference'
+      ? await copyRich(entry.value.reference, entry.value.reference_html)
+      : await copyOrShow(entry.value.in_text, 'In-text citation')
+    if (!done) return
     copied.value = which
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied.value = '' }, 1500)

@@ -114,6 +114,29 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     failedSources.value = [...added, ...failedSources.value]
     saveFailed()
   }
+  // Files refused before any job took them (a kind Clio cannot read, a file
+  // over the size limit, a path the server may not read). No job names
+  // them, so without this they were mentioned once in a line that closed.
+  function rememberRefused(collectionId, entries) {
+    const at = new Date().toISOString()
+    const known = new Set(failedSources.value.map(f => f.key))
+    const added = (entries || [])
+      .filter(f => f && f.filename)
+      .map(f => ({
+        key: `refused:${collectionId}:${f.filename}`,
+        collectionId,
+        filename: f.filename,
+        reason: f.reason || f.error || 'It could not be added.',
+        fix: f.fix || '',
+        retry: null,
+        retryPath: null,
+        at,
+      }))
+      .filter(f => !known.has(f.key))
+    if (!added.length) return
+    failedSources.value = [...added, ...failedSources.value]
+    saveFailed()
+  }
   function failedFor(collectionId) {
     return failedSources.value.filter(f => f.collectionId === collectionId)
   }
@@ -842,6 +865,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     dismissFailed,
     retryFailed,
     rememberFailures,
+    rememberRefused,
 
     // Actions
     addUploadJob,

@@ -205,6 +205,7 @@ import {
   CITATION_STYLES, EXPORT_FORMATS, copyRich, downloadText, missingLabel, styleLabel, useCitationStyle,
 } from '../utils/citations.js'
 import { useUiStore } from '../stores/uiStore'
+import { copyOrShow } from '../utils/clipboard'
 
 const props = defineProps({
   collectionId: { type: String, required: true },
@@ -327,7 +328,7 @@ function truncate(text, n) {
 let copyTimer = null
 async function copyText(text, key) {
   try {
-    await navigator.clipboard.writeText(text)
+    if (!(await copyOrShow(text, 'Text to copy'))) return
     copied.value = key
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied.value = '' }, 1500)
@@ -338,7 +339,7 @@ async function copyText(text, key) {
 
 async function copyBibliography(rows, key) {
   try {
-    await copyRich(rows.map(r => r.text).join('\n\n'), rows.map(r => `<p>${r.html}</p>`).join(''))
+    if (!(await copyRich(rows.map(r => r.text).join('\n\n'), rows.map(r => `<p>${r.html}</p>`).join('')))) return
     copied.value = key
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied.value = '' }, 1500)
