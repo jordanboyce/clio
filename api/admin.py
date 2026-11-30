@@ -469,6 +469,101 @@ async def list_suspended_users():
     return {"suspended": app_db.list_suspended_identities()}
 
 
+# ── People: who is here, and what a leaver leaves behind ────────────────
+
+
+def _people_error(exc: Exception) -> HTTPException:
+    from services import people
+
+    if isinstance(exc, people.NotFound):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, people.UnknownPerson):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, people.Refused):
+        return HTTPException(status_code=409, detail=str(exc))
+    return HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/api/admin/people", summary="Everyone who uses this deployment", tags=["admin"])
+def list_people():
+    """Everyone who has signed in, owns a collection, holds a live agent
+    token or is suspended, most recently seen first.
+
+    For each: when a request last carried their identity (to within ten
+    minutes), the groups their last sign-in listed, whether they are an
+    admin, how many live agent tokens they hold, and the collections they
+    own with their sizes. ``can_transfer`` is false where collections have
+    no owners (PRIVATE_COLLECTIONS off).
+    """
+    require_admin("view the people on this deployment")
+    from services import people
+
+    return {"people": people.list_people(), "can_transfer": bool(settings.private_collections)}
+
+
+class OffboardRequest(BaseModel):
+    transfer_to: Optional[str] = Field(None, max_length=320)
+    reason: str = Field("", max_length=1000)
+
+
+@router.post("/api/admin/people/{identity}/offboard", summary="Offboard someone who has left", tags=["admin"])
+def offboard_person(identity: str, body: Optional[OffboardRequest] = None):
+    """Suspend an identity, revoke every agent token it holds and, when
+    ``transfer_to`` names someone, give that person every collection the
+    leaver owned.
+
+    The new owner must have signed in here and must not be suspended; that
+    is checked before anything changes, so a mistyped address answers 422
+    and leaves the leaver as they were. Without ``transfer_to`` the
+    collections stay where they are, reachable by nobody
+    (``collections_left``), until they are moved.
+    """
+    admin = require_admin("offboard a user")
+    if admin and identity.strip().lower() == admin.strip().lower():
+        raise HTTPException(status_code=409, detail="You cannot offboard yourself from inside the app.")
+    from services import people
+
+    body = body or OffboardRequest()
+    try:
+        return people.offboard(identity, transfer_to=body.transfer_to, reason=body.reason, actor=admin)
+    except people.PeopleError as e:
+        raise _people_error(e)
+
+
+class TransferRequest(BaseModel):
+    to: str = Field(..., min_length=1, max_length=320)
+
+
+@router.post("/api/admin/people/{identity}/transfer", summary="Give a suspended person's collections to someone", tags=["admin"])
+def transfer_persons_collections(identity: str, body: TransferRequest):
+    """Give every collection a suspended person owns to someone else.
+
+    409 while the owner can still sign in: an admin does not take a
+    collection from someone who is using it. Share links go with each
+    collection; a restricted collection keeps its label.
+    """
+    admin = require_admin("move someone's collections")
+    from services import people
+
+    try:
+        return people.transfer_all(identity, body.to, actor=admin)
+    except people.PeopleError as e:
+        raise _people_error(e)
+
+
+@router.post("/api/admin/collections/{collection_id}/transfer", summary="Give a suspended person's collection to someone", tags=["admin"])
+def transfer_one_collection(collection_id: str, body: TransferRequest):
+    """Give one collection of a suspended person to someone else. Same rules
+    as moving all of them; 409 for a team collection, which has no owner."""
+    admin = require_admin("move someone's collection")
+    from services import people
+
+    try:
+        return people.transfer_collection(collection_id, body.to, actor=admin)
+    except people.PeopleError as e:
+        raise _people_error(e)
+
+
 @router.get("/api/admin/usage", summary="Chat usage rollups", tags=["admin"])
 async def get_usage(days: int = 30):
     """Per-user and per-day chat spend for the last `days` days."""

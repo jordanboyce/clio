@@ -652,6 +652,32 @@ class PostgresBackend(DatabaseBackend):
         finally:
             self._put(conn)
 
+    def transfer_collection(self, collection_id: str, new_owner: str) -> Optional[str]:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT owner_id FROM collections WHERE id = %s FOR UPDATE", (collection_id,))
+                row = cur.fetchone()
+                if row is None:
+                    conn.rollback()
+                    return None
+                cur.execute(
+                    "UPDATE collections SET owner_id = %s, updated_at = %s WHERE id = %s",
+                    (new_owner, utcnow().isoformat(), collection_id),
+                )
+                cur.execute(
+                    "UPDATE collection_shares SET owner_id = %s WHERE collection_id = %s", (new_owner, collection_id)
+                )
+                cur.execute(
+                    """DELETE FROM collection_share_users WHERE user_id = %s AND share_id IN
+                       (SELECT id FROM collection_shares WHERE collection_id = %s)""",
+                    (new_owner, collection_id),
+                )
+            conn.commit()
+            return row[0] or ""
+        finally:
+            self._put(conn)
+
     # ── Collection Documents ─────────────────────────────────
 
     def add_document_to_collection(self, collection_id: str, document_id: str):
@@ -1760,6 +1786,23 @@ class PostgresBackend(DatabaseBackend):
         except (TypeError, ValueError):
             names = []
         return {"group_names": names, "seen_at": row[1]}
+
+    def list_identity_groups(self) -> List[Dict[str, Any]]:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT identity, group_names, seen_at FROM identity_groups")
+                rows = cur.fetchall()
+        finally:
+            self._put(conn)
+        listed = []
+        for identity, raw, seen_at in rows:
+            try:
+                names = [str(n) for n in json.loads(raw)]
+            except (TypeError, ValueError):
+                names = []
+            listed.append({"identity": identity, "group_names": names, "seen_at": seen_at})
+        return listed
 
     def set_collection_group_grant(
         self, collection_id: str, group_name: str, permission: str, granted_by: Optional[str]

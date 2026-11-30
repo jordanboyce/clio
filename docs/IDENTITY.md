@@ -399,6 +399,79 @@ Granting and removing a group share are in the audit trail
 
 ---
 
+## When someone leaves
+
+Removing someone at the identity provider stops them signing in, and ends
+any access they had through a group. Two things it does not reach:
+
+- **Their personal MCP tokens.** A token is checked by Clio alone, so an
+  agent holding one keeps working until the token expires or is revoked.
+- **Their private collections.** With `PRIVATE_COLLECTIONS=true` nobody but
+  its owner opens a private collection, admins included. Left with a leaver,
+  it is out of everyone's reach.
+
+**Admin → People** lists everyone who has signed in, owns a collection or
+holds a live agent token: when a request last carried their identity (to
+within ten minutes), the groups their last sign-in listed, their tokens, and
+their collections with sizes. **Offboard** on a person does what a leaver
+needs in one step:
+
+1. suspends the identity, so every request it makes is refused however it
+   signs in;
+2. revokes every agent token it holds;
+3. gives every collection it owns to the person you name.
+
+The third step is optional. Leave the new owner empty and the collections
+stay as they are until you choose one with **Give collections**.
+
+The rules, which the API enforces as well as the page:
+
+- An admin moves a collection only away from someone who is **suspended**.
+  A person who can still sign in keeps what is theirs (409). To take it, an
+  admin has to suspend them first, which they notice and the audit trail
+  records.
+- The new owner must have **signed in here** and must not be suspended. A
+  mistyped address is refused (422) before anything changes, so it cannot
+  strand the collections a second time.
+- Share links go with the collection, so the new owner can see and revoke
+  them, and group shares stay. A collection labelled *restricted* moves and
+  keeps its label: it still reaches one person only.
+- A team collection has no owner to replace (409).
+- An admin cannot offboard themselves.
+
+Someone whose address changed at the identity provider (a new surname, a
+new domain) arrives as a new person. Have them sign in once under the new
+address, then offboard the old one and give its collections to the new.
+
+```bash
+# Everyone, with what they hold
+curl -H "Authorization: Bearer $TOKEN" https://clio.corp.example/api/admin/people
+
+# Offboard, handing the collections over
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -d '{"transfer_to": "new.owner@corp.example", "reason": "left 2026-11-30"}' \
+     https://clio.corp.example/api/admin/people/leaver@corp.example/offboard
+
+# Later: give a suspended person's collections to someone, all or one
+curl -X POST ... -d '{"to": "new.owner@corp.example"}' \
+     https://clio.corp.example/api/admin/people/leaver@corp.example/transfer
+curl -X POST ... -d '{"to": "new.owner@corp.example"}' \
+     https://clio.corp.example/api/admin/collections/<collection id>/transfer
+```
+
+The audit trail has one `admin.suspend_user` row for the suspension, with
+the reason and the number of tokens revoked, and one `collection.transfer`
+row per collection, naming who it came from and who it went to.
+
+What this does not do: it deletes nothing. The leaver's sources, their
+uploads' attribution and their rows in the audit trail stay. **Reinstate**
+lets a suspended person back in; their revoked tokens stay revoked and
+collections already given away stay with their new owner. An owner cannot
+yet hand a collection to a colleague themselves: they share it, or an admin
+moves it once they have left.
+
+---
+
 ## OAuth for MCP clients
 
 Connector-style MCP clients — Claude Desktop, claude.ai, ChatGPT, and
@@ -618,3 +691,6 @@ Only for deployments using `oidc` or `trusted_header`:
       read `groups` in `GET /api/user/me`
 - [ ] With an HMAC secret and a groups header: the proxy signs
       `identity|unix_time|groups`
+- [ ] Someone owns offboarding: removing a leaver at the identity provider
+      does not revoke their MCP tokens or free their private collections
+      ([When someone leaves](#when-someone-leaves))

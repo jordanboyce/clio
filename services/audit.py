@@ -55,6 +55,7 @@ ACTIONS: List[str] = [
     "classification.blocked",   # a local-only marking stopped data going to an outside service
     "collection.published",
     "collection.delete",        # collection and its documents removed (team flag, label)
+    "collection.transfer",      # an admin gave a suspended person's collection to someone else (from, to)
     "collection.embedding",     # collection's embedding model changed (from/to model id)
     "collection.exported",      # bundle downloaded (with/without originals)
     "collection.static_export",  # exported for a public website (counts, model, who confirmed)
@@ -76,6 +77,8 @@ ACTIONS: List[str] = [
     "share.create",
     "share.accept",
     "share.revoke",
+    "share.group_grant",        # a collection shared with a group from the identity provider
+    "share.group_revoke",
     "mcp_token.create",
     "mcp_token.revoke",
     "mcp.tool_call",            # one agent tool call (MCP_AUDIT_TOOL_CALLS)

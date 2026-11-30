@@ -871,6 +871,14 @@ def suspend_user(email: str, *, actor: Any = _UNSET, reason: str = "") -> Dict[s
     app_db.suspend_identity(target, actor, reason or "")
     result: Dict[str, Any] = {"email": target, "suspended": True, "tokens_revoked": 0}
     result["tokens_revoked"] = app_db.revoke_all_mcp_tokens_for_user(target)
+    # A suspension matches without case, and a token is stored under the
+    # identity as the provider spelled it (Entra ID sends mixed case). Those
+    # tokens were already refused at the door; revoke them too, so the token
+    # list does not show a suspended person's as live.
+    spellings = {t.get("user_id") for t in app_db.list_all_mcp_tokens()}
+    for owner in spellings:
+        if owner and owner != target and owner.strip().lower() == target:
+            result["tokens_revoked"] += app_db.revoke_all_mcp_tokens_for_user(owner)
     audit.record("admin.suspend_user", actor=actor, target=target,
                  detail={"reason": reason or None, "tokens_revoked": result["tokens_revoked"]})
     return result

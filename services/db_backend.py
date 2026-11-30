@@ -149,6 +149,18 @@ class DatabaseBackend(ABC):
     def delete_collection(self, collection_id: str) -> bool:
         ...
 
+    @abstractmethod
+    def transfer_collection(self, collection_id: str, new_owner: str) -> Optional[str]:
+        """Give a collection to ``new_owner``; return who owned it before, or
+        None when there is no such collection.
+
+        Its share links go with it, so the new owner can see and revoke them,
+        and a share the new owner had accepted on it is dropped: an owner does
+        not also hold a share of their own collection. The rules about who may
+        do this are in services/people.py.
+        """
+        ...
+
     # ── Collection Documents ─────────────────────────────────
 
     @abstractmethod
@@ -469,6 +481,11 @@ class DatabaseBackend(ABC):
     @abstractmethod
     def get_identity_groups(self, identity: str) -> Optional[Dict[str, Any]]:
         """``{"group_names": [...], "seen_at": iso}``, or None when never seen."""
+        ...
+
+    @abstractmethod
+    def list_identity_groups(self) -> List[Dict[str, Any]]:
+        """Every stored copy, as ``{"identity", "group_names", "seen_at"}``."""
         ...
 
     @abstractmethod

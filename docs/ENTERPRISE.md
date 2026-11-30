@@ -365,6 +365,10 @@ replaces the container and keeps the data.
 - **Authorization:** admins and access to collections can follow groups in your directory
   (`ADMIN_GROUPS`, and sharing a collection with a group), read from each sign-in, so removing
   someone from a group removes the access ([IDENTITY.md](IDENTITY.md#groups-admins-and-shared-collections-from-your-directory)).
+- **Leavers:** Admin → People offboards a person in one step: the identity is suspended, its
+  agent tokens are revoked, and its private collections go to the person you name. Removing
+  them at the identity provider alone does neither of the last two
+  ([IDENTITY.md](IDENTITY.md#when-someone-leaves)).
 - **Secrets at rest:** credentials are encrypted with `SECRET_ENCRYPTION_KEY`. App keys and
   MCP tokens are stored as hashes only.
 - **Data at rest:** Clio does not encrypt the data volume. Use encrypted storage on the host.
@@ -416,3 +420,4 @@ produce one, build with `docker buildx build --sbom=true`. The dependency audit 
 - [ ] `LOG_FORMAT=json` reaches your SIEM
 - [ ] Each consuming app has its own registration, its own expiry, and only the collections it needs
 - [ ] Someone owns rotating app keys and updating the image
+- [ ] Offboarding in Admin → People is part of your leavers process

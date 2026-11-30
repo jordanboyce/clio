@@ -414,6 +414,38 @@ def test_groups(db):
     assert db.list_group_grants(["staff"]) == []
 
 
+def test_a_collection_changes_hands(db):
+    assert db.transfer_collection("no-such", "b@example.org") is None
+
+    cid = db.create_collection("Notes", owner_id="a@example.org")
+    other = db.create_collection("Other", owner_id="a@example.org")
+    for_b = db.create_share(cid, "a@example.org", "read")
+    for_c = db.create_share(cid, "a@example.org", "readwrite")
+    elsewhere = db.create_share(other, "a@example.org", "read")
+    db.accept_share(for_b, "b@example.org")
+    db.accept_share(for_c, "c@example.org")
+    db.accept_share(elsewhere, "b@example.org")
+
+    assert db.transfer_collection(cid, "b@example.org") == "a@example.org"
+    assert db.get_collection(cid)["owner_id"] == "b@example.org"
+    # The links are the new owner's; the share they had accepted on it is gone.
+    assert {s["id"]: s["owner_id"] for s in db.get_shares_for_collection(cid)} == {
+        for_b: "b@example.org", for_c: "b@example.org"}
+    assert db.check_share_access(cid, "b@example.org") is None
+    assert db.check_share_access(cid, "c@example.org") == "readwrite"
+    # Nothing else of the old owner's moved, and other shares are untouched.
+    assert db.get_collection(other)["owner_id"] == "a@example.org"
+    assert db.check_share_access(other, "b@example.org") == "read"
+    assert db.get_share(elsewhere)["owner_id"] == "a@example.org"
+
+    assert db.list_identity_groups() == []
+    db.set_identity_groups("a@example.org", ["staff"])
+    db.set_identity_groups("b@example.org", [])
+    listed = {g["identity"]: g for g in db.list_identity_groups()}
+    assert listed["a@example.org"]["group_names"] == ["staff"]
+    assert listed["b@example.org"]["group_names"] == [] and listed["b@example.org"]["seen_at"]
+
+
 # ── Jobs ────────────────────────────────────────────────────────────────────
 
 

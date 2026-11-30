@@ -849,6 +849,26 @@ class SQLiteBackend(DatabaseBackend):
             conn.commit()
             return cursor.rowcount > 0
 
+    def transfer_collection(self, collection_id: str, new_owner: str) -> Optional[str]:
+        with sqlite_connect(self.db_path) as conn:
+            row = conn.execute("SELECT owner_id FROM collections WHERE id = ?", (collection_id,)).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "UPDATE collections SET owner_id = ?, updated_at = ? WHERE id = ?",
+                (new_owner, utcnow().isoformat(), collection_id),
+            )
+            conn.execute(
+                "UPDATE collection_shares SET owner_id = ? WHERE collection_id = ?", (new_owner, collection_id)
+            )
+            conn.execute(
+                """DELETE FROM collection_share_users WHERE user_id = ? AND share_id IN
+                   (SELECT id FROM collection_shares WHERE collection_id = ?)""",
+                (new_owner, collection_id),
+            )
+            conn.commit()
+            return row[0] or ""
+
     # ── Collection Documents ─────────────────────────────────
 
     def add_document_to_collection(self, collection_id: str, document_id: str):
@@ -1816,6 +1836,18 @@ class SQLiteBackend(DatabaseBackend):
         except (TypeError, ValueError):
             names = []
         return {"group_names": names, "seen_at": row[1]}
+
+    def list_identity_groups(self) -> List[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            rows = conn.execute("SELECT identity, group_names, seen_at FROM identity_groups").fetchall()
+        listed = []
+        for identity, raw, seen_at in rows:
+            try:
+                names = [str(n) for n in json.loads(raw)]
+            except (TypeError, ValueError):
+                names = []
+            listed.append({"identity": identity, "group_names": names, "seen_at": seen_at})
+        return listed
 
     def set_collection_group_grant(
         self, collection_id: str, group_name: str, permission: str, granted_by: Optional[str]

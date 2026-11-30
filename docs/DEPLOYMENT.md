@@ -601,6 +601,13 @@ stay revoked. Suspension leaves the person's documents in place; removal is a
 separate, reviewable decision. Password and open deployments have no
 identity to suspend.
 
+**People** (Admin tab → *People*) lists everyone who has signed in, owns a
+collection or holds an agent token, with when they were last seen and what
+they hold. **Offboard** suspends a leaver, revokes their tokens and gives
+their private collections to the person you name, which is the only way a
+private collection changes owner: see
+[When someone leaves](IDENTITY.md#when-someone-leaves).
+
 Decisions can be made in bulk: check rows (or *Select all shown* under the
 current filter) and **Approve selected**, **Remove & block selected** or
 **Remove selected** act on all of them in one call
@@ -738,7 +745,8 @@ token on the deployment, with who holds it, what it reaches and when it was
 last used, and revokes any of them (`GET` and `DELETE
 /api/admin/mcp-tokens`); and what each collection holds, largest first,
 against the per-collection cap and the free space on the data volume
-(`GET /api/admin/storage`).
+(`GET /api/admin/storage`). *People* shows what each person owns in total
+(`GET /api/admin/people`).
 
 ### Parallel searches of one collection
 

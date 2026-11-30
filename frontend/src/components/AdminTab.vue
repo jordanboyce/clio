@@ -626,6 +626,8 @@
     <!-- ═══ Blocklist, acknowledgements, suspension ═══ -->
     <ApiAppsPanel />
 
+    <AdminPeoplePanel ref="peoplePanel" @changed="onPeopleChanged" />
+
     <AdminFleetPanel ref="fleetPanel" />
 
     <section aria-labelledby="admin-blocklist">
@@ -690,6 +692,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import AdminFleetPanel from './AdminFleetPanel.vue'
+import AdminPeoplePanel from './AdminPeoplePanel.vue'
 import ApiAppsPanel from './ApiAppsPanel.vue'
 import ClassificationSettings from './ClassificationSettings.vue'
 import http from '../utils/http'
@@ -1126,14 +1129,17 @@ const loadSuspended = async () => {
 const suspendAndList = async () => {
   await suspend()
   // Suspending revokes that person's tokens, so the token list changes too.
-  await Promise.all([loadSuspended(), fleetPanel.value?.load()])
+  await Promise.all([loadSuspended(), fleetPanel.value?.load(), peoplePanel.value?.load()])
 }
+
+// Offboarding in the People panel suspends, revokes tokens and moves collections.
+const onPeopleChanged = () => Promise.all([loadSuspended(), loadAudit(), fleetPanel.value?.load()])
 
 const reinstate = async (identity) => {
   try {
     await http.post(`/api/admin/users/${encodeURIComponent(identity)}/reinstate`)
     ui.notify(`${identity} can sign in again. Their old MCP tokens stay revoked.`, 'success')
-    await Promise.all([loadSuspended(), loadAudit()])
+    await Promise.all([loadSuspended(), loadAudit(), peoplePanel.value?.load()])
   } catch (err) {
     ui.toastError(err, 'Could not reinstate that identity')
   }
@@ -1206,13 +1212,14 @@ const loadUsage = async () => {
 
 // Agent tokens and storage load themselves when shown; Refresh reloads them too.
 const fleetPanel = ref(null)
+const peoplePanel = ref(null)
 
 const loadAll = async () => {
   loading.value = true
   try {
     await Promise.all([
       loadStats(), loadUsage(), loadReview(), loadPolicy(), loadAudit(), loadBlocked(), loadAcks(), loadSuspended(),
-      fleetPanel.value?.load(),
+      fleetPanel.value?.load(), peoplePanel.value?.load(),
     ])
   } finally {
     loading.value = false

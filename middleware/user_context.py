@@ -20,6 +20,7 @@ nothing here has any effect — the shared-appliance behaviour is unchanged.
 """
 
 import logging
+import time
 from contextvars import ContextVar, Token
 from typing import Optional
 
@@ -45,8 +46,12 @@ _request_groups: ContextVar[tuple] = ContextVar("clio_request_groups", default=(
 # The registered app behind this request, on /api/v1 only (services/api_apps.py).
 _request_app: ContextVar[Optional[dict]] = ContextVar("clio_request_app", default=None)
 
-# Users already upserted by this process — avoids a DB write per request.
-_provisioned_users: set[str] = set()
+# When this process last recorded each user as seen (monotonic seconds). One
+# write per person per interval instead of one per request; the Admin tab's
+# "last seen" is as fine as this.
+_provisioned_users: dict[str, float] = {}
+_PROVISION_EVERY_SECONDS = 600.0
+_PROVISIONED_MAX = 20_000
 
 
 def set_request_app(app: Optional[dict]) -> Token:
@@ -125,13 +130,17 @@ def get_request_identity() -> Optional[str]:
 
 
 def _provision(user_id: str) -> None:
-    if user_id in _provisioned_users:
+    now = time.monotonic()
+    last = _provisioned_users.get(user_id)
+    if last is not None and now - last < _PROVISION_EVERY_SECONDS:
         return
     try:
         from services.app_database import app_db
 
         app_db.upsert_user(user_id)
-        _provisioned_users.add(user_id)
+        if len(_provisioned_users) >= _PROVISIONED_MAX:
+            _provisioned_users.clear()
+        _provisioned_users[user_id] = now
     except Exception as e:
         logger.warning(f"Could not upsert user {user_id}: {e}")
 
