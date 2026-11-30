@@ -158,6 +158,78 @@
         </div>
       </div>
 
+      <!-- Groups from the identity provider: no link, nothing to accept. -->
+      <section v-if="collectionId" class="mt-4 border-t border-base-300 pt-4" aria-labelledby="share-groups-title">
+        <div id="share-groups-title" class="text-xs font-semibold text-base-content/60">Share with a group</div>
+        <p v-if="!groupsAvailable" class="text-xs text-base-content/60 mt-1">
+          This server does not read groups from its sign-in, so a group share would reach nobody.
+          An administrator can turn that on.
+        </p>
+        <template v-else>
+          <p class="text-xs text-base-content/60 mt-1">
+            Everyone in the group sees this collection, with nothing to accept. Leaving the group ends the access.
+          </p>
+          <form class="flex flex-wrap gap-2 items-end mt-2" @submit.prevent="addGroupShare">
+            <div class="form-control flex-1 min-w-[10rem]">
+              <label class="label py-1" for="share-group-name"><span class="label-text text-xs">Group, as your sign-in names it</span></label>
+              <input
+                id="share-group-name"
+                v-model="groupName"
+                type="text"
+                list="share-group-suggestions"
+                autocomplete="off"
+                class="input input-bordered input-sm w-full"
+                placeholder="e.g. research-team"
+              />
+              <datalist id="share-group-suggestions">
+                <option v-for="g in groupSuggestions" :key="g" :value="g"></option>
+              </datalist>
+            </div>
+            <div class="form-control w-32">
+              <label class="label py-1" for="share-group-permission"><span class="label-text text-xs">Permission</span></label>
+              <select id="share-group-permission" v-model="groupPermission" class="select select-bordered select-sm w-full">
+                <option value="read">Read only</option>
+                <option value="readwrite">Read + Write</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-sm btn-outline gap-1" :disabled="!groupName.trim() || savingGroup">
+              <span v-if="savingGroup" class="loading loading-spinner loading-xs"></span>
+              <Users v-else :size="14" aria-hidden="true" />
+              Share with group
+            </button>
+          </form>
+        </template>
+        <div v-if="groupError" class="alert alert-error py-2 text-sm mt-2" role="alert">
+          <span class="flex-1">{{ groupError }}</span>
+          <button class="btn btn-xs btn-ghost" @click="groupError = ''" aria-label="Dismiss error">✕</button>
+        </div>
+        <ul v-if="groupShares.length" class="space-y-2 mt-2" aria-label="Groups this collection is shared with">
+          <li v-for="g in groupShares" :key="g.group_name" class="flex items-center gap-2 p-2 rounded bg-base-200 text-xs">
+            <Users :size="12" class="text-base-content/50 flex-shrink-0" aria-hidden="true" />
+            <span class="font-medium truncate flex-1" :title="g.group_name">{{ g.group_name }}</span>
+            <select
+              class="select select-bordered select-xs w-32 flex-shrink-0"
+              :value="g.permission"
+              :aria-label="`Permission for ${g.group_name}`"
+              @change="changeGroupPermission(g, $event.target.value)"
+            >
+              <option value="read">Read only</option>
+              <option value="readwrite">Read + Write</option>
+            </select>
+            <button
+              class="btn btn-xs"
+              :class="confirmingGroup === g.group_name ? 'btn-error' : 'btn-ghost text-error'"
+              :title="confirmingGroup === g.group_name ? 'Click again to stop sharing with this group' : 'Stop sharing with this group'"
+              :aria-label="confirmingGroup === g.group_name ? `Confirm: stop sharing with ${g.group_name}` : `Stop sharing with ${g.group_name}`"
+              @click="removeGroupShare(g.group_name)"
+            >
+              <template v-if="confirmingGroup === g.group_name">Stop sharing?</template>
+              <Trash2 v-else :size="12" aria-hidden="true" />
+            </button>
+          </li>
+        </ul>
+      </section>
+
       <!-- Accept share section -->
       <div class="mt-4" :class="collectionId ? 'border-t border-base-300 pt-4' : ''">
         <label for="accept-share-token" class="text-xs font-semibold text-base-content/60 mb-2 block">Accept a Share Link</label>
@@ -190,9 +262,12 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import { Share2, Plus, Copy, Trash2, CheckCircle, Mail, AlertTriangle } from 'lucide-vue-next'
-import { createShare, createSharesBulk, listShares, revokeShare, acceptShare } from '../utils/sharingApi'
+import { computed, ref, watch } from 'vue'
+import { Share2, Plus, Copy, Trash2, CheckCircle, Mail, AlertTriangle, Users } from 'lucide-vue-next'
+import {
+  createShare, createSharesBulk, listShares, revokeShare, acceptShare,
+  listGroupShares, shareWithGroup, unshareGroup,
+} from '../utils/sharingApi'
 import { useUserStore } from '../stores/userStore'
 import { useModal } from '../composables/useModal'
 
@@ -234,17 +309,96 @@ const inviteSent = ref('')
 const inviteError = ref('')
 const bulkResults = ref([])
 
+// Groups from the identity provider this collection is shared with.
+const groupShares = ref([])
+const yourGroups = ref([])
+const groupsAvailable = ref(true)
+const groupName = ref('')
+const groupPermission = ref('read')
+const savingGroup = ref(false)
+const groupError = ref('')
+const confirmingGroup = ref('')
+let confirmingGroupTimer = null
+
+// The owner's own groups not already shared with; any other name can be typed.
+const groupSuggestions = computed(() => {
+  const taken = new Set(groupShares.value.map((g) => g.group_name))
+  return yourGroups.value.filter((g) => !taken.has(g))
+})
+
 watch(() => props.visible, async (v) => {
   if (v) {
     modal.open()
     shareError.value = ''
+    groupError.value = ''
+    groupName.value = ''
     manualCopyUrl.value = ''
     if (props.initialToken) acceptToken.value = props.initialToken
-    if (props.collectionId) await loadShareList()
+    if (props.collectionId) await Promise.all([loadShareList(), loadGroupShares()])
   } else {
     modal.close()
   }
 })
+
+async function loadGroupShares() {
+  try {
+    const data = await listGroupShares(props.collectionId)
+    groupShares.value = data.groups
+    yourGroups.value = data.yourGroups
+    groupsAvailable.value = data.available
+  } catch (err) {
+    groupShares.value = []
+    groupError.value = err.message || 'Could not load the groups this collection is shared with'
+  }
+}
+
+async function saveGroupShare(name, permission) {
+  savingGroup.value = true
+  groupError.value = ''
+  try {
+    await shareWithGroup(props.collectionId, name, permission)
+    await loadGroupShares()
+    emit('shared')
+    return true
+  } catch (err) {
+    groupError.value = err.message || 'Could not share with that group'
+    return false
+  } finally {
+    savingGroup.value = false
+  }
+}
+
+async function addGroupShare() {
+  const name = groupName.value.trim()
+  if (!name) return
+  if (await saveGroupShare(name, groupPermission.value)) groupName.value = ''
+}
+
+async function changeGroupPermission(group, permission) {
+  if (permission === group.permission) return
+  // On a refusal the list is read again, which puts the select back.
+  if (!(await saveGroupShare(group.group_name, permission))) await loadGroupShares()
+}
+
+async function removeGroupShare(name) {
+  // First click arms; second click within 3s removes, as for a share link.
+  if (confirmingGroup.value !== name) {
+    confirmingGroup.value = name
+    clearTimeout(confirmingGroupTimer)
+    confirmingGroupTimer = setTimeout(() => { confirmingGroup.value = '' }, 3000)
+    return
+  }
+  clearTimeout(confirmingGroupTimer)
+  confirmingGroup.value = ''
+  groupError.value = ''
+  try {
+    await unshareGroup(props.collectionId, name)
+    await loadGroupShares()
+    emit('shared')
+  } catch (err) {
+    groupError.value = err.message || 'Could not stop sharing with that group'
+  }
+}
 
 function shareUrl(shareId) {
   // The full deep link: opening it lands on the join dialog with the token

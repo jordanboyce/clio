@@ -395,6 +395,24 @@ class PostgresBackend(DatabaseBackend):
                     )
                 """)
                 cur.execute("""
+                    CREATE TABLE IF NOT EXISTS identity_groups (
+                        identity TEXT PRIMARY KEY,
+                        group_names TEXT NOT NULL,
+                        seen_at TEXT NOT NULL
+                    )
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS collection_group_grants (
+                        collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                        group_name TEXT NOT NULL,
+                        permission TEXT NOT NULL DEFAULT 'read',
+                        granted_by TEXT,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY (collection_id, group_name)
+                    )
+                """)
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_group_grants_group ON collection_group_grants(group_name)")
+                cur.execute("""
                     CREATE TABLE IF NOT EXISTS answer_feedback (
                         id SERIAL PRIMARY KEY,
                         created_at TEXT NOT NULL,
@@ -1708,6 +1726,112 @@ class PostgresBackend(DatabaseBackend):
         finally:
             self._put(conn)
 
+    # ── Groups ───────────────────────────────────────────────
+
+    def set_identity_groups(self, identity: str, group_names: List[str]) -> None:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO identity_groups (identity, group_names, seen_at)
+                       VALUES (%s, %s, %s)
+                       ON CONFLICT (identity) DO UPDATE SET
+                         group_names = EXCLUDED.group_names, seen_at = EXCLUDED.seen_at""",
+                    (identity, json.dumps(list(group_names)), utcnow().isoformat()),
+                )
+            conn.commit()
+        finally:
+            self._put(conn)
+
+    def get_identity_groups(self, identity: str) -> Optional[Dict[str, Any]]:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT group_names, seen_at FROM identity_groups WHERE identity = %s", (identity,)
+                )
+                row = cur.fetchone()
+        finally:
+            self._put(conn)
+        if not row:
+            return None
+        try:
+            names = [str(n) for n in json.loads(row[0])]
+        except (TypeError, ValueError):
+            names = []
+        return {"group_names": names, "seen_at": row[1]}
+
+    def set_collection_group_grant(
+        self, collection_id: str, group_name: str, permission: str, granted_by: Optional[str]
+    ) -> Dict[str, Any]:
+        ts = utcnow().isoformat()
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO collection_group_grants
+                       (collection_id, group_name, permission, granted_by, created_at)
+                       VALUES (%s, %s, %s, %s, %s)
+                       ON CONFLICT (collection_id, group_name) DO UPDATE SET
+                         permission = EXCLUDED.permission, granted_by = EXCLUDED.granted_by,
+                         created_at = EXCLUDED.created_at""",
+                    (collection_id, group_name, permission, granted_by, ts),
+                )
+            conn.commit()
+            return {"collection_id": collection_id, "group_name": group_name, "permission": permission,
+                    "granted_by": granted_by, "created_at": ts}
+        finally:
+            self._put(conn)
+
+    def remove_collection_group_grant(self, collection_id: str, group_name: str) -> bool:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM collection_group_grants WHERE collection_id = %s AND group_name = %s",
+                    (collection_id, group_name),
+                )
+                affected = cur.rowcount
+            conn.commit()
+            return affected > 0
+        finally:
+            self._put(conn)
+
+    def remove_collection_group_grants(self, collection_id: str) -> int:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM collection_group_grants WHERE collection_id = %s", (collection_id,))
+                affected = cur.rowcount
+            conn.commit()
+            return affected
+        finally:
+            self._put(conn)
+
+    def list_collection_group_grants(self, collection_id: str) -> List[Dict[str, Any]]:
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM collection_group_grants WHERE collection_id = %s ORDER BY group_name",
+                    (collection_id,),
+                )
+                return self._fetchall_dict(cur)
+        finally:
+            self._put(conn)
+
+    def list_group_grants(self, group_names: List[str]) -> List[Dict[str, Any]]:
+        names = list(group_names)
+        if not names:
+            return []
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM collection_group_grants WHERE group_name = ANY(%s)", (names,))
+                return self._fetchall_dict(cur)
+        finally:
+            self._put(conn)
+
     def touch_mcp_token(self, token_id: str) -> None:
         conn = self._conn()
         try:
@@ -1717,6 +1841,43 @@ class PostgresBackend(DatabaseBackend):
                     (utcnow().isoformat(), token_id),
                 )
             conn.commit()
+        finally:
+            self._put(conn)
+
+    _MCP_TOKEN_LISTED = (
+        "id, user_id, name, token_prefix, created_at, last_used_at, revoked_at, "
+        "collection_scope, can_write, expires_at, allowlist, use_count, can_overwrite_uploads"
+    )
+
+    def list_all_mcp_tokens(self) -> List[Dict[str, Any]]:
+        conn = self._conn()
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+                cur.execute(
+                    f"SELECT {self._MCP_TOKEN_LISTED} FROM mcp_tokens "
+                    "WHERE revoked_at IS NULL ORDER BY created_at DESC"
+                )
+                return [self._decode_scope(dict(r)) for r in cur.fetchall()]
+        finally:
+            self._put(conn)
+
+    def revoke_mcp_token_by_id(self, token_id: str) -> Optional[Dict[str, Any]]:
+        conn = self._conn()
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+                cur.execute(
+                    f"""UPDATE mcp_tokens SET revoked_at = %s
+                        WHERE id = %s AND revoked_at IS NULL
+                        RETURNING {self._MCP_TOKEN_LISTED}""",
+                    (utcnow().isoformat(), token_id),
+                )
+                row = cur.fetchone()
+            conn.commit()
+            if not row:
+                return None
+            token = self._decode_scope(dict(row))
+            token["revoked_at"] = None  # as it was, like the SQLite backend
+            return token
         finally:
             self._put(conn)
 

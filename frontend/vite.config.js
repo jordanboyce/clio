@@ -10,6 +10,17 @@ import tailwindcss from '@tailwindcss/vite'
 // API server URL - can be overridden with VITE_API_URL env var
 const apiTarget = process.env.VITE_API_URL || 'http://localhost:8473'
 
+// Dev only: have the proxy sign every request in as someone, to work on what
+// a signed-in person sees. For a backend started with
+// IDENTITY_PROVIDER=trusted_header on loopback (docs/IDENTITY.md), where the
+// proxy's headers are the sign-in:
+//   VITE_DEV_USER=alice@example.com VITE_DEV_GROUPS=research,staff npm run dev
+// VITE_PORT runs a second person's copy beside the first.
+const devIdentity = {}
+if (process.env.VITE_DEV_USER) devIdentity['X-Forwarded-User'] = process.env.VITE_DEV_USER
+if (process.env.VITE_DEV_GROUPS) devIdentity['X-Forwarded-Groups'] = process.env.VITE_DEV_GROUPS
+const backend = { target: apiTarget, changeOrigin: true, headers: devIdentity }
+
 // Lineage. Mirrors services/provenance.py: the same id, source and notice go
 // into the top of every built chunk and stylesheet (see lineageBanner) and
 // into the page as data attributes, so a product built from this frontend
@@ -117,31 +128,16 @@ export default defineConfig(({ command }) => ({
     },
   },
   server: {
-    port: 5173,
+    port: Number(process.env.VITE_PORT) || 5173,
     proxy: {
       // Proxy API requests to the backend server
-      '/api': {
-        target: apiTarget,
-        changeOrigin: true,
-      },
-      '/documents': {
-        target: apiTarget,
-        changeOrigin: true,
-      },
-      '/search': {
-        target: apiTarget,
-        changeOrigin: true,
-      },
-      '/health': {
-        target: apiTarget,
-        changeOrigin: true,
-      },
+      '/api': backend,
+      '/documents': backend,
+      '/search': backend,
+      '/health': backend,
       // The page itself calls the MCP endpoint when it offers tools to a
       // browser agent (composables/useWebMcp.js).
-      '/mcp': {
-        target: apiTarget,
-        changeOrigin: true,
-      },
+      '/mcp': backend,
     },
   },
 }))

@@ -286,6 +286,9 @@ class CollectionService:
         visible: List[Dict[str, Any]] = []
         seen: set = set()
         restricted: set = set()
+        # Someone else's unpublished collections: out of sight unless a
+        # share or a group grant below brings one in.
+        hidden: Dict[str, Dict[str, Any]] = {}
         for c in app_db.get_all_collections():
             owner = (c.get('owner_id') or '').strip()
             if owner in ('', settings.default_user_id):
@@ -303,6 +306,7 @@ class CollectionService:
                 # over MCP, nobody but its owner may change how it is built.
                 c['permission'] = 'read'
             else:
+                hidden[c['id']] = c
                 continue
             visible.append(c)
             seen.add(c['id'])
@@ -323,6 +327,34 @@ class CollectionService:
                             existing['permission'] = c.get('permission', 'read')
                             existing['shared'] = True
                             break
+
+            # Collections shared with a group this person's sign-in lists.
+            # Same rules as a share: never a restricted one, and where two
+            # grants apply the wider one holds.
+            from middleware.user_context import get_request_groups
+            from services import groups as group_service
+
+            for grant in group_service.grants_for(get_request_groups(user_id)):
+                cid = grant.get('collection_id')
+                permission = grant.get('permission') or 'read'
+                if cid in restricted:
+                    continue
+                if cid in seen:
+                    for existing in visible:
+                        if existing['id'] != cid:
+                            continue
+                        if existing.get('permission') in ('read', 'readwrite') and not existing.get('team'):
+                            existing['permission'] = group_service.stronger(existing['permission'], permission)
+                            existing['shared'] = True
+                            existing.setdefault('shared_with_group', grant.get('group_name'))
+                        break
+                elif cid in hidden:
+                    c = hidden[cid]
+                    c['permission'] = permission
+                    c['shared'] = True
+                    c['shared_with_group'] = grant.get('group_name')
+                    visible.append(c)
+                    seen.add(cid)
 
         return visible
 

@@ -476,6 +476,30 @@ class SQLiteBackend(DatabaseBackend):
                 )
             """)
 
+            # Groups from the identity provider: the last ones seen for each
+            # person, and the groups a collection is shared with.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS identity_groups (
+                    identity TEXT PRIMARY KEY,
+                    group_names TEXT NOT NULL,
+                    seen_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS collection_group_grants (
+                    collection_id TEXT NOT NULL,
+                    group_name TEXT NOT NULL,
+                    permission TEXT NOT NULL DEFAULT 'read',
+                    granted_by TEXT,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (collection_id, group_name)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_group_grants_group
+                ON collection_group_grants(group_name)
+            """)
+
             # A3: what people found wrong with an answer. The verdict and the
             # source ids only; whether the question text is kept is the
             # owner's decision (the column waits empty until then).
@@ -820,6 +844,7 @@ class SQLiteBackend(DatabaseBackend):
                 # its list of documents. Removed here, in the same transaction.
                 conn.execute("DELETE FROM collection_documents WHERE collection_id = ?", (collection_id,))
                 conn.execute("DELETE FROM collection_shares WHERE collection_id = ?", (collection_id,))
+                conn.execute("DELETE FROM collection_group_grants WHERE collection_id = ?", (collection_id,))
                 conn.execute("DELETE FROM config WHERE key = ?", (f"sync_folders:{collection_id}",))
             conn.commit()
             return cursor.rowcount > 0
@@ -1451,6 +1476,36 @@ class SQLiteBackend(DatabaseBackend):
             ).fetchall()
             return [self._decode_scope(dict(r)) for r in rows]
 
+    _MCP_TOKEN_LISTED = (
+        "id, user_id, name, token_prefix, created_at, last_used_at, revoked_at, "
+        "collection_scope, can_write, expires_at, allowlist, use_count, can_overwrite_uploads"
+    )
+
+    def list_all_mcp_tokens(self) -> List[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                f"SELECT {self._MCP_TOKEN_LISTED} FROM mcp_tokens "
+                "WHERE revoked_at IS NULL ORDER BY created_at DESC"
+            ).fetchall()
+            return [self._decode_scope(dict(r)) for r in rows]
+
+    def revoke_mcp_token_by_id(self, token_id: str) -> Optional[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                f"SELECT {self._MCP_TOKEN_LISTED} FROM mcp_tokens WHERE id = ? AND revoked_at IS NULL",
+                (token_id,),
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                "UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                (utcnow().isoformat(), token_id),
+            )
+            conn.commit()
+            return self._decode_scope(dict(row))
+
     def get_mcp_token_by_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
         with sqlite_connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
@@ -1737,6 +1792,87 @@ class SQLiteBackend(DatabaseBackend):
                 "SELECT * FROM suspended_identities ORDER BY suspended_at DESC"
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ── Groups ───────────────────────────────────────────────
+
+    def set_identity_groups(self, identity: str, group_names: List[str]) -> None:
+        with sqlite_connect(self.db_path) as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO identity_groups (identity, group_names, seen_at)
+                   VALUES (?, ?, ?)""",
+                (identity, json.dumps(list(group_names)), utcnow().isoformat()),
+            )
+            conn.commit()
+
+    def get_identity_groups(self, identity: str) -> Optional[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT group_names, seen_at FROM identity_groups WHERE identity = ?", (identity,)
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            names = [str(n) for n in json.loads(row[0])]
+        except (TypeError, ValueError):
+            names = []
+        return {"group_names": names, "seen_at": row[1]}
+
+    def set_collection_group_grant(
+        self, collection_id: str, group_name: str, permission: str, granted_by: Optional[str]
+    ) -> Dict[str, Any]:
+        timestamp = utcnow().isoformat()
+        with sqlite_connect(self.db_path) as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO collection_group_grants
+                   (collection_id, group_name, permission, granted_by, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (collection_id, group_name, permission, granted_by, timestamp),
+            )
+            conn.commit()
+        return {"collection_id": collection_id, "group_name": group_name, "permission": permission,
+                "granted_by": granted_by, "created_at": timestamp}
+
+    def remove_collection_group_grant(self, collection_id: str, group_name: str) -> bool:
+        with sqlite_connect(self.db_path) as conn:
+            cursor = conn.execute(
+                "DELETE FROM collection_group_grants WHERE collection_id = ? AND group_name = ?",
+                (collection_id, group_name),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def remove_collection_group_grants(self, collection_id: str) -> int:
+        with sqlite_connect(self.db_path) as conn:
+            cursor = conn.execute(
+                "DELETE FROM collection_group_grants WHERE collection_id = ?", (collection_id,)
+            )
+            conn.commit()
+            return cursor.rowcount
+
+    def list_collection_group_grants(self, collection_id: str) -> List[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT * FROM collection_group_grants WHERE collection_id = ? ORDER BY group_name",
+                (collection_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_group_grants(self, group_names: List[str]) -> List[Dict[str, Any]]:
+        names = list(group_names)
+        if not names:
+            return []
+        grants: List[Dict[str, Any]] = []
+        with sqlite_connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            # In pieces: SQLite caps the number of bound values in one statement.
+            for start in range(0, len(names), 500):
+                piece = names[start:start + 500]
+                marks = ",".join("?" * len(piece))
+                grants.extend(dict(r) for r in conn.execute(
+                    f"SELECT * FROM collection_group_grants WHERE group_name IN ({marks})", piece
+                ).fetchall())
+        return grants
 
     # ── User Preferences ─────────────────────────────────────
 

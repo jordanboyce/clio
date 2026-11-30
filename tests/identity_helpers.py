@@ -8,10 +8,14 @@ identity, so they install this verifier in place of the real one and send
 """
 
 HEADER = "x-test-user"
+GROUPS_HEADER = "x-test-groups"
 
 
 class FakeVerifier:
-    """The header value is the identity (lowercased); no header, no identity."""
+    """The header value is the identity (lowercased); no header, no identity.
+
+    ``x-test-groups: a, b`` lists the groups the sign-in reports for them.
+    """
 
     via = "test"
 
@@ -21,6 +25,12 @@ class FakeVerifier:
     def verify_request(self, headers, client_ip):
         value = (headers.get(HEADER) or "").strip()
         return value.lower() or None
+
+    def verify_detailed(self, headers, client_ip):
+        from services.groups import normalize
+
+        who = self.verify_request(headers, client_ip)
+        return who, (normalize(headers.get(GROUPS_HEADER) or "") if who else ())
 
 
 def install(monkeypatch):
@@ -36,6 +46,9 @@ def install(monkeypatch):
     monkeypatch.setattr(identity, "validate_config", lambda: None)
 
 
-def as_user(email):
-    """Request headers that sign a call in as ``email``."""
-    return {HEADER: email}
+def as_user(email, groups=None):
+    """Request headers that sign a call in as ``email``, in ``groups``."""
+    headers = {HEADER: email}
+    if groups:
+        headers[GROUPS_HEADER] = ", ".join(groups)
+    return headers

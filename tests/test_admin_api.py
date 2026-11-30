@@ -11,6 +11,7 @@ reloaded so middleware registration matches the mode.
 """
 
 import importlib
+import json
 
 import time
 
@@ -177,3 +178,73 @@ def test_queue_admission_refuses_only_when_the_waiting_list_is_full(fresh_db):
     finally:
         with upload_service._lock:
             upload_service._queue.clear()
+
+
+# ── Everyone's MCP tokens, and storage by collection ───────────────────────
+
+
+def test_an_admin_lists_every_live_token_and_others_do_not(private_admin_client):
+    from services import mcp_tokens
+
+    users = mcp_tokens.generate_token(USER, "User laptop", can_write=True)
+    mcp_tokens.generate_token(ADMIN, "Admin agent")
+    gone = mcp_tokens.generate_token(USER, "Old one")
+    mcp_tokens.revoke_token(gone["id"], USER)
+
+    assert private_admin_client.get("/api/admin/mcp-tokens", headers=_as(USER)).status_code == 403
+    listed = private_admin_client.get("/api/admin/mcp-tokens", headers=_as(ADMIN))
+    assert listed.status_code == 200
+    tokens = listed.json()["tokens"]
+    assert sorted((t["user_id"], t["name"]) for t in tokens) == [(ADMIN, "Admin agent"), (USER, "User laptop")]
+    theirs = next(t for t in tokens if t["id"] == users["id"])
+    assert (theirs["can_write"], theirs["expired"], theirs["use_count"]) == (True, False, 0)
+    # The token itself is never stored, so it can never be listed.
+    assert users["token"] not in listed.text
+    assert "token_hash" not in theirs
+
+
+def test_an_admin_revokes_someone_elses_token_and_it_is_audited(private_admin_client):
+    from services import mcp_tokens
+
+    record = mcp_tokens.generate_token(USER, "User laptop")
+    assert mcp_tokens.verify_token(record["token"]) is not None
+
+    refused = private_admin_client.delete(f"/api/admin/mcp-tokens/{record['id']}", headers=_as(USER))
+    assert refused.status_code == 403
+    assert mcp_tokens.verify_token(record["token"]) is not None
+
+    revoked = private_admin_client.delete(f"/api/admin/mcp-tokens/{record['id']}", headers=_as(ADMIN))
+    assert revoked.status_code == 200
+    assert (revoked.json()["owner"], revoked.json()["name"]) == (USER, "User laptop")
+    assert mcp_tokens.verify_token(record["token"]) is None
+    assert private_admin_client.delete(f"/api/admin/mcp-tokens/{record['id']}", headers=_as(ADMIN)).status_code == 404
+
+    rows = [r for r in app_db.list_audit_events(action="mcp_token.revoke") if r["target"] == record["id"]]
+    assert len(rows) == 1 and rows[0]["actor"] == ADMIN
+    detail = rows[0]["detail"]
+    detail = json.loads(detail) if isinstance(detail, str) else detail
+    assert (detail["owner"], detail["name"], detail["by_admin"]) == (USER, "User laptop", True)
+
+
+def test_storage_by_collection_is_for_admins_and_sorted_largest_first(private_admin_client, monkeypatch):
+    from services import app_database
+
+    small = app_db.create_collection(name="Small", owner_id=USER)
+    big = app_db.create_collection(name="Big", owner_id=ADMIN)
+    sizes = {small: 10, big: 5_000}
+    monkeypatch.setattr(app_database, "_get_storage_bytes_from_metadata", lambda cid: sizes.get(cid, 0))
+    for s in _settings_objects():
+        monkeypatch.setattr(s, "collection_storage_limit_bytes", 10_000)
+
+    assert private_admin_client.get("/api/admin/storage", headers=_as(USER)).status_code == 403
+    r = private_admin_client.get("/api/admin/storage", headers=_as(ADMIN))
+    assert r.status_code == 200
+    body = r.json()
+    names = [c["name"] for c in body["collections"]]
+    assert names[:2] == ["Big", "Small"]
+    first = body["collections"][0]
+    assert (first["owner_id"], first["team"], first["storage_bytes"], first["storage_percent"]) == (ADMIN, False, 5_000, 50.0)
+    team = next(c for c in body["collections"] if c["id"] == "default")
+    assert team["team"] is True
+    assert body["total_bytes"] == 5_010
+    assert body["collection_limit_bytes"] == 10_000

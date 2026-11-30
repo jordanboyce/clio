@@ -178,6 +178,28 @@ def list_tokens(user_id: Optional[str]) -> List[Dict[str, Any]]:
     return tokens
 
 
+def list_all_tokens() -> List[Dict[str, Any]]:
+    """Every live token on the deployment, for an admin: who holds it, what
+    it reaches and when it was last used. Never the token itself, which is
+    not stored."""
+    from services.app_database import app_db
+
+    cap = max_lifetime_days()
+    tokens = app_db.list_all_mcp_tokens()
+    for token in tokens:
+        token["expired"] = is_expired(token)
+        token["exceeds_max_lifetime"] = exceeds_max_lifetime(token, cap)
+    return tokens
+
+
+def revoke_any_token(token_id: str) -> Optional[Dict[str, Any]]:
+    """An admin's revoke: any token, whoever owns it. The token as it was,
+    for the audit row, or None when there is no live token with that id."""
+    from services.app_database import app_db
+
+    return app_db.revoke_mcp_token_by_id(token_id)
+
+
 def revoke_token(token_id: str, user_id: Optional[str]) -> bool:
     from services.app_database import app_db
 

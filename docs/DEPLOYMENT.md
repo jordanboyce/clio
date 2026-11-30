@@ -373,6 +373,11 @@ What changes when it is on:
   changing how it is built) belong to the admins, and everyone else is a
   contributor who adds and removes sources. With no admin list, everyone
   keeps the owner tier, as before.
+- **Groups from your directory.** An owner can also share a collection with a
+  group at your identity provider, read or read-write. Everyone in the group
+  sees it with nothing to accept, and leaving the group ends the access at
+  the next request. `ADMIN_GROUPS` names admins the same way. See
+  [IDENTITY.md](IDENTITY.md#groups-admins-and-shared-collections-from-your-directory).
 - **Sharing is built in.** An owner creates a share link (read or readwrite,
   optional expiry) from the collection's ⋮ menu, or shares directly with an
   email address; the recipient accepts in the same dialog. Shares are
@@ -726,9 +731,14 @@ come from one private address on a server reachable from the network, and
 names the `FORWARDED_ALLOW_IPS` value to set. A
 **429 response** means "you, specifically, are over a limit — wait the
 `Retry-After` seconds," not that the server is down; the UI says so. With
-`ADMIN_EMAILS` set, the Admin tab shows per-person spend, live process
-stats, and the rate-limit counters; the same data is at
-`/api/admin/usage` and `/api/admin/stats`.
+`ADMIN_EMAILS` or `ADMIN_GROUPS` set, the Admin tab shows per-person spend,
+live process stats, and the rate-limit counters; the same data is at
+`/api/admin/usage` and `/api/admin/stats`. It also lists every personal MCP
+token on the deployment, with who holds it, what it reaches and when it was
+last used, and revokes any of them (`GET` and `DELETE
+/api/admin/mcp-tokens`); and what each collection holds, largest first,
+against the per-collection cap and the free space on the data volume
+(`GET /api/admin/storage`).
 
 ### Parallel searches of one collection
 

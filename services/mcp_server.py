@@ -5461,6 +5461,10 @@ class ToggleableMCPApp:
             from middleware.user_context import set_request_user
 
             user_token = set_request_user(state.get("auth_identity"))
+        # And the caller's groups, for collections shared with a group.
+        from middleware.user_context import reset_request_groups, set_request_groups
+
+        groups_token = set_request_groups(state.get("auth_identity"), state.get("auth_groups") or ())
         from services import data_controls
 
         # Whatever an agent reads goes wherever the agent runs, so every MCP
@@ -5473,6 +5477,7 @@ class ToggleableMCPApp:
                 await self.app(scope, receive, send)
         finally:
             data_controls.reset_outside_consumer(outside_token)
+            reset_request_groups(groups_token)
             if user_token is not None:
                 from middleware.user_context import reset_request_user
 

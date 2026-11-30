@@ -37,6 +37,11 @@ _request_identity: ContextVar[Optional[str]] = ContextVar(
     "clio_request_identity", default=None
 )
 
+# The groups the sign-in reported for this request, with the identity they
+# belong to (services/groups.py). Held as a pair so groups can only ever be
+# read back for the person they were issued for.
+_request_groups: ContextVar[tuple] = ContextVar("clio_request_groups", default=(None, ()))
+
 # The registered app behind this request, on /api/v1 only (services/api_apps.py).
 _request_app: ContextVar[Optional[dict]] = ContextVar("clio_request_app", default=None)
 
@@ -74,6 +79,27 @@ def set_request_identity(identity: Optional[str]) -> Token:
 
 def reset_request_identity(token: Token) -> None:
     _request_identity.reset(token)
+
+
+def set_request_groups(identity: Optional[str], groups) -> Token:
+    """Bind the caller's groups, as the identity provider reported them."""
+    return _request_groups.set((identity, tuple(groups or ())))
+
+
+def reset_request_groups(token: Token) -> None:
+    _request_groups.reset(token)
+
+
+def get_request_groups(identity: Optional[str]) -> tuple:
+    """This request's groups, if ``identity`` is who the request is from.
+
+    Anyone else's name gets nothing: a check made about another person (an
+    owner, a share recipient) must never borrow the caller's memberships.
+    """
+    bound, groups = _request_groups.get()
+    if not identity or not bound or identity != bound:
+        return ()
+    return groups
 
 
 def get_request_user() -> Optional[str]:

@@ -151,6 +151,8 @@ AUTH_REQUIRE_IDENTITY=true
 OIDC_ISSUER=https://sso.corp.example/realms/main
 OIDC_AUDIENCE=clio
 ADMIN_EMAILS=you@corp.example
+# Or by a group in your directory, so joiners and leavers are handled there:
+# ADMIN_GROUPS=clio-admins
 # ...or a shared password for a small team:
 # AUTH_PASSWORD=<openssl rand -base64 32>
 
@@ -360,6 +362,9 @@ replaces the container and keeps the data.
 - **Authentication:** OIDC, an authenticating proxy, or a shared password
   ([IDENTITY.md](IDENTITY.md)). Apps: per-app keys or IdP client credentials
   ([APP_API.md](APP_API.md)).
+- **Authorization:** admins and access to collections can follow groups in your directory
+  (`ADMIN_GROUPS`, and sharing a collection with a group), read from each sign-in, so removing
+  someone from a group removes the access ([IDENTITY.md](IDENTITY.md#groups-admins-and-shared-collections-from-your-directory)).
 - **Secrets at rest:** credentials are encrypted with `SECRET_ENCRYPTION_KEY`. App keys and
   MCP tokens are stored as hashes only.
 - **Data at rest:** Clio does not encrypt the data volume. Use encrypted storage on the host.
@@ -405,7 +410,7 @@ produce one, build with `docker buildx build --sbom=true`. The dependency audit 
 - [ ] `CLIO_PROFILE=secure`, and `scripts/preflight.py --probe` is clean
 - [ ] `scripts/check_deployment.sh` passes from another machine
 - [ ] `SECRET_ENCRYPTION_KEY` comes from your secret manager, and is backed up with the data
-- [ ] `ADMIN_EMAILS` names real operators
+- [ ] `ADMIN_EMAILS` names real operators, or `ADMIN_GROUPS` a group your directory maintains
 - [ ] The image is pinned by digest or version, and its origin checked
 - [ ] Backups of the data volume are running, and one has been restored
 - [ ] `LOG_FORMAT=json` reaches your SIEM

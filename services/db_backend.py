@@ -288,6 +288,17 @@ class DatabaseBackend(ABC):
         ...
 
     @abstractmethod
+    def list_all_mcp_tokens(self) -> List[Dict[str, Any]]:
+        """Every token that has not been revoked, whoever owns it (Admin tab)."""
+        ...
+
+    @abstractmethod
+    def revoke_mcp_token_by_id(self, token_id: str) -> Optional[Dict[str, Any]]:
+        """Revoke a token whoever owns it; the token as it was, or None when
+        there is no live token with that id."""
+        ...
+
+    @abstractmethod
     def revoke_all_mcp_tokens_for_user(self, user_id: Optional[str]) -> int:
         """Admin suspension: revoke every live token of one identity. Returns count."""
         ...
@@ -444,6 +455,43 @@ class DatabaseBackend(ABC):
 
     @abstractmethod
     def list_suspended_identities(self) -> List[Dict[str, Any]]:
+        ...
+
+    # ── Groups ───────────────────────────────────────────────
+    # What the identity provider said a person's groups were at their last
+    # sign-in, and which groups a collection is shared with
+    # (services/groups.py). Group names arrive already normalised.
+
+    @abstractmethod
+    def set_identity_groups(self, identity: str, group_names: List[str]) -> None:
+        ...
+
+    @abstractmethod
+    def get_identity_groups(self, identity: str) -> Optional[Dict[str, Any]]:
+        """``{"group_names": [...], "seen_at": iso}``, or None when never seen."""
+        ...
+
+    @abstractmethod
+    def set_collection_group_grant(
+        self, collection_id: str, group_name: str, permission: str, granted_by: Optional[str]
+    ) -> Dict[str, Any]:
+        ...
+
+    @abstractmethod
+    def remove_collection_group_grant(self, collection_id: str, group_name: str) -> bool:
+        ...
+
+    @abstractmethod
+    def remove_collection_group_grants(self, collection_id: str) -> int:
+        ...
+
+    @abstractmethod
+    def list_collection_group_grants(self, collection_id: str) -> List[Dict[str, Any]]:
+        ...
+
+    @abstractmethod
+    def list_group_grants(self, group_names: List[str]) -> List[Dict[str, Any]]:
+        """Every grant to any of ``group_names``, across collections."""
         ...
 
     # ── Upload Jobs ──────────────────────────────────────────

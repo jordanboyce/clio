@@ -248,6 +248,25 @@ def test_mcp_tokens(db):
     assert db.revoke_mcp_token(created["id"], "a@example.org") is False
 
 
+def test_an_admin_sees_and_revokes_any_token(db):
+    mine = db.create_mcp_token("a@example.org", "laptop", "hash-1", "asy_mcp_abc", collection_scope=["c1"])
+    theirs = db.create_mcp_token("b@example.org", "agent", "hash-2", "asy_mcp_def", can_write=True)
+    shared = db.create_mcp_token(None, "kiosk", "hash-3", "asy_mcp_ghi")
+    db.revoke_mcp_token(mine["id"], "a@example.org")
+
+    listed = {t["id"]: t for t in db.list_all_mcp_tokens()}
+    assert set(listed) == {theirs["id"], shared["id"]}
+    assert (listed[theirs["id"]]["user_id"], listed[theirs["id"]]["can_write"]) == ("b@example.org", True)
+    assert "token_hash" not in listed[theirs["id"]]
+
+    was = db.revoke_mcp_token_by_id(theirs["id"])
+    assert (was["user_id"], was["name"], was["revoked_at"]) == ("b@example.org", "agent", None)
+    assert db.revoke_mcp_token_by_id(theirs["id"]) is None
+    assert db.revoke_mcp_token_by_id("no-such-id") is None
+    assert db.get_mcp_token_by_hash("hash-2")["revoked_at"]
+    assert [t["id"] for t in db.list_all_mcp_tokens()] == [shared["id"]]
+
+
 def test_an_older_token_table_gains_the_overwrite_grant_switched_off(db):
     """Start-up adds can_overwrite_uploads to a database from before it; old tokens stay without it."""
     def run(sql):
@@ -360,6 +379,39 @@ def test_suspended_identities(db):
     assert db.reinstate_identity("a@example.org") is True
     assert db.reinstate_identity("a@example.org") is False
     assert db.is_identity_suspended("a@example.org") is False
+
+
+def test_groups(db):
+    assert db.get_identity_groups("a@example.org") is None
+    db.set_identity_groups("a@example.org", ["research", "staff"])
+    db.set_identity_groups("a@example.org", ["staff"])
+    seen = db.get_identity_groups("a@example.org")
+    assert seen["group_names"] == ["staff"]
+    assert datetime.fromisoformat(seen["seen_at"]) <= utcnow()
+
+    first = db.create_collection("One", owner_id="a@example.org")
+    second = db.create_collection("Two", owner_id="a@example.org")
+    grant = db.set_collection_group_grant(first, "research", "read", "a@example.org")
+    assert (grant["group_name"], grant["permission"], grant["granted_by"]) == ("research", "read", "a@example.org")
+    db.set_collection_group_grant(first, "research", "readwrite", "a@example.org")
+    db.set_collection_group_grant(first, "staff", "read", "a@example.org")
+    db.set_collection_group_grant(second, "staff", "read", "a@example.org")
+    assert [(g["group_name"], g["permission"]) for g in db.list_collection_group_grants(first)] == [
+        ("research", "readwrite"), ("staff", "read")]
+
+    assert db.list_group_grants([]) == []
+    assert db.list_group_grants(["nobody"]) == []
+    assert sorted((g["collection_id"], g["group_name"]) for g in db.list_group_grants(["staff", "nobody"])) == sorted(
+        [(first, "staff"), (second, "staff")])
+
+    assert db.remove_collection_group_grant(first, "staff") is True
+    assert db.remove_collection_group_grant(first, "staff") is False
+    assert db.remove_collection_group_grants(first) == 1
+    assert db.list_collection_group_grants(first) == []
+
+    # Deleting a collection takes its group shares with it.
+    assert db.delete_collection(second) is True
+    assert db.list_group_grants(["staff"]) == []
 
 
 # ── Jobs ────────────────────────────────────────────────────────────────────

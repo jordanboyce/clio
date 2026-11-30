@@ -40,6 +40,10 @@ class ShareOwnCollection(ShareError):
     pass
 
 
+class GroupsUnavailable(ShareError):
+    """Sharing with a group on a deployment whose sign-in reports no groups."""
+
+
 def team_permission(user_id: Optional[str]) -> str:
     """What a caller may do with a team collection (one with no single owner).
 
@@ -211,6 +215,84 @@ class SharingService:
             logger.info(f"Revoked {len(shares)} share(s) of restricted collection {collection_id}")
         return shares
 
+    # ── Sharing with a group ─────────────────────────────────
+
+    def _owned_for_groups(self, collection_id: str, owner_id: Optional[str]) -> Dict[str, Any]:
+        collection = app_db.get_collection(collection_id)
+        if not collection:
+            raise ValueError(f"Collection {collection_id} not found")
+        if not owner_id or collection.get("owner_id") != owner_id:
+            raise PermissionError("Only the collection owner can share it with a group")
+        return collection
+
+    def get_group_grants(self, collection_id: str, owner_id: Optional[str]) -> List[Dict[str, Any]]:
+        """The groups a collection is shared with. Owner only."""
+        self._owned_for_groups(collection_id, owner_id)
+        return app_db.list_collection_group_grants(collection_id)
+
+    def set_group_grant(
+        self, collection_id: str, owner_id: Optional[str], group_name: str, permission: str = "read"
+    ) -> Dict[str, Any]:
+        """Share a collection with everyone in a group, or change what they may do.
+
+        Nobody accepts anything: a person in the group reaches the collection
+        at their next request, and stops reaching it when the identity
+        provider stops listing them in the group.
+        """
+        from services import groups as group_service
+
+        if not settings.private_collections:
+            # Without private collections everyone already reaches everything,
+            # so a group share would record a boundary that does not exist.
+            raise GroupsUnavailable(
+                "Collections are open to everyone on this deployment, so there is "
+                "nothing to share with a group. Group shares need PRIVATE_COLLECTIONS."
+            )
+        collection = self._owned_for_groups(collection_id, owner_id)
+        if not group_service.source_configured():
+            raise GroupsUnavailable(
+                "This deployment does not read groups from its sign-in, so a group "
+                f"share would reach nobody. An administrator can set {group_service.source_setting()}."
+            )
+        name = group_service.normalize_one(group_name)
+        if not name:
+            raise ShareError("Give the group's name as your identity provider lists it.")
+        if permission not in group_service.PERMISSIONS:
+            raise ShareError("permission must be 'read' or 'readwrite'")
+
+        from services.governance import is_restricted
+
+        if is_restricted(collection):
+            raise PermissionError(
+                "This collection is labelled restricted and cannot be shared. "
+                "Change its sensitivity label first if sharing is intended."
+            )
+        grant = app_db.set_collection_group_grant(collection_id, name, permission, owner_id)
+        logger.info(f"Shared collection {collection_id} with group {name!r} (permission={permission})")
+        return grant
+
+    def remove_group_grant(self, collection_id: str, owner_id: Optional[str], group_name: str) -> bool:
+        """Stop sharing a collection with a group. False when it was not shared."""
+        from services import groups as group_service
+
+        self._owned_for_groups(collection_id, owner_id)
+        removed = app_db.remove_collection_group_grant(collection_id, group_service.normalize_one(group_name))
+        if removed:
+            logger.info(f"Stopped sharing collection {collection_id} with group {group_name!r}")
+        return removed
+
+    def revoke_all_group_grants(self, collection_id: str) -> List[Dict[str, Any]]:
+        """Drop every group a collection is shared with; return what was dropped.
+
+        The counterpart of ``revoke_all_shares`` for a collection labelled
+        restricted. The caller has checked ownership.
+        """
+        grants = app_db.list_collection_group_grants(collection_id)
+        if grants:
+            app_db.remove_collection_group_grants(collection_id)
+            logger.info(f"Removed {len(grants)} group share(s) of restricted collection {collection_id}")
+        return grants
+
     def check_collection_access(self, collection_id: str, user_id: Optional[str]) -> Optional[str]:
         """Check if a user has access to a collection.
 
@@ -234,6 +316,8 @@ class SharingService:
             edits; it is refused on team collections precisely because those
             have no single owner to keep that authority (see api/collections).
           - An accepted share grants its 'read'/'readwrite' permission.
+          - So does membership of a group the owner shared it with, for a
+            caller whose sign-in lists that group (services/groups.py).
           - Anonymous callers (user_id None) reach team and published
             collections only.
 
@@ -270,8 +354,17 @@ class SharingService:
             return None
 
         # A share is the stronger grant (it can carry write), so it wins over
-        # the blanket read that publishing gives everyone.
+        # the blanket read that publishing gives everyone. A collection shared
+        # with a group the caller is in counts the same way, and where both
+        # apply the wider one holds.
         share = app_db.check_share_access(collection_id, user_id) if user_id else None
+        if user_id:
+            from middleware.user_context import get_request_groups
+            from services import groups as group_service
+
+            share = group_service.stronger(
+                share, group_service.collection_permission(collection_id, get_request_groups(user_id))
+            )
         if share:
             return share
 

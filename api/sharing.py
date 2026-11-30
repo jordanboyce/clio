@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 from config import settings
 from services.sharing_service import (
+    GroupsUnavailable,
+    ShareError,
     ShareNoIdentity,
     ShareNotFound,
     ShareOwnCollection,
@@ -34,6 +36,11 @@ class ShareBulkRequest(ShareCreateRequest):
     emails: list[str] = Field(default_factory=list)
 
 
+class GroupShareRequest(BaseModel):
+    group: str = Field(..., min_length=1, max_length=256)
+    permission: Literal["read", "readwrite"] = "read"
+
+
 @router.get("/api/user/me", summary="Get current user info", tags=["users"])
 async def get_current_user(
     request: Request, user_id: str = Depends(get_current_user_id)
@@ -48,11 +55,18 @@ async def get_current_user(
     from services.admins import admin_gate_active, is_admin
     from services.app_database import app_db
     from services import data_controls, governance
+    from middleware.user_context import get_request_groups
+    from services import groups as group_service
+
     user = app_db.get_user(user_id) if user_id else None
     identity = getattr(request.state, "auth_identity", None)
     admin_identity = identity or user_id
     return {
         "user_id": user_id,
+        # The groups this sign-in listed, and whether this deployment reads
+        # groups at all (so the Share dialog can offer them, or say why not).
+        "groups": list(get_request_groups(admin_identity)),
+        "groups_available": group_service.source_configured(),
         "display_name": (user["display_name"] if user else user_id) or "anonymous",
         "private_collections": settings.private_collections,
         "db_backend": settings.db_backend,
@@ -231,6 +245,91 @@ async def list_collection_shares(collection_id: str, user_id: str = Depends(get_
         return {"shares": shares}
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+
+
+def _group_share_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, GroupsUnavailable):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, ShareError):
+        return HTTPException(status_code=422, detail=str(exc))
+    return HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(
+    "/api/collections/{collection_id}/groups",
+    summary="Groups a collection is shared with",
+    tags=["sharing"],
+)
+async def list_collection_groups(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    """The groups a collection you own is shared with.
+
+    ``your_groups`` are the groups your own sign-in lists, offered as
+    suggestions; any group your identity provider knows can be typed.
+    ``available`` is false when this deployment reads no groups, in which
+    case a group share would reach nobody and is refused.
+    """
+    from middleware.user_context import get_request_groups
+    from services import groups as group_service
+
+    try:
+        grants = sharing_service.get_group_grants(collection_id, user_id)
+    except (PermissionError, ValueError) as e:
+        raise _group_share_error(e)
+    return {
+        "groups": grants,
+        "your_groups": list(get_request_groups(user_id)),
+        "available": group_service.source_configured(),
+    }
+
+
+@router.put(
+    "/api/collections/{collection_id}/groups",
+    summary="Share a collection with a group",
+    tags=["sharing"],
+)
+async def share_collection_with_group(
+    collection_id: str, body: GroupShareRequest, user_id: str = Depends(get_current_user_id)
+):
+    """Give everyone in a group read or read-write access to a collection.
+
+    The group is named as your identity provider lists it (case is ignored).
+    Nobody has to accept anything: membership is read from each person's
+    sign-in, so joining or leaving the group at the identity provider is
+    what grants or removes the access. Calling this again for the same
+    group changes its permission.
+    """
+    try:
+        grant = sharing_service.set_group_grant(collection_id, user_id, body.group, body.permission)
+    except (PermissionError, ValueError) as e:
+        raise _group_share_error(e)
+    from services import audit
+    audit.record("share.group_grant", actor=user_id, collection_id=collection_id,
+                 target=grant["group_name"], detail={"permission": grant["permission"]})
+    return grant
+
+
+@router.delete(
+    "/api/collections/{collection_id}/groups",
+    summary="Stop sharing a collection with a group",
+    tags=["sharing"],
+)
+async def unshare_collection_with_group(
+    collection_id: str, group: str, user_id: str = Depends(get_current_user_id)
+):
+    """Stop sharing a collection with a group. The name is a query parameter
+    because group names can hold slashes."""
+    try:
+        removed = sharing_service.remove_group_grant(collection_id, user_id, group)
+    except (PermissionError, ValueError) as e:
+        raise _group_share_error(e)
+    if not removed:
+        raise HTTPException(status_code=404, detail="This collection is not shared with that group")
+    from services import audit
+    audit.record("share.group_revoke", actor=user_id, collection_id=collection_id,
+                 target=group.strip().casefold(), detail={})
+    return {"message": "No longer shared with that group", "success": True}
 
 
 @router.post(

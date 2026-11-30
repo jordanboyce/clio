@@ -61,7 +61,7 @@ import threading
 import time
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Protocol
+from typing import Any, Dict, Mapping, Optional, Protocol, Tuple
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -246,7 +246,10 @@ class OIDCIdentity:
         required_scope: str = "",
         fallback_claims: str = "",
         require_email_verified: bool = False,
+        groups_claim: str = "",
     ):
+        # The claim listing the person's groups; "" reads none.
+        self.groups_claim = (groups_claim or "").strip()
         self.issuer = issuer.strip().rstrip("/")
         self.audiences = [a.strip() for a in audiences if a.strip()]
         self.identity_claim = identity_claim.strip() or "email"
@@ -313,7 +316,19 @@ class OIDCIdentity:
         token = self._bearer_jws(headers)
         return self._verify_token(token) if token else None
 
+    def verify_detailed(
+        self, headers: Mapping[str, str], client_ip: Optional[str]
+    ) -> Tuple[Optional[str], Tuple[str, ...]]:
+        """The verified identity and the groups the same token lists."""
+        token = self._bearer_jws(headers)
+        admitted = self._admit(token) if token else None
+        return admitted if admitted else (None, ())
+
     def _verify_token(self, token: str) -> Optional[str]:
+        admitted = self._admit(token)
+        return admitted[0] if admitted else None
+
+    def _admit(self, token: str) -> Optional[Tuple[str, Tuple[str, ...]]]:
         claims = self.verified_claims(token)
         if claims is None:
             return None
@@ -321,7 +336,22 @@ class OIDCIdentity:
             return None
         if self.required_scope and self.required_scope not in _token_scopes(claims):
             raise InsufficientScope(self.required_scope)
-        return self.identity_from_claims(claims)
+        return self.identity_from_claims(claims), self.groups_from_claims(claims)
+
+    def groups_from_claims(self, claims: Mapping[str, Any]) -> Tuple[str, ...]:
+        """The person's groups, from OIDC_GROUPS_CLAIM. None when the claim is
+        absent: a token that does not say is a token with no groups."""
+        if not self.groups_claim:
+            return ()
+        from services.groups import normalize
+
+        value = claims.get(self.groups_claim)
+        if value is None:
+            names = claims.get("_claim_names")
+            if isinstance(names, Mapping) and self.groups_claim in names:
+                _note_groups_overage(self.issuer, self.groups_claim)
+            return ()
+        return normalize(value)
 
     def verified_claims(self, token: str) -> Optional[Dict[str, Any]]:
         """The token's claims if its signature, issuer, audience and expiry hold.
@@ -424,6 +454,30 @@ class OIDCIdentity:
         )
 
 
+_groups_overage_noted = False
+
+
+def _note_groups_overage(issuer: str, claim: str) -> None:
+    """Log once that the IdP left the groups out of the token.
+
+    Entra ID does this for a person in more than 200 groups: the token
+    carries a pointer to Microsoft Graph in place of the list. Clio does not
+    follow it, so such a person has no groups here until the IdP sends a
+    shorter list.
+    """
+    global _groups_overage_noted
+    if _groups_overage_noted:
+        return
+    _groups_overage_noted = True
+    logger.warning(
+        "A token from %s points elsewhere for its %r claim instead of listing "
+        "the groups (too many to fit). That person has no groups here. Have "
+        "the IdP send only the groups assigned to this application. See "
+        "docs/IDENTITY.md.",
+        issuer, claim,
+    )
+
+
 def _claim_text(value: Any) -> str:
     """A claim value usable as an identity: a non-empty string or number."""
     if isinstance(value, bool) or not isinstance(value, (str, int)):
@@ -515,7 +569,10 @@ class TrustedHeaderIdentity:
         timestamp_header: str = "",
         max_skew_seconds: int = 300,
         allow_legacy_signature: bool = True,
+        groups_header: str = "",
     ):
+        # The header the proxy lists the person's groups in; "" reads none.
+        self.groups_header = (groups_header or "").strip().lower()
         self.header_name = (header_name or "").strip().lower()
         self.networks = _parse_networks(trusted_proxies)
         self.shared_secret = (shared_secret or "").strip()
@@ -530,9 +587,15 @@ class TrustedHeaderIdentity:
     def verify_request(
         self, headers: Mapping[str, str], client_ip: Optional[str]
     ) -> Optional[str]:
+        return self.verify_detailed(headers, client_ip)[0]
+
+    def verify_detailed(
+        self, headers: Mapping[str, str], client_ip: Optional[str]
+    ) -> Tuple[Optional[str], Tuple[str, ...]]:
+        """The identity the proxy vouched for, and the groups it listed."""
         identity = (headers.get(self.header_name) or "").strip()
         if not identity:
-            return None
+            return None, ()
 
         if self.networks and not _ip_in_networks(client_ip, self.networks):
             logger.warning(
@@ -540,49 +603,85 @@ class TrustedHeaderIdentity:
                 self.header_name,
                 client_ip or "unknown",
             )
-            return None
+            return None, ()
 
-        if self.shared_secret and not self._signature_holds(identity, headers):
-            return None
+        listed = (headers.get(self.groups_header) or "").strip() if self.groups_header else ""
+        if self.shared_secret:
+            covered = self._signature_covers(identity, headers, listed)
+            if covered is None:
+                return None, ()
+            if not covered:
+                if listed:
+                    _note_unsigned_groups(self.groups_header)
+                listed = ""
 
-        return identity
+        from services.groups import normalize
+
+        return identity, normalize(listed)
 
     def _signature_holds(self, identity: str, headers: Mapping[str, str]) -> bool:
-        """Check the proxy's HMAC over ``identity|timestamp``.
+        """Whether the proxy's HMAC admits ``identity`` (groups aside)."""
+        listed = (headers.get(self.groups_header) or "").strip() if self.groups_header else ""
+        return self._signature_covers(identity, headers, listed) is not None
 
-        The timestamp is what stops a captured header set from being replayed
-        later: it is signed with the identity, and a value outside
+    def _signature_covers(
+        self, identity: str, headers: Mapping[str, str], listed: str
+    ) -> Optional[bool]:
+        """Check the proxy's HMAC. None: refused. True: it covers the groups
+        header as well. False: it covers the identity only.
+
+        The proxy signs ``identity|timestamp``, or, when it also passes
+        groups, ``identity|timestamp|groups`` with the groups header's value
+        exactly as sent. The timestamp is what stops a captured header set
+        from being replayed later: a value outside
         TRUSTED_HEADER_MAX_SKEW_SECONDS of this server's clock is refused.
+        A signature over ``identity|timestamp`` alone still admits the person
+        when a groups header is configured, but an unsigned list of groups is
+        ignored: anything on the path could have written it.
+
         Without a timestamp header the signature is checked over the identity
         alone (the format before the timestamp existed) while
-        TRUSTED_HEADER_ALLOW_LEGACY_SIGNATURE allows it.
+        TRUSTED_HEADER_ALLOW_LEGACY_SIGNATURE allows it; that format never
+        carries groups.
         """
         presented = (headers.get(self.signature_header) or "").strip().lower()
         stamp = (headers.get(self.timestamp_header) or "").strip() if self.timestamp_header else ""
         if not presented:
-            return self._refuse("signature missing")
+            return self._refused("signature missing")
+        if self.groups_header and "|" in identity:
+            # With three signed parts, "x|T" as an identity could be read as
+            # the identity "x" at time T. No real identity holds a "|".
+            return self._refused("identity contains '|'")
         if stamp:
             if not (stamp.isascii() and stamp.isdigit() and len(stamp) <= 12):
-                return self._refuse("timestamp is not a Unix time in seconds")
+                return self._refused("timestamp is not a Unix time in seconds")
             if abs(time.time() - int(stamp)) > self.max_skew_seconds:
-                return self._refuse("timestamp outside the allowed clock skew")
-            message = f"{identity}|{stamp}"
-        else:
-            if not self.allow_legacy_signature:
-                return self._refuse(f"no {self.timestamp_header or 'timestamp'} header")
-            if "|" in identity:
-                # Would let a timestamped signature for "x" at time T pass as
-                # a legacy signature for the identity "x|T".
-                return self._refuse("identity contains '|'")
-            message = identity
+                return self._refused("timestamp outside the allowed clock skew")
+            if self.groups_header and self._matches(presented, f"{identity}|{stamp}|{listed}"):
+                return True
+            if self._matches(presented, f"{identity}|{stamp}"):
+                return False
+            return self._refused("signature invalid")
+        if not self.allow_legacy_signature:
+            return self._refused(f"no {self.timestamp_header or 'timestamp'} header")
+        if "|" in identity:
+            # Would let a timestamped signature for "x" at time T pass as
+            # a legacy signature for the identity "x|T".
+            return self._refused("identity contains '|'")
+        if not self._matches(presented, identity):
+            return self._refused("signature invalid")
+        _note_legacy_signature(self.header_name, self.timestamp_header)
+        return False
+
+    def _matches(self, presented: str, message: str) -> bool:
         expected = hmac.new(
             self.shared_secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256
         ).hexdigest()
-        if not hmac.compare_digest(presented.encode(), expected.encode()):
-            return self._refuse("signature invalid")
-        if not stamp:
-            _note_legacy_signature(self.header_name, self.timestamp_header)
-        return True
+        return hmac.compare_digest(presented.encode(), expected.encode())
+
+    def _refused(self, why: str) -> None:
+        self._refuse(why)
+        return None
 
     def _refuse(self, why: str) -> bool:
         logger.warning("Rejected %s header: %s.", self.header_name, why)
@@ -590,6 +689,22 @@ class TrustedHeaderIdentity:
 
 
 _legacy_signature_noted = False
+_unsigned_groups_noted = False
+
+
+def _note_unsigned_groups(groups_header: str) -> None:
+    """Log once that the proxy sends groups its signature does not cover."""
+    global _unsigned_groups_noted
+    if _unsigned_groups_noted:
+        return
+    _unsigned_groups_noted = True
+    logger.warning(
+        "Ignored the %s header: the proxy's signature covers the identity and "
+        "time only, so the groups could have been written by anything on the "
+        "path. Have the proxy sign \"identity|unix_time|groups\". Until then "
+        "people sign in with no groups. See docs/IDENTITY.md.",
+        groups_header,
+    )
 
 
 def _note_legacy_signature(header_name: str, timestamp_header: str) -> None:
@@ -734,6 +849,21 @@ def validate_config() -> None:
                     "could ever be accepted. Name the header your proxy puts "
                     "the signed Unix time in."
                 )
+        groups_header = (settings.trusted_header_groups_name or "").strip()
+        if groups_header:
+            if groups_header.lower() == settings.trusted_header_name.strip().lower():
+                raise RuntimeError(
+                    "TRUSTED_HEADER_GROUPS_NAME names the same header as "
+                    "TRUSTED_HEADER_NAME. The groups need a header of their "
+                    "own, e.g. X-Forwarded-Groups."
+                )
+            if settings.trusted_header_secret and not settings.trusted_header_timestamp_name:
+                raise RuntimeError(
+                    "TRUSTED_HEADER_GROUPS_NAME is set with TRUSTED_HEADER_SECRET "
+                    "but TRUSTED_HEADER_TIMESTAMP_NAME is empty. Groups are only "
+                    "accepted in a signature over \"identity|unix_time|groups\", "
+                    "so name the header your proxy puts the signed time in."
+                )
         if bound_loopback and not settings.trusted_header_secret:
             logger.info(
                 "Identity: trusted header %s, guarded by the loopback bind. "
@@ -741,6 +871,16 @@ def validate_config() -> None:
                 "set TRUSTED_HEADER_SECRET to close that too.",
                 settings.trusted_header_name,
             )
+
+    from services import groups as group_service
+
+    if group_service.admin_groups() and not group_service.source_configured():
+        raise RuntimeError(
+            "ADMIN_GROUPS is set, but this deployment does not read anyone's "
+            f"groups, so nobody could ever match it. Set {group_service.source_setting()} "
+            "to where your sign-in lists them, or clear ADMIN_GROUPS. See "
+            "docs/IDENTITY.md."
+        )
 
     _validate_mcp_oauth()
 
@@ -781,6 +921,7 @@ class MCPOAuthConfig:
     required_claims: str
     fallback_claims: str
     require_email_verified: bool
+    groups_claim: str
     # Canonical MCP URL from settings ("" = derive from the request; only
     # the advertised metadata is ever derived, never an accepted audience).
     public_url: str
@@ -845,6 +986,7 @@ def mcp_oauth_config() -> Optional[MCPOAuthConfig]:
         required_claims=settings.oidc_required_claims,
         fallback_claims=settings.oidc_identity_fallback_claims,
         require_email_verified=bool(settings.oidc_require_email_verified),
+        groups_claim=(settings.oidc_groups_claim or "").strip(),
         public_url=public_url,
     )
 
@@ -938,13 +1080,34 @@ class _ChainedVerifier:
     def verify_request(
         self, headers: Mapping[str, str], client_ip: Optional[str]
     ) -> Optional[str]:
+        return self.verify_detailed(headers, client_ip)[0]
+
+    def verify_detailed(
+        self, headers: Mapping[str, str], client_ip: Optional[str]
+    ) -> Tuple[Optional[str], Tuple[str, ...]]:
         for verifier in self._verifiers:
             if verifier.has_candidate(headers):
-                who = verifier.verify_request(headers, client_ip)
+                who, groups = verify_caller(verifier, headers, client_ip)
                 if who:
                     self.via = verifier.via
-                    return who
-        return None
+                    return who, groups
+        return None, ()
+
+
+def verify_caller(
+    verifier: IdentityVerifier, headers: Mapping[str, str], client_ip: Optional[str]
+) -> Tuple[Optional[str], Tuple[str, ...]]:
+    """Who a request is from, and the groups its credential lists.
+
+    The one call the auth middleware makes. A verifier that knows nothing
+    of groups (only ``verify_request``) answers with none. Raises what
+    ``verify_request`` raises.
+    """
+    detailed = getattr(verifier, "verify_detailed", None)
+    if detailed is None:
+        return verifier.verify_request(headers, client_ip), ()
+    who, groups = detailed(headers, client_ip)
+    return who, (tuple(groups) if who else ())
 
 
 _mcp_verifier: Optional[OIDCIdentity] = None
@@ -970,6 +1133,7 @@ def get_mcp_oauth_verifier() -> Optional[OIDCIdentity]:
             required_scope=config.scope,
             fallback_claims=config.fallback_claims,
             require_email_verified=config.require_email_verified,
+            groups_claim=config.groups_claim,
         )
         verifier.via = "oauth"
         _mcp_verifier, _mcp_signature = verifier, config
@@ -1018,6 +1182,7 @@ def get_identity_verifier(path: str = "") -> Optional[IdentityVerifier]:
             settings.oidc_required_claims,
             settings.oidc_identity_fallback_claims,
             settings.oidc_require_email_verified,
+            settings.oidc_groups_claim,
         )
         if _oidc_verifier is None or _oidc_signature != signature:
             _oidc_verifier = OIDCIdentity(
@@ -1028,6 +1193,7 @@ def get_identity_verifier(path: str = "") -> Optional[IdentityVerifier]:
                 required_claims=settings.oidc_required_claims,
                 fallback_claims=settings.oidc_identity_fallback_claims,
                 require_email_verified=settings.oidc_require_email_verified,
+                groups_claim=settings.oidc_groups_claim,
             )
             _oidc_signature = signature
         return _oidc_verifier
@@ -1041,6 +1207,7 @@ def get_identity_verifier(path: str = "") -> Optional[IdentityVerifier]:
             timestamp_header=settings.trusted_header_timestamp_name,
             max_skew_seconds=settings.trusted_header_max_skew_seconds,
             allow_legacy_signature=settings.trusted_header_allow_legacy_signature,
+            groups_header=settings.trusted_header_groups_name,
         )
 
     return None

@@ -93,7 +93,7 @@ def require_admin(action: str = "change deployment settings") -> str | None:
     """
     from config import settings
 
-    from services.admins import admin_emails, admin_gate_active, is_admin
+    from services.admins import admin_gate_active, admins_named, is_admin
 
     if not settings.private_collections and not admin_gate_active():
         return None
@@ -102,17 +102,18 @@ def require_admin(action: str = "change deployment settings") -> str | None:
 
     user_id = get_request_identity() or get_request_user()
     if not is_admin(user_id):
-        if not admin_emails():
+        if not admins_named():
             raise HTTPException(
                 status_code=403,
                 detail=(
                     f"No admin is configured, so nobody may {action}. Set "
-                    "ADMIN_EMAILS in .env to the operator's address."
+                    "ADMIN_EMAILS in .env to the operator's address, or "
+                    "ADMIN_GROUPS to a group at your identity provider."
                 ),
             )
         raise HTTPException(
             status_code=403,
-            detail=f"Only an admin (ADMIN_EMAILS) may {action}.",
+            detail=f"Only an admin (ADMIN_EMAILS or ADMIN_GROUPS) may {action}.",
         )
     return user_id
 

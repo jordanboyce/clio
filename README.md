@@ -520,6 +520,7 @@ of them. The ones that matter most:
 | `OFFLINE_MODE`, `CLIO_PROFILE` | No cloud providers, no downloads, no web fetching; refuse to start when unsafely exposed |
 | `DATA_CLASSIFICATIONS`, `CONTROLLED_DATA_HOSTS` | The classification markings a collection or source can carry (export controlled, CUI, proprietary, or your own), and which servers count as inside for data marked local only ([Classification](docs/CLASSIFICATION.md)) |
 | `IDENTITY_PROVIDER`, `PRIVATE_COLLECTIONS` | Your own sign-in, and per-person collections enforced against it |
+| `ADMIN_EMAILS`, `ADMIN_GROUPS` | Who the administrators are: named people, or the members of a group at your identity provider ([Identity](docs/IDENTITY.md#groups-admins-and-shared-collections-from-your-directory)) |
 | `DATA_DIR` | Where documents, indexes and the app database live (`./data`) |
 
 Everything the status bar at the bottom reports (search model, reranker, OCR,
@@ -797,8 +798,9 @@ By default everyone who gets in sees the whole corpus; Clio has no accounts
 of its own. Organisations that already run sign-in — their own OIDC provider
 or an authenticating proxy ([docs/IDENTITY.md](docs/IDENTITY.md)) — can set
 `PRIVATE_COLLECTIONS=true` for per-person collections: each collection is
-visible only to its owner until shared (read or readwrite share links),
-enforcement covers every entry point — search, documents, chat, the Library and
+visible only to its owner until shared (read or readwrite share links, or
+with a group from your directory, so joiners and leavers are handled at the
+identity provider), enforcement covers every entry point — search, documents, chat, the Library and
 the `/mcp` tools — and everything created before the flag stays in a team
 tier everyone sees. The mode refuses to start without an identity source it
 can enforce. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

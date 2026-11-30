@@ -759,8 +759,8 @@ async def require_auth(request, call_next):
     # authorization server the endpoint advertises (services/mcp_oauth.py).
     if not app_credential and verifier is not None and verifier.has_candidate(request.headers):
         try:
-            who = await asyncio.to_thread(
-                verifier.verify_request, request.headers, _client_ip(request)
+            who, who_groups = await asyncio.to_thread(
+                identity_service.verify_caller, verifier, request.headers, _client_ip(request)
             )
         except InsufficientScope as exc:
             # A token that is valid for this app but not for /mcp. 403 with
@@ -786,6 +786,13 @@ async def require_auth(request, call_next):
         if who:
             request.state.auth_identity = who
             request.state.auth_via = verifier.via
+            # The groups the same credential lists (services/groups.py): who
+            # is an admin by group, and which group-shared collections open.
+            # Kept for this person's MCP tokens, which cannot ask the IdP.
+            request.state.auth_groups = who_groups
+            from services import groups as group_service
+            if group_service.source_configured() and group_service.due(who, who_groups):
+                await asyncio.to_thread(group_service.store, who, who_groups)
             return await _call_with_user_context(request, call_next)
 
     if settings.auth_password and not identity_service.requires_identity():
@@ -806,6 +813,12 @@ async def require_auth(request, call_next):
         if token_record is not None:
             request.state.auth_identity = token_record.get("user_id")
             request.state.auth_via = "mcp_token"
+            # A token inherits its owner's groups as last seen at sign-in,
+            # while that is recent enough (GROUP_MEMBERSHIP_MAX_AGE_HOURS).
+            from services import groups as group_service
+            request.state.auth_groups = await asyncio.to_thread(
+                group_service.remembered, token_record.get("user_id")
+            )
             # Restricted collections are only reachable over MCP through
             # a token explicitly scoped to them (services/governance.py).
             request.state.mcp_token_scope = token_record.get("collection_scope") or None
@@ -868,6 +881,7 @@ async def require_auth(request, call_next):
 # caller, method and address in this window rather than on every call.
 _SIGN_IN_AUDIT_WINDOW_SECONDS = 3600
 _SIGN_IN_AUDIT_MAX = 10_000
+_SIGN_IN_AUDIT_GROUPS = 25
 _signed_in: dict = {}
 
 
@@ -891,6 +905,12 @@ async def _audit_sign_in(request) -> None:
     token_id = getattr(request.state, "mcp_token_id", None)
     if token_id:
         detail["token_id"] = token_id
+    # The groups this sign-in carried, so a reviewer can see what access it
+    # had at the time. The first few by name; the count says if there were more.
+    groups = tuple(getattr(request.state, "auth_groups", ()) or ())
+    if groups:
+        detail["groups"] = list(groups[:_SIGN_IN_AUDIT_GROUPS])
+        detail["group_count"] = len(groups)
     await asyncio.to_thread(audit.record, "auth.sign_in", actor=who, detail=detail)
 
 
@@ -924,6 +944,8 @@ async def _call_with_user_context(request, call_next):
     contextvars. Set before call_next so the downstream task inherits them.
     """
     from middleware.user_context import (
+        set_request_groups,
+        reset_request_groups,
         set_request_identity,
         reset_request_identity,
         set_request_user,
@@ -939,12 +961,14 @@ async def _call_with_user_context(request, call_next):
             return refused
     await _audit_sign_in(request)
     identity_token = set_request_identity(identity)
+    groups_token = set_request_groups(identity, getattr(request.state, "auth_groups", ()))
     user_token = set_request_user(identity) if settings.private_collections else None
     try:
         return await call_next(request)
     finally:
         if user_token is not None:
             reset_request_user(user_token)
+        reset_request_groups(groups_token)
         reset_request_identity(identity_token)
 
 for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, bootstrap):

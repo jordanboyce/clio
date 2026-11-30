@@ -747,6 +747,9 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
             audit.record("share.revoke", actor=user_id, collection_id=collection_id,
                          target=share.get("invited_email"),
                          detail={"share_id": share.get("id"), "reason": "restricted"})
+        for grant in sharing_service.revoke_all_group_grants(collection_id):
+            audit.record("share.group_revoke", actor=user_id, collection_id=collection_id,
+                         target=grant.get("group_name"), detail={"reason": "restricted"})
 
     # The guide, name and description are delivered to other people's agents
     # and prompts (see services/authored_text.py). Record that they changed,

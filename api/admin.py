@@ -502,6 +502,75 @@ async def get_search_history(limit: int = 100):
     }
 
 
+@router.get("/api/admin/mcp-tokens", summary="Every personal MCP token", tags=["admin"])
+async def list_all_mcp_tokens():
+    """Every live personal MCP token on the deployment, whoever minted it.
+
+    For each: its owner, name, the first characters (never the token, which
+    is not stored), what it may reach and do, when it expires, and when it
+    was last used. ``expired`` tokens are listed until their owner revokes
+    them or an admin does; ``exceeds_max_lifetime`` marks one minted before
+    MCP_TOKEN_MAX_DAYS with a longer expiry or none.
+    """
+    require_admin("view everyone's MCP tokens")
+    from services import mcp_tokens
+
+    return {"tokens": mcp_tokens.list_all_tokens(), "max_days": mcp_tokens.max_lifetime_days()}
+
+
+@router.delete("/api/admin/mcp-tokens/{token_id}", summary="Revoke anyone's MCP token", tags=["admin"])
+async def revoke_any_mcp_token(token_id: str):
+    """Revoke one personal MCP token, whoever owns it. It stops working at
+    once and cannot be brought back; its owner mints a new one if needed."""
+    admin = require_admin("revoke someone's MCP token")
+    from services import audit, mcp_tokens
+
+    token = mcp_tokens.revoke_any_token(token_id)
+    if token is None:
+        raise HTTPException(status_code=404, detail="No live token has that id")
+    audit.record("mcp_token.revoke", actor=admin, target=token_id,
+                 detail={"owner": token.get("user_id"), "name": token.get("name"), "by_admin": True})
+    return {"revoked": True, "owner": token.get("user_id"), "name": token.get("name")}
+
+
+@router.get("/api/admin/storage", summary="Storage by collection", tags=["admin"])
+async def storage_by_collection():
+    """What every collection holds, largest first, with the per-collection
+    cap and the free space left on the data volume.
+
+    ``storage_bytes`` is the sum of a collection's source files, the number
+    its cap is judged by. ``free_disk_bytes`` is None where the platform
+    cannot say.
+    """
+    require_admin("view storage by collection")
+    from services import storage_quota
+    from services.app_database import app_db
+
+    limit = storage_quota.limit_bytes()
+    rows = []
+    for c in app_db.get_all_collections():
+        used = int(c.get("storage_bytes") or 0)
+        owner = (c.get("owner_id") or "").strip()
+        rows.append({
+            "id": c.get("id"),
+            "name": c.get("name"),
+            "owner_id": owner or None,
+            "team": owner in ("", settings.default_user_id),
+            "document_count": int(c.get("document_count") or 0),
+            "storage_bytes": used,
+            "storage_percent": round(min(100.0, used / limit * 100), 1) if limit else None,
+            "sensitivity": c.get("sensitivity"),
+        })
+    rows.sort(key=lambda r: (-r["storage_bytes"], r["name"] or ""))
+    return {
+        "collections": rows,
+        "total_bytes": sum(r["storage_bytes"] for r in rows),
+        "collection_limit_bytes": limit,
+        "free_disk_bytes": storage_quota.free_disk_bytes(),
+        "min_free_bytes": storage_quota.min_free_bytes(),
+    }
+
+
 @router.get("/api/admin/stats", summary="Live process stats", tags=["admin"])
 async def get_stats():
     """What the process is doing right now, plus today's spend."""

@@ -48,8 +48,11 @@ against an identity anyone could forge would be a boundary in name only. For a
 personal or small-team install leave it `false`.
 
 `ADMIN_EMAILS` names administrators only when the identity comes from `oidc`
-or `trusted_header` (or from an MCP token's owner). On an open appliance with
-`ADMIN_EMAILS` empty, the Admin tab is open to everyone who can reach the app.
+or `trusted_header` (or from an MCP token's owner); `ADMIN_GROUPS` names them
+by a group at your identity provider instead (see
+[Groups](#groups-admins-and-shared-collections-from-your-directory)). On an
+open appliance with both empty, the Admin tab is open to everyone who can
+reach the app.
 Under private collections the admins also hold the owner tier of *team*
 collections (delete, relabel, re-index, export); everyone else contributes
 sources to them. See [DEPLOYMENT.md](DEPLOYMENT.md#private-collections).
@@ -304,6 +307,98 @@ replaces rather than appends, which covers the usual case.
 
 ---
 
+## Groups: admins and shared collections from your directory
+
+Clio keeps no directory of its own. It reads each person's groups from the
+same sign-in that says who they are, on every request, and uses them for two
+things:
+
+- **Admins.** `ADMIN_GROUPS=clio-admins` makes every member of that group an
+  administrator. `ADMIN_EMAILS` still works, and either list is enough.
+- **Collections.** With `PRIVATE_COLLECTIONS=true`, a collection's owner can
+  share it with a group, read or read-write, from the Share dialog. Nobody
+  accepts a link: everyone in the group sees the collection.
+
+Because membership is read from the sign-in, a joiner gets access by being
+added to the group at the identity provider, and a leaver loses it at their
+next request. Nothing is edited here and nothing restarts.
+
+### Where the groups come from
+
+```bash
+# oidc: the claim that lists them. "groups" is the default.
+OIDC_GROUPS_CLAIM=groups
+
+# trusted_header: the header your proxy lists them in, comma-separated.
+TRUSTED_HEADER_GROUPS_NAME=X-Forwarded-Groups
+
+ADMIN_GROUPS=clio-admins,platform-team
+```
+
+Names are compared ignoring case, and are whatever your provider sends: a
+name (`clio-admins`), a path (Keycloak: `/dept/research`) or an object id
+(Entra ID). A name that itself holds a comma, such as an LDAP distinguished
+name, must arrive in a list claim, and is listed in `ADMIN_GROUPS` with
+semicolons between the entries.
+
+| Provider | What to set up |
+| --- | --- |
+| Keycloak | A *Group Membership* mapper on the client, token claim name `groups`. |
+| Entra ID | *Token configuration → Add groups claim*, and choose *Groups assigned to the application*. Someone in more than 200 groups otherwise gets a pointer to Microsoft Graph in place of the list, which Clio does not follow: that person has no groups here, and the log says so once. |
+| Okta | A `groups` claim on the authorization server, with a filter for the groups this app should see. |
+| oauth2-proxy | `--pass-user-headers` (or `--set-xauthrequest`) sends `X-Forwarded-Groups`. |
+
+`ADMIN_GROUPS` set on a deployment that reads no groups could never match
+anyone, so **the app refuses to start** and names the setting to add.
+
+### Groups behind a signing proxy
+
+With `TRUSTED_HEADER_SECRET`, an unsigned list of groups is worth nothing:
+anything on the path could have written it. The proxy signs the groups with
+the identity:
+
+```
+X-Forwarded-User:            analyst@agency.gov
+X-Forwarded-User-Timestamp:  1763475000
+X-Forwarded-Groups:          clio-admins,research
+X-Forwarded-User-Signature:  hex( HMAC-SHA256( TRUSTED_HEADER_SECRET,
+                               "analyst@agency.gov|1763475000|clio-admins,research" ) )
+```
+
+The third part is the groups header's value exactly as sent, empty for a
+person in no groups. A signature over `identity|time` alone still admits the
+person, but their groups are ignored and the log says so once, so a proxy
+can be moved to the new format without locking anyone out. Groups are never
+read from the older signature that has no timestamp.
+
+Behind a loopback bind with no secret, the header is taken as sent. As with
+the identity header, the proxy must set it on every request or strip the
+copy a client sent.
+
+### Personal MCP tokens
+
+A personal MCP token is an opaque string an agent may present for months,
+so it cannot ask the identity provider who its owner is today. It uses the
+groups seen at its owner's last sign-in, while those are no older than
+`GROUP_MEMBERSHIP_MAX_AGE_HOURS` (default 24). Someone removed from a group
+loses it over their tokens within that window even if they never sign in
+again; `0` means tokens never inherit group access at all. MCP clients that
+sign in with OAuth (below) carry their groups in the token, like a browser.
+
+### What a group share does not do
+
+- It never reaches a collection labelled *restricted*; labelling one
+  restricted removes its group shares.
+- It never grants the owner tier: a member can read, or add and remove
+  sources, but not delete, re-index or relabel the collection.
+- Team collections are open to everyone already, so they have no group
+  shares.
+
+Granting and removing a group share are in the audit trail
+(`share.group_grant`, `share.group_revoke`).
+
+---
+
 ## OAuth for MCP clients
 
 Connector-style MCP clients — Claude Desktop, claude.ai, ChatGPT, and
@@ -519,3 +614,7 @@ Only for deployments using `oidc` or `trusted_header`:
 - [ ] `ADMIN_EMAILS` lists identities as this provider reports them (the
       email claim, the certificate CN - whatever `OIDC_IDENTITY_CLAIM` or the
       proxy header actually contains)
+- [ ] Or `ADMIN_GROUPS` names a group your sign-in really sends: sign in and
+      read `groups` in `GET /api/user/me`
+- [ ] With an HMAC secret and a groups header: the proxy signs
+      `identity|unix_time|groups`

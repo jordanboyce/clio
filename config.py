@@ -85,6 +85,7 @@ SETTING_RANGES: dict[str, tuple] = {
     "mcp_semantic_weight": (0.0, 1.0),
     "mcp_max_source_length": (0, _UNBOUNDED),
     "mcp_token_max_days": (0, 36_500),
+    "group_membership_max_age_hours": (0, 87_600),
     "postgres_pool_max": (1, 10_000),
     "postgres_pool_timeout_seconds": (0, 3600),
     "hsts_max_age_seconds": (0, _UNBOUNDED),
@@ -693,6 +694,10 @@ class Settings(BaseSettings):
     # default because Entra ID and ADFS never send it; turn it on for
     # Keycloak, Okta, Auth0 and Google, which do.
     oidc_require_email_verified: bool = False
+    # The claim that lists a person's groups (a list, or one comma-separated
+    # string). Groups are what ADMIN_GROUPS and a collection shared with a
+    # group are matched against, ignoring case. Empty: groups are not read.
+    oidc_groups_claim: str = "groups"
 
     # Trusted reverse-proxy header (IDENTITY_PROVIDER=trusted_header). The
     # header is forgeable by anything that can reach the port directly, so
@@ -719,12 +724,27 @@ class Settings(BaseSettings):
     trusted_header_timestamp_name: str = "X-Forwarded-User-Timestamp"
     trusted_header_max_skew_seconds: int = 300
     trusted_header_allow_legacy_signature: bool = True
+    # The header your proxy lists the person's groups in, comma-separated
+    # (oauth2-proxy: X-Forwarded-Groups). Empty: groups are not read. With
+    # TRUSTED_HEADER_SECRET the proxy must sign them too, as
+    # "identity|unix_time|groups" with the header's value exactly as sent; a
+    # signature that covers only "identity|unix_time" still admits the person,
+    # with no groups.
+    trusted_header_groups_name: str = ""
 
     # Operator allowlist, comma-separated: how administrators are named when
     # identity comes from an external provider. Empty means nobody, so on a
     # deployment with private collections, settings that apply to the whole
     # deployment fail closed rather than open.
     admin_emails: str = ""  # comma-separated
+    # Groups whose members are administrators, comma-separated, as your
+    # identity provider names them. Either list makes someone an admin, so
+    # joiners and leavers are handled at the IdP with no restart here.
+    admin_groups: str = ""
+    # A personal MCP token cannot ask the IdP who its owner is today, so it
+    # uses the groups seen at that person's last sign-in while they are no
+    # older than this. 0: a token never inherits group access.
+    group_membership_max_age_hours: int = 24
 
     # ── Load protection ──────────────────────────────────────────────────
     # These exist so one person can't starve everyone else on a shared
