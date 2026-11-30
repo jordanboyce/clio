@@ -27,6 +27,7 @@ from services import audit, content_policy, figure_extractor, figures, stage_tim
 from services.prompt_injection_detector import mark_passage as _mark_passage
 from services.content_policy import BlockedContentError, ContentRejectedError
 from services.governance import content_hash_of
+from services.upload_failures import NothingToIndex
 from services.supersede import BACKFILL_MARGIN
 from services.indexing import embedding_text
 
@@ -527,7 +528,7 @@ class DocumentIndexer:
 
         if num_pages == 0:
             logger.warning(f"No pages extracted from {filename}")
-            raise ValueError(f"Could not extract any pages from {filename}")
+            raise NothingToIndex(f"Could not extract any pages from {filename}")
 
         # Content policy: decide before spending embedding time.
         policy_status, policy_flags, suggested_sensitivity = self._apply_policy(
@@ -549,7 +550,7 @@ class DocumentIndexer:
 
         if len(chunks) == 0:
             logger.warning(f"No chunks created from {filename}")
-            raise ValueError(f"Could not create any chunks from {filename}")
+            raise NothingToIndex(f"Could not create any chunks from {filename}")
 
         # Figures: the pictures on each page, and (with vision OCR) a chunk
         # describing each so a chart is findable by what it shows.
@@ -673,7 +674,7 @@ class DocumentIndexer:
             code_chunks = self.document_extractor.extract_code_chunks(document_path, document_id)
             if not code_chunks:
                 logger.warning(f"No chunks extracted from code file {filename}")
-                raise ValueError(f"Could not extract any chunks from {filename}")
+                raise NothingToIndex(f"Could not extract any chunks from {filename}")
             chunks = self._code_chunks_to_metadata(code_chunks, source_format)
             policy_status, policy_flags, suggested = self._scan_code_policy(
                 chunks, filename=filename, document_id=document_id,
@@ -704,7 +705,7 @@ class DocumentIndexer:
 
         if len(page_texts) == 0:
             logger.warning(f"No pages extracted from {filename}")
-            raise ValueError(f"Could not extract any pages from {filename}")
+            raise NothingToIndex(f"Could not extract any pages from {filename}")
 
         chunks = self._chunker().chunk_document(
             page_texts=page_texts,
@@ -715,7 +716,7 @@ class DocumentIndexer:
         )
         if len(chunks) == 0:
             logger.warning(f"No chunks created from {filename}")
-            raise ValueError(f"Could not create any chunks from {filename}")
+            raise NothingToIndex(f"Could not create any chunks from {filename}")
 
         doc_figures = self._extract_figures(document_path, source_format, page_texts, filename)
         chunks.extend(figures.description_chunks(document_id, filename, source_format, doc_figures))
@@ -873,7 +874,7 @@ class DocumentIndexer:
 
         sheets = self.document_extractor.extract_tabular_sheets(document_path)
         if not sheets:
-            raise ValueError(f"Could not extract any rows from {filename}")
+            raise NothingToIndex(f"Could not extract any rows from {filename}")
 
         total_rows = sum(len(s['rows']) for s in sheets)
         report("extracting", 100,
@@ -1101,7 +1102,7 @@ class DocumentIndexer:
 
         if not code_chunks:
             logger.warning(f"No chunks extracted from code file {filename}")
-            raise ValueError(f"Could not extract any chunks from {filename}")
+            raise NothingToIndex(f"Could not extract any chunks from {filename}")
 
         chunks = self._code_chunks_to_metadata(code_chunks, source_format)
         num_chunks = len(chunks)

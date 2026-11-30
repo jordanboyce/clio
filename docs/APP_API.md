@@ -96,7 +96,8 @@ A few things to build for:
   existing name replaces that document, once the new version is indexed.
 - **Uploads are background jobs.** A `202` means the job started. Poll
   `GET /jobs/{job_id}` until `status` is `completed`, `failed` or `cancelled`, and check
-  `failed_files`.
+  `failed_files`. A file that was read and holds nothing to search (an empty file, a
+  picture with no text) is not a failure and is not listed there.
 - **`corpus_version` is opaque.** Compare it for equality: if it changes between pages
   of a listing, restart the walk.
 - **`sensitivity` is the handling label in force.** Honour it in what you show.

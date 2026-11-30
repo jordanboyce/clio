@@ -1289,16 +1289,30 @@ def _nothing_staged():
     return not staging.exists() or not any(staging.iterdir())
 
 
-def test_a_failed_job_keeps_the_file_already_there(indexer, fresh_db):
+def test_a_failed_job_keeps_the_file_already_there(indexer, fresh_db, monkeypatch):
     mcp.write_document_sync("note.md", NOTES)
 
-    _staged_upload(fresh_db, "note.md", b"")  # nothing to extract, so the file fails
+    def fell_over(*args, **kwargs):
+        raise RuntimeError("the parser fell over")
+
+    monkeypatch.setattr(indexer, "prepare_document", fell_over)
+    _staged_upload(fresh_db, "note.md", CHANGED.encode())
 
     _holds(indexer, "note.md", NOTES)
     # U2: the failed upload waits in staging for its Retry (the stale-upload
     # sweep removes it otherwise); it is not installed over the library file.
     staged = list(collection_service.get_staging_path("default").glob("*/note.md"))
-    assert len(staged) == 1 and staged[0].read_bytes() == b""
+    assert len(staged) == 1 and staged[0].read_bytes() == CHANGED.encode()
+
+
+def test_an_empty_upload_keeps_the_file_already_there_and_is_not_kept(indexer, fresh_db):
+    mcp.write_document_sync("note.md", NOTES)
+
+    # Nothing in it to index: not a failure, so there is nothing to retry.
+    _staged_upload(fresh_db, "note.md", b"")
+
+    _holds(indexer, "note.md", NOTES)
+    assert _nothing_staged()
 
 
 def test_a_refused_upload_keeps_the_file_already_there(indexer, fresh_db):

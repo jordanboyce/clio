@@ -35,6 +35,9 @@ from services.link_fetcher import fetch_link
 
 logger = logging.getLogger(__name__)
 
+# How many file names of each kind a job keeps under nothing_to_index.
+_NOTHING_EXAMPLES = 25
+
 # Long enough for a large transfer, whose job is only submitted when it ends.
 STAGED_UPLOAD_MAX_AGE_SECONDS = 24 * 60 * 60
 
@@ -1935,6 +1938,10 @@ class UploadService:
             "total_chunks": 0,
             "document_ids": [],
             "failed_files": [],
+            # Files read without trouble that hold nothing to search (an icon,
+            # an empty file): counted by kind, with a few names of each, and
+            # kept out of failed_files, which is for what went wrong.
+            "nothing_to_index": {"count": 0, "kinds": {}, "examples": {}},
         }
         total_files = len(works)
         resolved = 0  # files fully persisted or failed
@@ -1974,8 +1981,41 @@ class UploadService:
             except EmbeddingUnavailable as e:
                 logger.warning(f"Job {job_id}: indexing for keyword search only: {e}")
 
+            def skip_file(idx: int, work: _BulkFileWork, error: "upload_failures.NothingToIndex"):
+                """Close out a file that holds nothing to search. Not a failure."""
+                nonlocal resolved
+                resolved += 1
+                storage_quota.release(collection_id, work.held_bytes)
+                work.held_bytes = 0
+                kind = "empty" if error.kind == "no_text" and work.size_bytes == 0 else error.kind
+                nothing = results["nothing_to_index"]
+                nothing["count"] += 1
+                nothing["kinds"][kind] = nothing["kinds"].get(kind, 0) + 1
+                names = nothing["examples"].setdefault(kind, [])
+                if len(names) < _NOTHING_EXAMPLES:
+                    names.append(work.display_name)
+                logger.info(f"Nothing to index in {work.display_name} (job {job_id}): {kind}")
+                if work.cleanup:
+                    try:
+                        work.cleanup()
+                    except Exception as cleanup_error:
+                        logger.warning(f"Cleanup failed for {work.display_name}: {cleanup_error}")
+                write_job(processed_files=resolved)
+                self._broadcast_event(ProgressEvent(
+                    job_id=job_id,
+                    event_type="file_skipped",
+                    phase=UploadPhase.COMPLETED.value,
+                    current_file=work.display_name,
+                    file_index=idx,
+                    total_files=total_files,
+                    overall_percent=(resolved / total_files) * 100,
+                ))
+
             def fail_file(idx: int, work: _BulkFileWork, error: Exception):
                 nonlocal resolved
+                if isinstance(error, upload_failures.NothingToIndex):
+                    skip_file(idx, work, error)
+                    return
                 resolved += 1
                 storage_quota.release(collection_id, work.held_bytes)
                 work.held_bytes = 0
@@ -1984,7 +2024,6 @@ class UploadService:
                     f"'{collection_id}', {type(error).__name__}): {error}"
                 )
                 # D1: the reason and the next step beside the raw error.
-                from services import upload_failures
                 entry = {"error": str(error), **upload_failures.explain(work.display_name, error)}
                 if (work.staged_source is not None and work.staged_source.exists()
                         and upload_failures.retryable(error)):
@@ -2315,7 +2354,9 @@ class UploadService:
             ))
             logger.info(
                 f"Bulk index job {job_id} completed: "
-                f"{results['documents_processed']}/{total_files} files"
+                f"{results['documents_processed']}/{total_files} files, "
+                f"{len(results['failed_files'])} failed, "
+                f"{results['nothing_to_index']['count']} with nothing to index"
             )
 
         except Exception as e:

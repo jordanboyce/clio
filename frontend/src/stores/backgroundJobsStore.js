@@ -2,6 +2,7 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import http from '../utils/http'
 import { useUiStore } from './uiStore'
+import { groupFailures, nothingToIndex } from '../utils/indexOutcome'
 
 // Indexing jobs, as the rest of the app sees them.
 //
@@ -202,6 +203,8 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
         // Outcome, kept for finished jobs
         indexedFiles: job.resultSummary?.documents_processed ?? null,
         failedFiles: failed,
+        // Read without trouble, and nothing in them to search: not failures.
+        nothingToIndex: nothingToIndex(job.resultSummary),
         // Stable identifier of why the job failed (e.g. embedding_mismatch),
         // from the job itself or, failing that, its first coded file failure.
         errorCode: job.resultSummary?.error_code || failed.find(f => f.code)?.code || null,
@@ -433,7 +436,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     // only counts as processed once that file resolves. Treating a
     // file_start as progress made the count run one ahead of reality.
     if (eventData.file_index !== undefined &&
-        (eventData.event_type === 'file_complete' || eventData.event_type === 'file_error')) {
+        ['file_complete', 'file_error', 'file_skipped'].includes(eventData.event_type)) {
       job.processedFiles = eventData.file_index
     }
 
@@ -457,6 +460,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
       case 'file_start':
       case 'file_complete':
       case 'file_error':
+      case 'file_skipped':
       case 'phase_progress':
         job.status = 'running'
         job.queuePosition = null
@@ -519,15 +523,24 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     }
     if (job.status !== 'completed') return
     const indexed = job.resultSummary?.documents_processed ?? job.processedFiles ?? 0
+    // Files with nothing in them to search are said in passing, never as a warning.
+    const nothing = nothingToIndex(job.resultSummary)
+    const also = nothing.count ? ` ${nothing.text}.` : ''
     if (failed.length > 0) {
-      // D1: one failure says why; several point at the list in Sources.
-      const why = failed.length === 1 ? ` ${failed[0].filename}: ${failed[0].reason || failed[0].error || ''}` : ''
+      // D1: one failure says why, and so do many that share a cause; several
+      // causes point at the list in Sources.
+      const groups = groupFailures(failed)
+      let why = ' The Sources panel lists them with the reason.'
+      if (failed.length === 1) why = ` ${failed[0].filename}: ${failed[0].reason || failed[0].error || ''}`
+      else if (groups.length === 1) why = ` All for one reason: ${groups[0].reason}`
       ui.notify(
         `Indexed ${indexed} file${indexed === 1 ? '' : 's'}, ` +
-        `${failed.length} could not be added.${why || ' The Sources panel lists them with the reason.'}`,
+        `${failed.length} could not be added.${why}${also}`,
         'warning',
         { duration: 9000 },
       )
+    } else if (also) {
+      ui.notify(`Indexed ${indexed} file${indexed === 1 ? '' : 's'}.${also}`, 'success', { duration: 7000 })
     } else {
       ui.notify(`Indexed ${indexed} file${indexed === 1 ? '' : 's'}`, 'success')
     }
@@ -585,7 +598,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     }
 
     for (const name of ['connected', 'file_start', 'phase_progress', 'file_complete',
-                        'file_error', 'job_cancelling']) {
+                        'file_error', 'file_skipped', 'job_cancelling']) {
       eventSource.addEventListener(name, onEvent)
     }
     for (const name of ['job_complete', 'job_error', 'job_cancelled']) {

@@ -8,6 +8,7 @@ name a path or a library's internals, and says nothing a person can act on.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Dict, Optional
 
 
@@ -30,37 +31,131 @@ class DuplicateSource(ValueError):
         super().__init__(f"{filename} is identical to {self.where} already in this collection.")
 
 
+class NothingToIndex(ValueError):
+    """A file that was read without trouble and holds nothing to search.
+
+    An icon, an empty ``__init__.py``, a page of markup with no words. In a
+    folder or a repository these are most of what does not get indexed, and
+    none of them is a failure: nothing went wrong and nothing can be retried.
+    A job counts them apart from its failures (``nothing_to_index`` in its
+    result) and names them by ``kind``.
+    """
+
+    def __init__(self, message: str, kind: str = "no_text"):
+        super().__init__(message)
+        self.kind = kind if kind in NOTHING_TO_INDEX else "no_text"
+
+
+class VisionUnavailable(Exception):
+    """A picture that was not described because the vision model could not be used.
+
+    Not the picture's fault and not nothing to index: someone chose a vision
+    model so that pictures would be described, and it refused the key or did
+    not answer. Every picture in a job fails the same way, so the reason has
+    to name the model, not the file.
+    """
+
+    def __init__(self, message: str, refused_key: bool = False):
+        super().__init__(message)
+        self.refused_key = refused_key
+
+
+VISION_REFUSED_REASON = "A vision model is set up to describe pictures, and it refused this server's key."
+VISION_DOWN_REASON = "A vision model is set up to describe pictures, and it could not be reached."
+
+
+# kind -> (what a group of them is called, the reason, the next step)
+NOTHING_TO_INDEX = {
+    "picture": (
+        "pictures with no text",
+        "It is a picture with no text in it to read.",
+        "Nothing to do. To have pictures described so they can be found, choose a vision model "
+        "in Settings, Features.",
+    ),
+    "picture_unread": (
+        "pictures this server cannot read",
+        "It is a picture, and this server is not set up to read pictures.",
+        "Turn on OCR in Settings, Features, or choose a vision model there, then add it again.",
+    ),
+    "empty": (
+        "empty files",
+        "It is empty.",
+        "Nothing to do: there is nothing in it to search.",
+    ),
+    "no_text": (
+        "files with no text",
+        "No text was found in it, so there is nothing to search.",
+        "Check that the file is not empty. A scanned page or a picture needs OCR, "
+        "which is turned on in Settings, Features.",
+    ),
+}
+
+
+def nothing_label(kind: str) -> str:
+    """What a group of such files is called: "pictures with no text"."""
+    return NOTHING_TO_INDEX.get(kind, NOTHING_TO_INDEX["no_text"])[0]
+
+
 def explain(filename: str, error: BaseException | str) -> Dict[str, str]:
     """``{filename, reason, fix}`` for one failed file."""
-    reason, fix = _classify(error)
+    reason, fix = _classify(error, filename)
     return {"filename": filename, "reason": reason, "fix": fix}
 
 
 GENERIC_REASON = "It could not be indexed."
 
 
-def callers_problem(error: BaseException | str) -> bool:
+def callers_problem(error: BaseException | str, filename: Optional[str] = None) -> bool:
     """Whether the failure is about the file or the request, not about the server.
 
     An empty file, a damaged one or a name too long to store is the caller's
     to put right, and answers 422. Only a failure nobody can name, or a model
     that is out of reach, is the server's (500).
     """
-    reason, _ = _classify(error)
-    return reason not in (GENERIC_REASON, MODEL_REASON)
+    reason, _ = _classify(error, filename)
+    return reason not in (GENERIC_REASON, MODEL_REASON, VISION_REFUSED_REASON, VISION_DOWN_REASON)
 
 
 def retryable(error: BaseException | str) -> bool:
     """False for a refusal the same file meets again: blocked, or rejected by policy."""
     from services.content_policy import BlockedContentError, ContentRejectedError
-    return not isinstance(error, (BlockedContentError, ContentRejectedError, DuplicateSource))
+    return not isinstance(error, (BlockedContentError, ContentRejectedError, DuplicateSource, NothingToIndex))
 
 
-def _classify(error: BaseException | str) -> tuple:
+def _without_names(text: str, error: BaseException | str, filename: Optional[str]) -> str:
+    """The error's text with the file's own name taken out.
+
+    The reason is read from words in the message, and the message quotes the
+    file: a screenshot called ``hub-blocked.png`` was reported as refused by
+    the content rules, and ``password-policy.docx`` would be called
+    protected. What a file is called says nothing about why it failed.
+    """
+    names = set()
+    for raw in (filename, getattr(error, "filename", None), getattr(error, "filename2", None)):
+        if isinstance(raw, (str, Path)) and str(raw):
+            names.add(str(raw).lower())
+            names.add(Path(str(raw)).name.lower())
+    for name in sorted(names, key=len, reverse=True):
+        if len(name) >= 3:
+            text = text.replace(name, " ")
+    return text
+
+
+def _classify(error: BaseException | str, filename: Optional[str] = None) -> tuple:
     name = type(error).__name__ if isinstance(error, BaseException) else ""
-    text = str(error or "").lower()
+    text = _without_names(str(error or "").lower(), error, filename)
     errno_ = getattr(error, "errno", None)
 
+    if isinstance(error, NothingToIndex):
+        return NOTHING_TO_INDEX[error.kind][1:]
+    if isinstance(error, VisionUnavailable):
+        if error.refused_key:
+            return (VISION_REFUSED_REASON,
+                    "Check the vision model's key in Settings, Features, then retry. "
+                    "To leave pictures out instead, turn the vision model off there.")
+        return (VISION_DOWN_REASON,
+                "Check the vision model in Settings, Features, and that this server can reach it, "
+                "then retry.")
     if isinstance(error, DuplicateSource):
         return (f"It is identical to {error.where} already in this collection.",
                 "Nothing to do: it does not need adding twice.")

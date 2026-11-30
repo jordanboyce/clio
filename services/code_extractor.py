@@ -165,6 +165,51 @@ _CODE_FILENAME_PREFIXES: Tuple[Tuple[str, CodeLanguage], ...] = (
     ('makefile.', CodeLanguage.MAKEFILE),
 )
 
+
+def _language_by_whole_name(name: str) -> Optional[CodeLanguage]:
+    name = name.lower()
+    if name in CODE_FILENAME_LANGUAGES:
+        return CODE_FILENAME_LANGUAGES[name]
+    for prefix, language in _CODE_FILENAME_PREFIXES:
+        if name.startswith(prefix):
+            return language
+    return None
+
+
+def name_tails(name: str) -> List[str]:
+    """A stored name, then every name it may have had before its path was folded into it.
+
+    Indexing a folder stores ``api/Dockerfile`` as ``api_Dockerfile``, so the
+    files of a repository fit in one directory. A file known by what it is
+    called, not by an extension, is then called something else: every
+    ``.gitignore`` and ``Dockerfile`` below the top of a repository was
+    refused as an unknown type. The tails of ``jot_app_.gitignore`` are
+    ``app_.gitignore`` and ``.gitignore``.
+    """
+    name = Path(str(name)).name
+    return [name] + [name[i + 1:] for i, ch in enumerate(name) if ch == "_" and i + 1 < len(name)]
+
+
+def language_by_name(filename: str) -> Optional[CodeLanguage]:
+    """The language of a file known by its name (``Makefile``, ``.gitignore``),
+    whether stored under that name or under one a folder index gave it."""
+    path = Path(str(filename))
+    found = _language_by_whole_name(path.name)
+    if found is not None:
+        return found
+    # A name with an extension something reads is that kind of file, whatever
+    # its last words are: ``notes_makefile.pdf`` is a PDF.
+    from services.document_extractor import DocumentExtractor  # it imports this module
+
+    if path.suffix.lower() in DocumentExtractor.SUPPORTED_EXTENSIONS:
+        return None
+    for tail in name_tails(path.name)[1:]:
+        found = _language_by_whole_name(tail)
+        if found is not None:
+            return found
+    return None
+
+
 # Languages where '#' starts a line comment.
 HASH_COMMENT_LANGUAGES = frozenset({
     CodeLanguage.SHELL, CodeLanguage.PYTHON, CodeLanguage.RUBY, CodeLanguage.PERL,
@@ -924,14 +969,13 @@ class CodeExtractor:
 
     def detect_language(self, file_path: str) -> CodeLanguage:
         """Detect the programming language from file extension or well-known basename."""
-        name = Path(file_path).name.lower()
-        if name in CODE_FILENAME_LANGUAGES:
-            return CODE_FILENAME_LANGUAGES[name]
-        for prefix, language in _CODE_FILENAME_PREFIXES:
-            if name.startswith(prefix):
-                return language
+        named = _language_by_whole_name(Path(file_path).name)
+        if named is not None:
+            return named
         ext = Path(file_path).suffix.lower()
-        return self.EXTENSION_MAP.get(ext, CodeLanguage.UNKNOWN)
+        if ext in self.EXTENSION_MAP:
+            return self.EXTENSION_MAP[ext]
+        return language_by_name(file_path) or CodeLanguage.UNKNOWN
 
     def extract_file(self, file_path: str, encoding: str = 'utf-8') -> Tuple[str, CodeLanguage, Optional[str]]:
         """Read a code file and detect its language.
@@ -2501,7 +2545,4 @@ def is_code_file(filename: str) -> bool:
     path = Path(str(filename))
     if path.suffix.lower() in SUPPORTED_CODE_EXTENSIONS:
         return True
-    name = path.name.lower()
-    if name in CODE_FILENAMES:
-        return True
-    return any(name.startswith(prefix) for prefix, _ in _CODE_FILENAME_PREFIXES)
+    return language_by_name(path.name) is not None

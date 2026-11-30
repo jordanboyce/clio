@@ -1365,22 +1365,9 @@
                   :collection-id="job.collectionId"
                 />
 
-                <!-- Files that did not make it in. This list is the only
-                     record a person has of sources missing from a job that
-                     otherwise looks like it worked. -->
-                <details v-if="job.failedFiles.length" class="text-xs">
-                  <summary class="cursor-pointer text-warning">
-                    {{ job.failedFiles.length }} file{{ job.failedFiles.length === 1 ? '' : 's' }} could not be {{ job.type === 'delete' ? 'removed from disk' : 'indexed' }}
-                  </summary>
-                  <ul class="mt-1.5 space-y-1 max-h-40 overflow-y-auto">
-                    <li v-for="(f, i) in job.failedFiles" :key="i" class="text-base-content/70">
-                      <div class="font-medium truncate" :title="f.filename">{{ f.filename }}</div>
-                      <!-- D1: the reason and the next step; the raw error on hover. -->
-                      <div class="text-base-content/60 line-clamp-2" :title="f.error">{{ f.reason || f.error }}</div>
-                      <div v-if="f.fix" class="text-base-content/50 line-clamp-2">{{ f.fix }}</div>
-                    </li>
-                  </ul>
-                </details>
+                <!-- Files that did not make it in: what went wrong, one line
+                     per cause, and apart from that what held nothing to index. -->
+                <JobFileOutcome :job="job" />
 
                 <div v-if="!backgroundJobsStore.isActiveStatus(job.status) && job.type !== 'reindex'" class="flex justify-end">
                   <button class="btn btn-ghost btn-xs" @click="backgroundJobsStore.removeUploadJob(job.id)">
@@ -1410,6 +1397,7 @@ import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2,
 import CommandPalette from './components/CommandPalette.vue'
 import { clearThisBrowser } from './utils/storageScope'
 import EmbeddingMismatchNotice from './components/EmbeddingMismatchNotice.vue'
+import JobFileOutcome from './components/JobFileOutcome.vue'
 import ShortcutsDialog from './components/ShortcutsDialog.vue'
 import AboutDialog from './components/AboutDialog.vue'
 import { isTypingTarget, isMod, MOD } from './utils/shortcuts'

@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Tuple, Optional, Any, Union
 import logging
 import re
+import threading
+import time
 
 # PDF extraction
 import pdfplumber
@@ -331,7 +333,15 @@ class DocumentExtractor:
 
     IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.gif'}
     # Plain text in everything but name: read through the shared decoder.
-    TEXT_LIKE_EXTENSIONS = {'.rst', '.adoc', '.asciidoc', '.org', '.tex', '.bib', '.log', '.text'}
+    TEXT_LIKE_EXTENSIONS = {
+        '.rst', '.adoc', '.asciidoc', '.org', '.tex', '.bib', '.log', '.text',
+        '.jsonc', '.json5', '.patch', '.diff',
+    }
+    MARKDOWN_EXTENSIONS = {'.md', '.mdx', '.markdown'}
+    # Read since 1.12. An admin may have registered one of these as a custom
+    # type before then; where a profile exists it still decides how the file
+    # is read.
+    LATER_TEXT_EXTENSIONS = {'.mdx', '.markdown', '.jsonc', '.json5', '.patch', '.diff', '.geojson'}
     SUBTITLE_EXTENSIONS = {'.srt', '.vtt'}
     HTML_EXTENSIONS = {'.html', '.htm', '.xhtml', '.xht'}
     # Containers and markup read with the standard library alone.
@@ -339,7 +349,8 @@ class DocumentExtractor:
     # PRA model files known by name; .xml, .sql and .zip are PRA only by content.
     PRA_EXTENSIONS = pra_readers.NAMED_EXTENSIONS
     SUPPORTED_EXTENSIONS = (
-        {'.pdf', '.txt', '.docx', '.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.md', '.json', '.jsonl', '.pptx'}
+        {'.pdf', '.txt', '.docx', '.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.json', '.geojson', '.jsonl', '.pptx'}
+        | MARKDOWN_EXTENSIONS
         | HTML_EXTENSIONS | TEXT_LIKE_EXTENSIONS | SUBTITLE_EXTENSIONS | DOCUMENT_EXTENSIONS
         | SUPPORTED_CODE_EXTENSIONS | AUDIO_EXTENSIONS | IMAGE_EXTENSIONS | PRA_EXTENSIONS
     )
@@ -638,7 +649,8 @@ class DocumentExtractor:
         custom_profile = None
         # A PRA extension that is not a PRA model here may be a type an admin
         # registered before Clio read PRA models (a genomics .bed, say).
-        if file_ext not in self.SUPPORTED_EXTENSIONS or file_ext in self.PRA_EXTENSIONS:
+        if (file_ext not in self.SUPPORTED_EXTENSIONS or file_ext in self.PRA_EXTENSIONS
+                or file_ext in self.LATER_TEXT_EXTENSIONS):
             from services.custom_file_types import registry as custom_types
             custom_profile = custom_types.lookup(file_path.name)
         if custom_profile is not None:
@@ -694,7 +706,7 @@ class DocumentExtractor:
                 "excel_pages", file_path, lambda: self._extract_xlsx(file_path)), method="text")
         elif file_ext == '.tsv':
             result = ExtractionResult(self._extract_csv(file_path), method="text")
-        elif file_ext == '.md':
+        elif file_ext in self.MARKDOWN_EXTENSIONS:
             result = ExtractionResult(self._extract_markdown(file_path), method="text")
         elif file_ext in self.HTML_EXTENSIONS:
             result = ExtractionResult(self._extract_html(file_path), method="text")
@@ -709,10 +721,12 @@ class DocumentExtractor:
                 method="text")
         elif file_ext in self.DOCUMENT_EXTENSIONS:
             result = ExtractionResult(self._extract_document_format(file_path, file_ext), method="text")
-        elif file_ext == '.json':
+        elif file_ext in ('.json', '.geojson'):
             result = ExtractionResult(self._extract_json(file_path), method="text")
         elif file_ext == '.jsonl':
             result = ExtractionResult(self._extract_jsonl(file_path), method="text")
+        elif is_plain_text_name(file_path.name):
+            result = ExtractionResult(text_pages(file_path), method="text")
         else:
             raise ValueError(f"Unsupported file extension: {file_ext}")
 
@@ -1063,25 +1077,92 @@ class DocumentExtractor:
         nothing to configure and no network egress.
         """
         engine = self._get_vision_ocr_engine()
+        vision_error: Optional[Exception] = None
         if engine is not None:
-            try:
-                text = engine.describe_image(str(image_path))
-                if text:
-                    return ExtractionResult({1: text}, method="vision", ocr_pages=[1])
-                logger.warning(f"Vision model returned no text for image {image_path.name}")
-            except Exception as e:
-                logger.warning(f"Vision description failed for {image_path.name}: {e}")
+            vision_error = self._vision_paused()
+            if vision_error is None:
+                try:
+                    text = engine.describe_image(str(image_path))
+                    self._note_vision(None)
+                    if text:
+                        return ExtractionResult({1: text}, method="vision", ocr_pages=[1])
+                    logger.warning(f"Vision model returned no text for image {image_path.name}")
+                except Exception as e:
+                    vision_error = e
+                    self._note_vision(e)
+                    logger.warning(f"Vision description failed for {image_path.name}: {e}")
 
         text = "\n".join(t for t in self._local_ocr(image_path).values() if t and t.strip())
         if text.strip():
             return ExtractionResult({1: text}, method="ocr", ocr_pages=[1])
 
-        raise Exception(
+        from services.upload_failures import NothingToIndex, VisionUnavailable
+
+        if vision_error is not None:
+            # The model was asked and did not answer: that is a failure worth a
+            # retry, not a picture with nothing in it.
+            raise VisionUnavailable(
+                f"Cannot index image {image_path.name}: the vision model could not be "
+                f"used ({type(vision_error).__name__}) and local OCR found no readable text.",
+                refused_key=self._is_refusal(vision_error),
+            ) from vision_error
+        # A picture with no words in it is not an error: most pictures in a
+        # folder of code are icons. The job counts it apart from its failures.
+        if engine is None and not get_available_engines():
+            raise NothingToIndex(
+                f"Cannot index image {image_path.name}: this server has no vision model "
+                f"and no OCR engine to read pictures with.", kind="picture_unread")
+        raise NothingToIndex(
             f"Cannot index image {image_path.name}: no vision model produced a "
             f"description and local OCR found no readable text. Configure a vision "
             f"provider (Settings → OCR — a local Ollama vision model or a cloud "
-            f"one) to index pictures by their content."
-        )
+            f"one) to index pictures by their content.", kind="picture")
+
+    # A vision model that is down fails every picture the same way. After a
+    # few in a row it is left alone for a while, so a folder of two hundred
+    # icons does not make two hundred calls that each wait for a timeout. One
+    # success ends the pause.
+    _VISION_PAUSE_AFTER = 3
+    _VISION_PAUSE_SECONDS = 300.0
+    _vision_lock = threading.Lock()
+    _vision_failures = 0
+    _vision_paused_until = 0.0
+    _vision_last_error: Optional[Exception] = None
+
+    def _note_vision(self, error: Optional[Exception]) -> None:
+        with self._vision_lock:
+            if error is None:
+                self._vision_failures = 0
+                self._vision_paused_until = 0.0
+                self._vision_last_error = None
+                return
+            self._vision_failures += 1
+            self._vision_last_error = error
+            if self._vision_failures == self._VISION_PAUSE_AFTER:
+                self._vision_paused_until = time.monotonic() + self._VISION_PAUSE_SECONDS
+                logger.error(
+                    f"The vision model failed {self._vision_failures} pictures in a row "
+                    f"({type(error).__name__}: {error}). Not asking it again for "
+                    f"{int(self._VISION_PAUSE_SECONDS // 60)} minutes; pictures are read by local OCR alone until then."
+                )
+
+    def _vision_paused(self) -> Optional[Exception]:
+        """The error that paused the vision model, while the pause lasts."""
+        with self._vision_lock:
+            if self._vision_paused_until and time.monotonic() < self._vision_paused_until:
+                return self._vision_last_error
+            if self._vision_paused_until:
+                # The pause is over: the next picture asks again.
+                self._vision_paused_until = 0.0
+                self._vision_failures = 0
+            return None
+
+    @staticmethod
+    def _is_refusal(error: Exception) -> bool:
+        """Whether the provider turned the key down, as against not answering."""
+        status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+        name = type(error).__name__
+        return status in (401, 403) or "Authentication" in name or "PermissionDenied" in name
 
     def is_ocr_available(self) -> bool:
         """Check if OCR is available with current configuration."""
@@ -1719,8 +1800,10 @@ class DocumentExtractor:
         try:
             data = json.loads(read_text_file(json_path))
         except json.JSONDecodeError as e:
-            logger.error(f"Invalid JSON in {json_path.name}: {e}")
-            raise Exception(f"Failed to parse JSON file: {e}")
+            # A tsconfig with comments, a file cut short, JSON5: not JSON to a
+            # strict parser, and still text worth finding. Index it as written.
+            logger.info(f"{json_path.name} is not strict JSON ({e}); indexing it as plain text")
+            return text_pages(json_path)
 
         page_texts = {}
 
@@ -2036,7 +2119,9 @@ class DocumentExtractor:
 
         content, language, unit_name = self._code_extractor.extract_file(str(file_path))
         if not content.strip():
-            raise ValueError(f"Code file {file_path.name} is empty")
+            from services.upload_failures import NothingToIndex
+
+            raise NothingToIndex(f"Code file {file_path.name} is empty", kind="empty")
 
         chunks = self._code_extractor.chunk_code(
             content=content,
@@ -2067,8 +2152,9 @@ SUPPORTED_TYPES_SUMMARY = (
     "PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx, .xlsm, .xls), CSV/TSV, "
     "PRA models (Open-PSA MEF .xml, SAPHIRE MAR-D exports such as .ftl/.bei/.etl, or a .zip of one), "
     "OpenDocument (.odt, .ods, .odp), EPUB, RTF, email (.eml, .mbox), Jupyter notebooks, "
-    "HTML/XHTML/SVG, Markdown, JSON/JSONL, plain text and text markup "
-    "(.txt, .rst, .adoc, .org, .tex, .bib, .log), subtitles (.srt, .vtt), "
+    "HTML/XHTML/SVG, Markdown (.md, .mdx), JSON/JSONL, plain text and text markup "
+    "(.txt, .rst, .adoc, .org, .tex, .bib, .log, .patch, or a LICENSE or CHANGELOG with no extension), "
+    "subtitles (.srt, .vtt), "
     "images, audio and video recordings (speech is transcribed), "
     "and source code (by extension or well-known name such as Makefile)"
 )
@@ -2100,6 +2186,24 @@ def unsupported_reason(name: Union[str, Path]) -> str:
     return f"Clio can't read {what}. Supported: {SUPPORTED_TYPES_SUMMARY}."
 
 
+# Files a project keeps with no extension that are plain prose.
+PLAIN_TEXT_BASENAMES = frozenset({
+    "license", "licence", "copying", "notice", "authors", "contributors", "maintainers",
+    "codeowners", "changelog", "changes", "history", "news", "readme", "install", "todo",
+})
+
+
+def is_plain_text_name(name: Union[str, Path]) -> bool:
+    """LICENSE, CHANGELOG, README and the like, with no extension: read as text."""
+    path = Path(str(name))
+    if path.suffix:
+        return False
+    # ``docs/LICENSE`` is stored by a folder index as ``docs_LICENSE``.
+    from services.code_extractor import name_tails
+
+    return any(tail.lower() in PLAIN_TEXT_BASENAMES for tail in name_tails(path.name))
+
+
 def is_supported_filename(name: Union[str, Path]) -> bool:
     """Whether a file can be indexed, judged by its name alone.
 
@@ -2112,7 +2216,7 @@ def is_supported_filename(name: Union[str, Path]) -> bool:
     path = Path(str(name))
     if path.suffix.lower() in DocumentExtractor.SUPPORTED_EXTENSIONS:
         return True
-    if is_code_file(path.name):
+    if is_code_file(path.name) or is_plain_text_name(path.name):
         return True
     # An admin-registered type (see services/custom_file_types.py). Built-ins
     # are checked first, so a profile can never change how they are read.

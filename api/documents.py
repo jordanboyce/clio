@@ -366,7 +366,7 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
             elif _is_unreadable_file(e):
                 unreadable_files += 1
                 logger.warning(f"Could not read {file.filename}: {e}")
-            elif upload_failures.callers_problem(e):
+            elif upload_failures.callers_problem(e, file.filename):
                 # An empty file, a damaged one, a name too long to store, a
                 # duplicate: about the file, not the server. These answered
                 # 500 with the raw error, which can name a server path.
