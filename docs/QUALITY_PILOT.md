@@ -43,6 +43,13 @@ What exists in Clio today and backs this up:
 
 - `[Source N]` citations with a review panel showing each cited passage
   (README, "A look around").
+- A check after every answer, with no model: a cited sentence whose figures,
+  identifiers or quotes are not in its passage is marked, and so is a
+  sentence that cites nothing yet states a specific no retrieved passage
+  holds. An answer that cites nothing says where it searched and which files
+  came closest, so "the records do not say" can be checked rather than
+  trusted. It does not judge meaning: a cited sentence that misreads its
+  passage is not caught.
 - "Replaced by" marks: an owner records that rev D replaces rev C; search
   demotes the older document and labels every result from it
   ([DEPLOYMENT.md, old versions and copies](DEPLOYMENT.md)). Clio suggests

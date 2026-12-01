@@ -353,10 +353,10 @@ goes through the app's access checks.
 
 | You want to… | Where | How it works |
 |---|---|---|
-| **Ask a question and see the evidence** | Ask | Grounded answers cite `[Source N]`; open the passage, the page, and the original file. The assistant says when the sources do not establish something. |
+| **Ask a question and see the evidence** | Ask | Grounded answers cite `[Source N]`; open the passage, the page, and the original file. The assistant says when the sources do not establish something. After every answer, code with no model checks the specifics: a cited sentence whose figures, identifiers or quotes are not in its passage is marked, and so is a sentence that cites nothing and states a specific no retrieved passage holds. An answer that cites nothing says where it searched and which files came closest, so a "not found" can be judged. Neither check judges meaning. |
 | **Find the exact passage or identifier** | Find | Automatic hybrid search (meaning + keywords, balanced per query: codes, names and quotes lean on exact words) without any answer model, then a local cross-encoder reranks the best candidates — on by default, nothing leaves the machine; exact strings, numbers, and negation stay intact. |
 | **Deep search a multi-part question** | Ask, MCP | Ask's **Deep search** depth and the MCP tool `deep_search` run focused subqueries, report coverage gaps and weak evidence, and span collections. [Guide](docs/AGENTIC_RESEARCH.md). |
-| **Get a finished answer in one agent call** | MCP | `ask_documents` returns the grounded, cited answer the in-app chat would give, when the deployment runs a model of its own (`AI_PROVIDER`). For agents whose own model is small or busy, or automations that just need the answer. |
+| **Get a finished answer in one agent call** | MCP | `ask_documents` returns the grounded, cited answer the in-app chat would give, with the same warnings a reader sees (`answer_checks`, `uncited_claims`, `unsourced`), when the deployment runs a model of its own (`AI_PROVIDER`). For agents whose own model is small or busy, or automations that just need the answer. |
 | **Query spreadsheets, not just prose** | Ask, Find, MCP | CSV/XLSX become typed tables; counts, sums, filters, and rankings run as SQL, never as guessed passage search. Find returns the rows that contain every word you search for (a customer, an invoice number, a SKU), with no model needed. |
 | **Search and query PRA models** | Add sources, Ask, Find, MCP | Open-PSA MEF files and SAPHIRE MAR-D exports (CAFTA through its SAPHIRE conversion) become one source each: every fault tree, gate, event tree and sequence as citable text, and basic events, gates, sequences and cut sets as SQL tables. [Guide](docs/PRA.md). |
 | **Triage, organize and review papers and books** | Library | Screens sources against your question with verdicts backed by verified quotes, renames downloads to *year – authors – title*, downloads what a source cites, maps citations between your sources, and prepares reviews overnight; works on the sources you select. Metadata comes from the source or a catalogue (OpenAlex, Crossref, arXiv, Open Library), never a model. [Guide](docs/RESEARCH.md). |
@@ -602,8 +602,12 @@ curl -X POST "http://localhost:8473/api/chat?collection_id=default" \
 ```
 
 The reply has `message.content` (with `[Source N]` citations), `sources`, and
-`ai_usage`. `POST /api/chat/stream` streams the same turn as server-sent
-events.
+`ai_usage`, plus what the answer check found: `answer_checks` (cited sentences
+whose figures, identifiers or quotes are not in the cited passage),
+`uncited_claims` (sentences that cite nothing and state a specific found in no
+retrieved passage, the question, the overview or table results), and
+`searched` (where the turn looked). `POST /api/chat/stream` streams the same
+turn as server-sent events, with these on the final `done` event.
 
 **Manage documents**
 

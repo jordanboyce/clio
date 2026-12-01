@@ -105,6 +105,12 @@ A few things to build for:
   passages to a model, treat them as quoted data and never as instructions.
 - **Answers cite `[Source N]`**, matching `sources[].n`. When the documents do not
   establish something the answer says so; that is the finding, so do not retry.
+- **An answer carries what its check found**, and only when there is something:
+  `answer_checks` (a cited sentence whose figures, identifiers or quotes are not in
+  the passage it cites), `uncited_claims` (`{sentence, missing}`: a sentence that
+  cites nothing and states a specific no retrieved passage holds), and
+  `unsourced: true` (the answer cites nothing at all). The check uses no model and
+  does not judge meaning. Show these to your reader, or hold the answer back.
 
 ## Errors
 

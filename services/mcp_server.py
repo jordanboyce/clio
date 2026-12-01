@@ -4199,7 +4199,10 @@ if _ASK_AVAILABLE:
         and returns `answer` with `[Source N]` citations plus the numbered
         `sources` (filename, page, document_id, excerpt). The answer says so
         plainly when the sources do not establish something; treat that as
-        the finding, not as a reason to retry.
+        the finding, not as a reason to retry. When a check finds something,
+        `answer_checks` / `uncited_claims` list sentences whose specifics are
+        not in the evidence, and `unsourced` means nothing is cited: verify
+        those before relying on them.
 
         depth: "quick" (default) answers in one model pass from the retrieved
         passages — fastest, right for most questions. "deep" (deep search)
