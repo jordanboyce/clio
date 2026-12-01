@@ -1076,13 +1076,22 @@ class DocumentExtractor:
         Docling/Tesseract OCR recovers any printed text — no description, but
         nothing to configure and no network egress.
         """
+        from services import picture_references
+
+        # A folder index says which pictures a document points at; only those
+        # are worth a call to the model. No hint (an upload by hand): ask.
+        hint = picture_references.current()
         engine = self._get_vision_ocr_engine()
+        asked = engine is not None and (hint is None or hint.describe)
         vision_error: Optional[Exception] = None
-        if engine is not None:
+        if asked:
             vision_error = self._vision_paused()
             if vision_error is None:
                 try:
-                    text = engine.describe_image(str(image_path))
+                    if hint is not None and hint.context:
+                        text = engine.describe_image(str(image_path), context=hint.context)
+                    else:
+                        text = engine.describe_image(str(image_path))
                     self._note_vision(None)
                     if text:
                         return ExtractionResult({1: text}, method="vision", ocr_pages=[1])
@@ -1108,6 +1117,11 @@ class DocumentExtractor:
             ) from vision_error
         # A picture with no words in it is not an error: most pictures in a
         # folder of code are icons. The job counts it apart from its failures.
+        if engine is not None and not asked:
+            raise NothingToIndex(
+                f"Cannot index image {image_path.name}: no document in the folder points at it, "
+                f"so the vision model was not asked, and local OCR found no readable text.",
+                kind="picture_unreferenced")
         if engine is None and not get_available_engines():
             raise NothingToIndex(
                 f"Cannot index image {image_path.name}: this server has no vision model "

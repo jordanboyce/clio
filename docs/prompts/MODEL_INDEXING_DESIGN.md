@@ -20,6 +20,16 @@ finds the file for 97% of questions, so the benchmark is near its ceiling. A har
 (a larger, sparsely commented repository) would be needed before reopening this. Step 3,
 describing only the pictures a document points at, does not depend on any of it.
 
+## Step 3 is built (2026-11-30)
+
+[services/picture_references.py](../../services/picture_references.py). On the six
+repositories, 33 of 216 pictures are pointed at by a document, so a folder index makes 33
+calls to the vision model where it made 216. The count is lower than the 48 estimated
+below because a file name several pictures share is not guessed at, and a page's own
+`<link rel="icon">` does not count. Decision 4 was taken as (a). `all_pictures` on
+`POST /documents/sync-folder` sends every picture for one sync; there is no control for it
+in the interface yet.
+
 ## What it is for
 
 Finding the right file from a question asked in ordinary words. Today a passage is embedded

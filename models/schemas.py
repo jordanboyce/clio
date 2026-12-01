@@ -729,6 +729,12 @@ class SyncFolderRequest(BaseModel):
                     "Omitted leaves the folder's current setting alone.",
     )
     interval_minutes: Optional[int] = Field(None, ge=1, le=10080, description="How often a watched source is checked")
+    all_pictures: bool = Field(
+        False,
+        description="With a vision model set, send it every picture in the folder. By default only "
+                    "pictures a document in the folder points at are described; the rest are read "
+                    "by local OCR alone. For this sync only: pictures already indexed stay indexed.",
+    )
 
 
 class SyncGitRequest(BaseModel):

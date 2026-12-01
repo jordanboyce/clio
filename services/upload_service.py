@@ -178,6 +178,9 @@ class _BulkFileWork:
     # Set when the file failed and its staged copy is kept for that Retry;
     # the stale-upload sweep removes it if nobody retries.
     keep_for_retry: bool = False
+    # For a picture in a folder index: whether a document points at it, and
+    # the line that does (services/picture_references.py). None: no opinion.
+    picture_hint: Optional[Any] = None
     held_bytes: int = 0
 
 
@@ -448,7 +451,8 @@ class UploadService:
                               on_cancel=lambda: _remove_staged(collection_id, items))
         if spec["kind"] == "repo":
             return _QueuedJob(job_id=job_id, collection_id=collection_id, target=self._run_repo_index,
-                              args=(job_id, items, spec.get("repo_path") or "", collection_id, uploaded_by))
+                              args=(job_id, items, spec.get("repo_path") or "", collection_id, uploaded_by,
+                                    bool(spec.get("all_pictures"))))
         return _QueuedJob(job_id=job_id, collection_id=collection_id, target=self._run_link_index,
                           args=(job_id, items, collection_id, uploaded_by))
 
@@ -1464,6 +1468,7 @@ class UploadService:
         collection_id: str,
         uploaded_by: Optional[str],
         audit_detail: Dict[str, Any],
+        all_pictures: bool = False,
     ) -> int:
         """Create the job row for a folder index and put it on the queue."""
         self._check_queue_capacity()
@@ -1471,12 +1476,12 @@ class UploadService:
         audit.record("document.index_job", actor=uploaded_by, collection_id=collection_id,
                      target=str(job_id), detail={"kind": "repo", "path": repo_path, **audit_detail})
         self._save_rerun_spec(job_id, "repo", collection_id, list(files_to_index), uploaded_by,
-                              repo_path=str(repo_path))
+                              repo_path=str(repo_path), all_pictures=bool(all_pictures))
         self._submit(_QueuedJob(
             job_id=job_id,
             collection_id=collection_id,
             target=self._run_repo_index,
-            args=(job_id, files_to_index, repo_path, collection_id, uploaded_by),
+            args=(job_id, files_to_index, repo_path, collection_id, uploaded_by, bool(all_pictures)),
         ))
         logger.info(
             f"Submitted repo index job {job_id}: {len(files_to_index)} files from {repo_path}"
@@ -1632,6 +1637,7 @@ class UploadService:
         uploaded_by: Optional[str] = None,
         trigger: str = "manual",
         remember: Optional[Dict[str, Any]] = None,
+        all_pictures: bool = False,
     ) -> Dict[str, Any]:
         """Bring a collection up to date with a folder on disk.
 
@@ -1733,6 +1739,7 @@ class UploadService:
                 {"files": len(files_to_index), "skipped_unchanged": len(unchanged),
                  "skipped_unsupported": scan.skipped_unsupported,
                  "replaced": len(replaced), "pruned": len(pruned), "sync": True},
+                all_pictures=all_pictures,
             )
 
         audit.record("document.sync_folder", actor=uploaded_by, collection_id=collection_id,
@@ -1823,11 +1830,28 @@ class UploadService:
         repo_path: str,
         collection_id: str,
         uploaded_by: Optional[str] = None,
+        all_pictures: bool = False,
     ):
-        """Run repository indexing in background thread."""
+        """Run repository indexing in background thread.
+
+        Pictures are sorted first: one a document in the folder points at
+        goes to the vision model with that line as context, any other does
+        not (services/picture_references.py). ``all_pictures`` sends every
+        picture, as a folder index did before."""
+        from services import picture_references
+
         documents_dir = indexer_manager.get_documents_path(collection_id)
         repo = Path(repo_path)
         source_type = self.FOLDER_SYNC_SOURCE_TYPE
+        picture_hints: Dict[str, Any] = {}
+        if not all_pictures and any(picture_references.is_picture(fp) for fp in file_paths):
+            try:
+                # The whole folder, not only what this job indexes: a README
+                # that has not changed still points at the picture that has.
+                everything = self._scan_folder(repo).files if repo.is_dir() else list(file_paths)
+                picture_hints = picture_references.hints_for(repo, file_paths, everything)
+            except Exception as e:  # noqa: BLE001 - without hints every picture is asked about, as before
+                logger.warning(f"Could not work out which pictures {repo_path} refers to: {e}")
 
         def make_work(source_path: Path) -> _BulkFileWork:
             # Create safe filename preserving relative path structure
@@ -1863,7 +1887,8 @@ class UploadService:
                     pass
 
             return _BulkFileWork(display_name=safe_filename, stage=stage, finalize=finalize,
-                                 cleanup=cleanup, size_bytes=_size_of(source_path))
+                                 cleanup=cleanup, size_bytes=_size_of(source_path),
+                                 picture_hint=picture_hints.get(picture_references.key(source_path)))
 
         logger.info(
             f"Starting repo index job {job_id}: {len(file_paths)} files from {repo_path}"
@@ -1930,7 +1955,7 @@ class UploadService:
         submission order, so per-file progress events and the processed_files
         counter behave like the old one-file-at-a-time loop.
         """
-        from services import governance, upload_failures
+        from services import governance, picture_references, upload_failures
 
         results = {
             "documents_processed": 0,
@@ -2231,10 +2256,11 @@ class UploadService:
                         indexer.vector_store.metadata_store, documents_dir, document_id, index_path.name)
                     if twin:
                         raise upload_failures.DuplicateSource(work.display_name, governance.twin_name(twin))
-                return index_path, indexer.prepare_document(
-                    index_path, index_path.name,
-                    collection_id=collection_id, uploaded_by=uploaded_by,
-                )
+                with picture_references.using(work.picture_hint):
+                    return index_path, indexer.prepare_document(
+                        index_path, index_path.name,
+                        collection_id=collection_id, uploaded_by=uploaded_by,
+                    )
 
             work_iter = iter(enumerate(works, 1))
             pending = deque()

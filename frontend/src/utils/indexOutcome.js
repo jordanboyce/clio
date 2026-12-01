@@ -13,6 +13,11 @@ const NOTHING = {
     many: 'pictures with no text',
     hint: 'To have pictures described so they can be found, choose a vision model in Settings, Features.',
   },
+  picture_unreferenced: {
+    one: 'picture no document points at',
+    many: 'pictures no document points at',
+    hint: 'The vision model is asked only about pictures a document in the folder refers to. To have one of these described, add it by hand.',
+  },
   picture_unread: {
     one: 'picture this server cannot read',
     many: 'pictures this server cannot read',

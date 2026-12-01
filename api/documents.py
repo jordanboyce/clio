@@ -1157,6 +1157,7 @@ def sync_folder(  # sync: hashing and pruning run in FastAPI's threadpool, not o
             prune_missing=prune_missing,
             uploaded_by=get_request_user(),
             remember=remember or None,
+            all_pictures=request.all_pictures,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

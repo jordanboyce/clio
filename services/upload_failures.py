@@ -72,6 +72,11 @@ NOTHING_TO_INDEX = {
         "Nothing to do. To have pictures described so they can be found, choose a vision model "
         "in Settings, Features.",
     ),
+    "picture_unreferenced": (
+        "pictures no document points at",
+        "It is a picture that no document in the folder points at, so the vision model was not asked.",
+        "Nothing to do. To have it described, add it by hand.",
+    ),
     "picture_unread": (
         "pictures this server cannot read",
         "It is a picture, and this server is not set up to read pictures.",

@@ -56,6 +56,12 @@ describe('what a job says about the files it did not index', () => {
       .toBe('2 had nothing to index: 2 files with no text')
   })
 
+  it('says when pictures were left out because no document points at them', () => {
+    const said = nothingToIndex({ nothing_to_index: { count: 183, kinds: { picture_unreferenced: 183 } } })
+    expect(said.text).toBe('183 had nothing to index: 183 pictures no document points at')
+    expect(said.parts[0].hint).toContain('add it by hand')
+  })
+
   it('puts failures that share a cause together', () => {
     const groups = groupFailures([scan, picture(1), picture(2), picture(3)])
     expect(groups.map((g) => [g.items.length, g.reason])).toEqual([[3, REFUSED], [1, scan.reason]])
