@@ -1,0 +1,33 @@
+# Research automation under Airflow: example configuration.
+#
+# setup_pilot.py copies this to config/research.toml, which git ignores. The
+# paths below are paths inside the containers and should stay as they are.
+# Every setting is described in ../config.example.toml.
+#
+# The app key is never written here. It goes in config/.env, beside this file:
+#
+#     CLIO_RESEARCH_APP_KEY=clio_app_...
+
+[clio]
+# Where Clio is, as the Airflow containers reach it.
+#   A Clio served over https:        base_url = "https://clio.example"
+#   A Clio on this same machine:     base_url = "http://host.docker.internal:8473"
+#                                    allow_insecure_http_hosts = ["host.docker.internal"]
+# For the second, Clio must accept that host name (its ALLOWED_HOSTS setting).
+base_url = "https://clio.example"
+collection_id = "REPLACE-WITH-THE-COLLECTION-ID"
+allow_insecure_http_hosts = []
+# ca_file = "corporate-ca.pem"       # beside this file, when Clio's certificate is signed by your own authority
+
+[source]
+# The folder named by CLIO_RESEARCH_SOURCES in .env, mounted read-only.
+root = "/opt/clio-research/sources"
+
+[state]
+# A Docker volume on this machine. The ledger must not live on a folder shared from Windows.
+dir = "/opt/clio-research/state"
+
+[limits]
+# job_deadline_seconds = 1800
+
+# Retrieval checks and the briefing are set up exactly as in ../config.example.toml.

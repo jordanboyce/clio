@@ -1,0 +1,12 @@
+# Keep secrets, local state and test leftovers out of the image build context.
+**/.env
+**/.env.*
+!**/.env.example
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+airflow/config/
+airflow/standin/work/
+airflow/logs/
+state/
+*.egg-info/

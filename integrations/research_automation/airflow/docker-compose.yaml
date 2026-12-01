@@ -1,0 +1,169 @@
+# Clio research automation: a single-host Airflow for a development or pilot run.
+#
+# NOT a production deployment. One machine, the LocalExecutor (tasks run as
+# processes of the scheduler), and a ledger on one local volume. It makes no
+# claim to be hardened, highly available or safe to expose.
+#
+# What it starts: PostgreSQL (Airflow's metadata), the API server (which serves
+# the UI, on this machine's loopback address only), the scheduler and the DAG
+# processor. No Celery, no Redis, no Kubernetes, and no triggerer: nothing in
+# the DAG defers.
+#
+# It is its own Compose project with its own network and volumes. It does not
+# touch a Clio that runs on the same machine: it only calls Clio's /api/v1.
+#
+# Secrets are never written in this file. They are read from the untracked .env
+# beside it, which `python setup_pilot.py` writes. The Clio app key is not in
+# .env and not in any container's environment: the scheduler reads it at task
+# time from config/.env, a file mounted read-only beside the config.
+#
+# Do NOT run `docker compose config` and share its output: it prints this file
+# with every secret filled in. `docker compose config --no-interpolate` is safe.
+name: clio-research-airflow
+
+x-airflow-image: &airflow-image
+  image: clio-research-airflow:3.4.0
+  build:
+    context: ..
+    dockerfile: airflow/Dockerfile
+    # Fixed here, so that no setting can put test code under the pilot's image tag.
+    target: runtime
+
+x-airflow-environment: &airflow-environment
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${POSTGRES_PASSWORD:?run setup_pilot.py first}@postgres/airflow
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?run setup_pilot.py first}
+  AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?run setup_pilot.py first}
+  AIRFLOW__API_AUTH__JWT_ISSUER: clio-research-airflow
+  AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?run setup_pilot.py first}
+  AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+  AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+  # A new DAG starts paused, and this DAG has no schedule: nothing runs until a person unpauses and triggers it.
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+  AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: '1'
+  AIRFLOW__CORE__PARALLELISM: '4'
+  AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+  # Bounds an operator may change. They are read when the DAG is parsed, so every service gets the same.
+  CLIO_RESEARCH_RETRY_DELAY_MINUTES: ${CLIO_RESEARCH_RETRY_DELAY_MINUTES:-2}
+  CLIO_RESEARCH_INGEST_TIMEOUT_MINUTES: ${CLIO_RESEARCH_INGEST_TIMEOUT_MINUTES:-240}
+  CLIO_RESEARCH_BRIEFING_TIMEOUT_MINUTES: ${CLIO_RESEARCH_BRIEFING_TIMEOUT_MINUTES:-120}
+
+x-airflow-common: &airflow-common
+  <<: *airflow-image
+  environment: *airflow-environment
+  user: "50000:0"
+  restart: unless-stopped
+  volumes:
+    - airflow-logs:/opt/airflow/logs
+  depends_on: &airflow-depends-on
+    postgres:
+      condition: service_healthy
+    airflow-init:
+      condition: service_completed_successfully
+
+# What the integration itself reads and writes. Only the services that run its
+# code get these: the scheduler (which runs the tasks) and the command line.
+x-research-volumes: &research-volumes
+  - airflow-logs:/opt/airflow/logs
+  - research-state:/opt/clio-research/state
+  - ${CLIO_RESEARCH_CONFIG_DIR:-./config}:/opt/clio-research/config:ro
+  - ${CLIO_RESEARCH_SOURCES:?set CLIO_RESEARCH_SOURCES in .env to the folder of approved sources}:/opt/clio-research/sources:ro
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run setup_pilot.py first}
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    # No port is published: only the Airflow services on this project's network reach it.
+
+  airflow-init:
+    <<: *airflow-image
+    user: "50000:0"
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        set -e
+        # With no command, the image's entrypoint migrates the database, creates the admin user and stops.
+        /entrypoint
+        airflow pools set clio_api 1 "Calls to Clio from the research automation, one task at a time" >/dev/null
+        echo "database migrated, admin user present, pool clio_api set"
+    environment:
+      <<: *airflow-environment
+      _AIRFLOW_DB_MIGRATE: 'true'
+      _AIRFLOW_WWW_USER_CREATE: 'true'
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?run setup_pilot.py first}
+    volumes:
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      # Loopback only: the UI is reachable from this machine and from nowhere else.
+      - "127.0.0.1:${AIRFLOW_UI_PORT:-8280}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    volumes: *research-volumes
+    extra_hosts:
+      # Docker Desktop gives this name on its own. On Linux this line makes it resolve, to the
+      # Docker bridge: a Clio published on 127.0.0.1 only does not answer there (not tested on Linux).
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # The clio-research command, against the same ledger the DAG uses:
+  #     docker compose run --rm cli status --config /opt/clio-research/config/research.toml
+  # It takes the same lock as the DAG's tasks, so the two cannot run at once.
+  cli:
+    <<: *airflow-image
+    profiles: ["tools"]
+    user: "50000:0"
+    entrypoint: ["clio-research"]
+    volumes: *research-volumes
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: "no"
+
+volumes:
+  postgres-data:
+  airflow-logs:
+  research-state:

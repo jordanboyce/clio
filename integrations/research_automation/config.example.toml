@@ -1,0 +1,81 @@
+# Research automation: example configuration.
+#
+# Copy this file, fill it in, and keep the copy out of version control.
+# It never holds the app key. The key is read from the environment variable
+# CLIO_RESEARCH_APP_KEY, or from an untracked .env file beside this one:
+#
+#     CLIO_RESEARCH_APP_KEY=clio_app_...
+#
+# A setting this file does not know is an error, so a key pasted in here is refused.
+
+[clio]
+# Where Clio is. https only, unless the host is listed below.
+base_url = "https://clio.example"
+
+# The dedicated test collection, created by you for this pilot.
+# An admin registers an app in Admin, Registered apps, grants it this one
+# collection, and allows it to add documents.
+collection_id = "REPLACE-WITH-THE-COLLECTION-ID"
+
+# A CA bundle, when Clio's certificate is signed by your own authority.
+# ca_file = "corporate-ca.pem"
+
+# Hosts that may be reached over plain http. Empty by default. Only for a
+# local test deployment, for example ["127.0.0.1"].
+allow_insecure_http_hosts = []
+
+[source]
+# The folder of approved sources. PDF, Markdown and text files under it are
+# taken; everything else is counted and left alone. Relative paths are read
+# from this file's folder.
+root = "sources"
+
+[state]
+# Where the ledger, the snapshots and the reports go. One host, local disk,
+# and outside source.root.
+dir = "state"
+
+[limits]
+# max_file_mb = 50
+# connect_timeout_seconds = 10
+# read_timeout_seconds = 60
+# poll_interval_seconds = 2
+# poll_max_interval_seconds = 15
+# job_deadline_seconds = 1800
+#
+# How long to look for the document of an upload whose answer was lost.
+# reconcile_window_seconds = 300
+#
+# A read that failed in passing: tries in all, the first wait (doubled each
+# time), and the longest the tries may take together.
+# read_attempts = 4
+# retry_backoff_seconds = 0.5
+# retry_deadline_seconds = 120
+
+# ── Optional: your own retrieval checks ──────────────────────────────────────
+# A search, and the source it should find. Searched only within the documents
+# the run has proven. A check that misses its source stops a briefing.
+#
+# [[retrieval_checks]]
+# id = "rail-fares"
+# query = "rail fares"
+# mode = "auto"                        # auto, semantic, keyword or hybrid
+# top_k = 5
+# expect_source = "local:policy.md"    # a source id, as a summary shows it
+
+# ── Optional: a cited briefing draft ─────────────────────────────────────────
+# Uses the Clio deployment's own model, through Clio. Off unless enabled.
+# Turn it on only for sources that model is allowed to read.
+#
+# [briefing]
+# enabled = true
+# title = "Travel and expenses"
+# depth = "quick"                      # quick: one model pass. deep: slower and costlier
+# top_k = 8
+# max_attempts_per_question = 2        # a lost or failed answer may have been paid for
+# max_ask_calls_per_run = 20
+# ask_timeout_seconds = 300
+#
+# [[briefing.questions]]
+# id = "rail"
+# text = "What is the rail fare limit?"

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clio-research"
+version = "0.1.0"
+description = "Optional research automation for Clio: approved sources in, verified searchable evidence out."
+readme = "README.md"
+requires-python = ">=3.11"
+# Standard library only, on purpose: nothing to conflict with Airflow's
+# constraint file, and nothing to fetch at a site with no package index.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+clio-research = "clio_research.cli:main"
+
+[tool.setuptools]
+packages = ["clio_research"]

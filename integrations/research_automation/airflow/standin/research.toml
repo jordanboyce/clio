@@ -1,0 +1,45 @@
+# TESTS ONLY: the config of the stand-in test stack. setup_pilot.py --standin
+# copies it to standin/work/config/research.toml. "standin-clio" is the stand-in
+# server on the test stack's own network. It is not Clio.
+
+[clio]
+base_url = "http://standin-clio:8473"
+collection_id = "col-standin"
+allow_insecure_http_hosts = ["standin-clio"]
+
+[source]
+root = "/opt/clio-research/sources"
+
+[state]
+dir = "/opt/clio-research/state"
+
+[limits]
+# Short waits, so a stage's own deadline can be watched in a test.
+poll_interval_seconds = 1
+poll_max_interval_seconds = 2
+job_deadline_seconds = 20
+reconcile_window_seconds = 6
+read_attempts = 2
+retry_backoff_seconds = 0.5
+retry_deadline_seconds = 10
+
+[[retrieval_checks]]
+id = "rail-fares"
+query = "rail fares"
+mode = "keyword"
+expect_source = "local:travel-policy.md"
+
+[briefing]
+enabled = true
+title = "Travel and expenses (sample)"
+max_attempts_per_question = 2
+max_ask_calls_per_run = 6
+ask_timeout_seconds = 30
+
+[[briefing.questions]]
+id = "rail"
+text = "What is the rail fare limit?"
+
+[[briefing.questions]]
+id = "meals"
+text = "How are meals on a journey repaid?"

@@ -1,0 +1,6 @@
+# A config copied here to try the tool, its key file, and the folders the example
+# config names. State holds a full copy of every source and every draft.
+/research.toml
+/.env
+/state/
+/sources/

@@ -80,3 +80,6 @@ frontend/dist/
 
 # Install bundles from scripts/package_image.sh
 dist-image/
+
+# Optional integrations are separate programs and are not part of the image.
+integrations/

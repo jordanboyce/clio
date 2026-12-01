@@ -1,0 +1,5 @@
+# Everything an operator or a test stack writes here stays out of git.
+.env
+config/
+standin/work/
+logs/

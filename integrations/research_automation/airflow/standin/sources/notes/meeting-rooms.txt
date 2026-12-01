@@ -1,0 +1,4 @@
+Meeting rooms (sample)
+
+A made-up sample note for testing. Rooms are booked through the front desk.
+The large room seats twelve and has a projector.

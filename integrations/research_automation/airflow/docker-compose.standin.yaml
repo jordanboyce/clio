@@ -1,0 +1,53 @@
+# TESTS ONLY. Adds a stand-in for Clio's /api/v1 to the stack, as its own
+# Compose project with its own volumes, so a test never shares a ledger with a
+# pilot. The stand-in is not Clio: a run against it shows that the DAG, the
+# package and Airflow work together, and nothing about a real deployment.
+#
+#     python setup_pilot.py --standin
+#     docker compose --env-file standin/work/stack.env -f docker-compose.yaml -f docker-compose.standin.yaml up -d --build
+#
+# The key in standin/work/config/.env is made up by setup_pilot.py. It is read
+# the way a real key is: from the file beside the config, when a task runs.
+name: clio-research-airflow-standin
+
+# Every service of the test stack runs the test image, which carries the stand-in and the tests.
+x-test-image: &test-image
+  image: clio-research-airflow:3.4.0-test
+  build:
+    context: ..
+    dockerfile: airflow/Dockerfile
+    target: test
+
+services:
+  standin-clio:
+    <<: *test-image
+    user: "50000:0"
+    environment:
+      # Only stack.env sets this. Without it Compose would read the pilot's own .env, and this
+      # test stack would come up on the pilot's real config and key with an empty ledger.
+      CLIO_RESEARCH_STANDIN: ${CLIO_RESEARCH_STANDIN:?this is the test stack - start it with --env-file standin/work/stack.env}
+    entrypoint: ["python", "/opt/clio-research/tests/ra_standin.py"]
+    command: ["--host", "0.0.0.0", "--port", "8473", "--key-file", "/opt/clio-research/config/.env"]
+    volumes:
+      - ${CLIO_RESEARCH_CONFIG_DIR:-./standin/work/config}:/opt/clio-research/config:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8473), 2).close()"]
+      interval: 5s
+      retries: 10
+      start_period: 3s
+    restart: unless-stopped
+    # No port is published: only this project's own containers reach it.
+
+  airflow-init:
+    <<: *test-image
+  airflow-apiserver:
+    <<: *test-image
+  airflow-dag-processor:
+    <<: *test-image
+  airflow-scheduler:
+    <<: *test-image
+    depends_on:
+      standin-clio:
+        condition: service_healthy
+  cli:
+    <<: *test-image
