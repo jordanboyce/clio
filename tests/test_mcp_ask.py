@@ -76,6 +76,34 @@ def test_answer_payload_shape(deployment_model, monkeypatch):
     # Source links point at the app, never at the /mcp endpoint.
     assert seen["base_url"] == "https://clio.example.org"
     assert all(v is None for v in seen["provider_args"].values())
+    # A clean, cited answer carries no evidence warnings.
+    assert not {"answer_checks", "uncited_claims", "unsourced"} & out.keys()
+
+
+@pytest.mark.parametrize("answer,checks,uncited,unsourced", [
+    ("Backups run at 03:00 [Source 1].",
+     [{"group": 0, "sentence": 0, "sources": [1], "missing": ["03"], "reason": "not_in_passage"}], [], False),
+    ("Backups run nightly [Source 1]. Restores take 45 minutes.",
+     [], [{"sentence": "Restores take 45 minutes.", "missing": ["45"]}], False),
+    ("The documents do not say when backups run.", [], [], True),
+])
+def test_an_agent_is_told_what_the_reader_is_shown(deployment_model, monkeypatch,
+                                                   answer, checks, uncited, unsourced):
+    from api import chat as chat_api
+
+    done = {"type": "done", "depth": "quick", "cached": False, "usage": {}, "structured_results": [],
+            "sources": [{"filename": "runbook.md", "page_number": 1, "document_id": "d1",
+                         "text_snippet": "Backups run nightly at 02:00 UTC."}],
+            "_answer": answer, "answer_checks": checks, "uncited_claims": uncited}
+    monkeypatch.setattr(chat_api, "_run_turn", _scripted_turn([done], {}))
+    monkeypatch.setattr(chat_api, "_prepare_turn", lambda req, cid, hint: ("ctx", None))
+    monkeypatch.setattr(chat_api, "check_daily_budget", lambda user: None)
+
+    out = mcp.ask_documents_sync("When do backups run?")
+
+    assert out.get("answer_checks", []) == checks
+    assert out.get("uncited_claims", []) == uncited
+    assert out.get("unsourced", False) is unsourced
 
 
 def test_turn_error_becomes_tool_error(deployment_model, monkeypatch):

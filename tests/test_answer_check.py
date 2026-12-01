@@ -55,3 +55,53 @@ def test_where_a_sentence_says_it_read_something_is_not_a_figure():
     answer = ("Access is reviewed every year, as stated in Source 1 on page 3 of "
               "lakeshore-access-standard-rev-b.pdf [Source 1].")
     assert check_answer(answer, [passage]) == []
+
+
+# ---- sentences that cite nothing -------------------------------------------
+
+from services.answer_check import MAX_UNCITED, uncited_claims  # noqa: E402
+
+
+def test_an_uncited_figure_found_in_no_passage_is_reported():
+    answer = ("Claims above 400 dollars need a second signature [Source 1]. "
+              "The deadline was raised to 45 days in 2025.")
+    assert uncited_claims(answer, [POLICY, LEAVE]) == [
+        {"sentence": "The deadline was raised to 45 days in 2025.", "missing": ["45", "2025"]}
+    ]
+
+
+def test_an_uncited_identifier_or_quote_found_nowhere_is_reported():
+    answer = 'Use form TE-9000. Staff are told to "file it with payroll".'
+    assert [f["missing"] for f in uncited_claims(answer, [POLICY])] == [["TE-9000"], ["“file it with payroll”"]]
+
+
+def test_an_uncited_figure_that_some_passage_states_passes():
+    """Models often cite once per paragraph: the sentence before the citation
+    is backed by a passage even though it carries no marker itself."""
+    answer = "Claims must reach accounts payable within 60 days. Files are held six years [Source 2]."
+    assert uncited_claims(answer, [POLICY, LEAVE]) == []
+
+
+def test_figures_from_the_question_overview_or_tables_are_not_reported():
+    answer = "I could not find anything about the 2019 outage at unit U-7. The collection holds 42 documents."
+    context = "Was there a 2019 outage at unit U-7?\nCOLLECTION OVERVIEW: 42 documents"
+    assert uncited_claims(answer, [POLICY], context) == []
+    assert [f["missing"] for f in uncited_claims(answer, [POLICY])] == [["2019", "U-7"], ["42"]]
+
+
+def test_cited_sentences_and_plain_prose_are_left_to_the_other_check():
+    answer = "Claims need a second signature. They are due within 90 days [Source 1]."
+    assert uncited_claims(answer, [POLICY]) == []
+
+
+def test_locators_and_list_numbers_are_not_claims():
+    answer = "1. See page 3 of policy-rev-b.pdf for the rule.\n2. The rule applies to everyone."
+    assert uncited_claims(answer, [POLICY]) == []
+
+
+def test_reports_are_capped_shortened_and_garbage_is_harmless():
+    many = " ".join(f"Item {n} costs {n * 1000 + 7} dollars." for n in range(1, 20))
+    assert len(uncited_claims(many, [POLICY])) == MAX_UNCITED
+    long = "The figure is 987654 " + "and so on " * 60 + "."
+    assert len(uncited_claims(long, [])[0]["sentence"]) <= 240
+    assert uncited_claims(None, None) == []

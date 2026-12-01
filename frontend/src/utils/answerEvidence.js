@@ -60,6 +60,16 @@ export function previewAlt(source) {
 // are too ambiguous to turn into evidence links.
 const CITATION_GROUP = /\[Source\s+\d+(?:\s*[,;:](?:\s*Source)?[^\]]*)?\]/gi
 
+// Whether an answer ties anything to a source at all.
+export function citesASource(text) {
+  return new RegExp(CITATION_GROUP.source, 'i').test(String(text || ''))
+}
+
+// The first few distinct files among the passages, in the order retrieval ranked them.
+export function closestFiles(sources = [], limit = 3) {
+  return [...new Set((sources || []).map(s => s?.filename).filter(Boolean))].slice(0, limit)
+}
+
 // C4: what the server's check found (services/answer_check.py), by the n-th
 // citation in the answer. The mark goes after the last citation of the
 // sentence and opens the first passage it cites.

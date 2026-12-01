@@ -535,6 +535,16 @@ class ChatResponse(BaseModel):
         description="Citations whose sentence is not supported by the cited passage, in order: "
                     "{group (the n-th [Source N] citation in the answer), sources, missing, reason}",
     )
+    uncited_claims: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Sentences that cite no source and state a figure, identifier or quote found "
+                    "in none of the retrieved passages, the question, the collection overview or "
+                    "table results, in order: {sentence, missing}",
+    )
+    searched: Optional[str] = Field(
+        None, description="Where the turn looked, in words: a collection's name, "
+                          "'N selected sources in <name>' or 'all collections'",
+    )
 
 
 class StarterQuestionsRequest(BaseModel):

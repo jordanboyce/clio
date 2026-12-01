@@ -154,3 +154,18 @@ def test_a_failure_before_the_first_word_is_retried_once(monkeypatch, depth):
     events = _events(response)
     assert len(attempts) == 2
     assert [e["delta"] for e in events if e["type"] == "text_delta"] == ["Seven years."]
+
+
+def test_a_figure_no_evidence_holds_is_reported_and_kept_with_the_cached_answer(monkeypatch):
+    """The overview is evidence the model was given, so its count passes;
+    the restore time is in no passage and nothing else it was handed."""
+    provider = _Streaming(["The collection holds 3 documents.", " Restores take 45 minutes."])
+    cache_write, _ = _wire(monkeypatch, provider)
+    monkeypatch.setattr(chat, "_build_collection_overview", lambda *a: "3 documents")
+    with _client() as client:
+        response = client.post("/api/chat/stream", json=QUESTION)
+
+    done = _events(response)[-1]
+    flagged = [{"sentence": "Restores take 45 minutes.", "missing": ["45"]}]
+    assert done["type"] == "done" and done["uncited_claims"] == flagged
+    assert cache_write.call_args.kwargs["uncited"] == flagged

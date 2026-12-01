@@ -35,6 +35,8 @@ _NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?![\w])")
 _IDENTIFIER = re.compile(r"\b(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*\b")
 _QUOTED = re.compile(r"[\"“]([^\"“”\n]{3,200})[\"”]")
 _LIST_MARKER = re.compile(r"^\s*(?:[#>*-]+\s*)?\d+[.)]\s+")
+# The splitter reads "1." at the start of a list item as a sentence of its own.
+_BARE_LIST_NUMBER = re.compile(r"^\s*(?:[#>*-]+\s*)?\d+[.)]\s*$")
 _LOCATORS = re.compile(
     r"\b(?:sources?|pages?|pp?\.|sections?|revision|rev\.?)\s+[A-Za-z]?\d+[A-Za-z]?\b"
     r"|\S+\.(?:pdf|docx?|xlsx?|csv|md|txt|pptx?|html?|json)\b",
@@ -95,6 +97,54 @@ def _claims(sentence: str) -> Tuple[List[str], List[str], List[str]]:
     without_ids = _IDENTIFIER.sub(" ", unquoted)
     figures = list(dict.fromkeys(_canonical(n) for n in _NUMBER.findall(normalize(without_ids))))
     return figures, identifiers, quotes
+
+
+MAX_UNCITED = 10
+_SHOWN_SENTENCE_CHARS = 240
+
+
+def uncited_claims(answer: str, sources: Sequence[dict], context: str = "") -> List[dict]:
+    """Sentences that cite nothing yet state a figure, identifier or quote
+    that is in none of the retrieved passages and nowhere else the model was
+    given (``context``: the question, the collection overview, table results).
+    ``{"sentence": text, "missing": [what was found nowhere]}``, in order, at
+    most MAX_UNCITED. Never raises.
+
+    The cited-sentence check above cannot see these: a confident number with
+    no citation is the plainest shape of an invented fact. A figure that is in
+    some retrieved passage passes even though the sentence cites nothing,
+    because models often cite once at the end of a paragraph; the claim is
+    "this is in no evidence", not "this sentence forgot its citation". A sum
+    or difference the model worked out is reported too, since no passage
+    states it, which is the reader's cue to check the arithmetic."""
+    try:
+        return _uncited(answer or "", list(sources or []), context or "")
+    except Exception:  # noqa: BLE001 - a check must never cost the answer
+        return []
+
+
+def _uncited(answer: str, sources: List[dict], context: str) -> List[dict]:
+    evidence = " ".join([context, *(str(s.get("text_snippet") or "") for s in sources)])
+    have_figures = _figures_in_passage(evidence)
+    compact = _compact(evidence)
+    flagged: List[dict] = []
+    for start, end in sentences(answer):
+        text = answer[start:end]
+        if CITATION_GROUP.search(text) or _BARE_LIST_NUMBER.match(text):
+            continue
+        figures, identifiers, quotes = _claims(text)
+        missing = [f for f in figures if f not in have_figures]
+        missing += [i for i in identifiers if _compact(i) not in compact]
+        missing += [f"“{q}”" for q in quotes if _compact(q) not in compact]
+        if not missing:
+            continue
+        shown = " ".join(text.split())
+        if len(shown) > _SHOWN_SENTENCE_CHARS:
+            shown = shown[:_SHOWN_SENTENCE_CHARS - 1].rstrip() + "…"
+        flagged.append({"sentence": shown, "missing": missing})
+        if len(flagged) >= MAX_UNCITED:
+            break
+    return flagged
 
 
 def check_answer(answer: str, sources: Sequence[dict]) -> List[dict]:

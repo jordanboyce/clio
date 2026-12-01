@@ -77,7 +77,8 @@ class AnswerCache:
                         created_at TEXT NOT NULL,
                         hits INTEGER DEFAULT 0,
                         last_used_at TEXT NOT NULL,
-                        related_json TEXT
+                        related_json TEXT,
+                        uncited_json TEXT
                     )
                     """
                 )
@@ -89,6 +90,11 @@ class AnswerCache:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(answer_cache)")}
                 if "related_json" not in columns:
                     conn.execute("ALTER TABLE answer_cache ADD COLUMN related_json TEXT")
+                # What the answer states that no evidence holds, worked out
+                # when it was generated with the overview and tables at hand
+                # (added 2026-12). NULL on older rows: the reader re-checks.
+                if "uncited_json" not in columns:
+                    conn.execute("ALTER TABLE answer_cache ADD COLUMN uncited_json TEXT")
                 conn.commit()
             self._initialized = True
         return sqlite_connect(self.db_path)
@@ -152,6 +158,7 @@ class AnswerCache:
             "created_at": best_row["created_at"],
             "similarity": round(best_sim, 4),
             "related": json.loads(best_row["related_json"]) if best_row["related_json"] else [],
+            "uncited": json.loads(best_row["uncited_json"]) if best_row["uncited_json"] is not None else None,
         }
 
     def mark_hit(self, entry_id: str) -> None:
@@ -178,6 +185,7 @@ class AnswerCache:
         fingerprints: List[Dict[str, Any]],
         provider: str = "",
         related: Optional[List[str]] = None,
+        uncited: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """Insert an entry, replacing any near-duplicate question in the scope
         (a regenerated answer supersedes the stale one) and evicting the least
@@ -196,8 +204,8 @@ class AnswerCache:
                 INSERT INTO answer_cache
                 (id, scope_key, embedding_model, question, embedding, answer,
                  sources_json, fingerprints_json, provider, created_at, hits, last_used_at,
-                 related_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                 related_json, uncited_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     entry_id, scope_key, embedding_model, question,
@@ -205,6 +213,7 @@ class AnswerCache:
                     json.dumps(sources), json.dumps(fingerprints),
                     provider, now, now,
                     json.dumps(list(related or [])),
+                    None if uncited is None else json.dumps(list(uncited)),
                 ),
             )
             cap = max(1, settings.answer_cache_max_per_scope)

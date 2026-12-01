@@ -98,4 +98,42 @@ describe('Answer evidence review', () => {
     await wrapper.setProps({ streaming: false })
     expect(wrapper.text()).toContain('No passages attached')
   })
+
+  it('lists specifics no evidence holds, and only once the answer is finished', async () => {
+    const uncited = [{ sentence: 'Restores take 45 minutes.', missing: ['45'] }]
+    const wrapper = mount(AnswerEvidence, {
+      props: { content: 'Backups run nightly [Source 1]. Restores take 45 minutes.', sources: [source], uncited, streaming: true, answer: true },
+    })
+    expect(wrapper.find('[data-testid="uncited-claims"]').exists()).toBe(false)
+    await wrapper.setProps({ streaming: false })
+    const box = wrapper.get('[data-testid="uncited-claims"]')
+    expect(box.text()).toContain('Not in any retrieved passage')
+    expect(box.text()).toContain('“Restores take 45 minutes.”')
+    expect(box.text()).toContain('· 45')
+    // It cites a source, so it is not an unsourced answer.
+    expect(wrapper.find('[data-testid="answer-unsourced"]').exists()).toBe(false)
+  })
+
+  it('says what was searched under an answer that cites nothing, and opens those passages', async () => {
+    const sources = [source, { ...source, document_id: 'doc-2', filename: 'Leave policy.docx' }, { ...source, page_number: 9 }]
+    const wrapper = mount(AnswerEvidence, {
+      props: { content: 'The documents do not say who approves loans.', sources, searched: 'Operations', answer: true },
+      attachTo: document.body,
+    })
+    const note = wrapper.get('[data-testid="answer-unsourced"]')
+    expect(note.text()).toContain('cites none of the 3 passages found in Operations')
+    expect(note.text()).toContain('the closest were Equipment policy.pdf, Leave policy.docx')
+    await note.get('button').trigger('click')
+    expect(wrapper.get('details').element.open).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps the unsourced note to finished chat answers that retrieved something', () => {
+    const plain = { content: 'No citations here.', sources: [source] }
+    expect(mount(AnswerEvidence, { props: plain }).find('[data-testid="answer-unsourced"]').exists()).toBe(false)
+    expect(mount(AnswerEvidence, { props: { ...plain, answer: true, streaming: true } })
+      .find('[data-testid="answer-unsourced"]').exists()).toBe(false)
+    expect(mount(AnswerEvidence, { props: { ...plain, sources: [], answer: true } })
+      .find('[data-testid="answer-unsourced"]').exists()).toBe(false)
+  })
 })

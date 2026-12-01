@@ -24,7 +24,7 @@ from services.agent_tools import anthropic_tools, openai_tools
 from services.collection_overview import build_collection_overview as _build_collection_overview
 from services.collection_service import collection_service
 from services.collection_search import search_collections
-from services.answer_check import check_answer
+from services.answer_check import check_answer, uncited_claims
 from services.chat_evidence import ChatEvidence, CITATION_INSTRUCTIONS
 from services.prompt_injection_detector import mark_passage
 from services.chat_followups import (
@@ -351,8 +351,25 @@ def _followups(chat_request: ChatRequest, provider, ai_service, question: str,
         return [], {}
 
 
+def _check_context(chat_request, *given: str, executed: list | None = None) -> str:
+    """Everything but the passages that the model was handed and may quote
+    without a citation: what the user asked, the collection overview, inlined
+    tables, expertise, and what the table tools returned. A figure found here
+    is not reported as found in no evidence (services/answer_check.py)."""
+    parts = [m.content for m in chat_request.messages if m.role == "user"]
+    parts += [g for g in given if g]
+    for r in executed or []:
+        if r.get("tool") == "_thinking":
+            continue
+        try:
+            parts.append(json.dumps(r.get("result"), default=str, ensure_ascii=False))
+        except Exception:  # noqa: BLE001 - an odd result only loses its figures
+            pass
+    return "\n".join(parts)
+
+
 def _cache_store(cache_ctx, answer_text: str, filtered_results, provider: str,
-                 related: list[str] | None = None):
+                 related: list[str] | None = None, uncited: list[dict] | None = None):
     """Record a freshly generated answer. Answers without sources are never
     cached — 'nothing found' should stay retryable, and there would be no
     fingerprints to invalidate on."""
@@ -384,7 +401,7 @@ def _cache_store(cache_ctx, answer_text: str, filtered_results, provider: str,
             cache_ctx["scope_key"], cache_ctx["embedding_model"],
             cache_ctx["question"], cache_ctx["vec"],
             answer_text, sources, fingerprints, provider,
-            related=related,
+            related=related, uncited=uncited,
         )
     except Exception as e:
         logger.warning(f"Answer cache store failed: {e}")
@@ -849,15 +866,24 @@ def _model_stream(provider, model_name: str, cancel=None, **kwargs):
             yield {"type": "status", "stage": "retry", "text": f"{reason} Trying once more…"}
 
 
-def _search_status(chat_request: ChatRequest, collection_id: str) -> dict:
+def _searched_label(chat_request: ChatRequest, collection_id: str) -> str:
+    """Where a turn looks, in words: shown while it searches, and under an
+    answer that cites nothing, so a "not found" says what was looked through."""
     if chat_request.scope == "all":
-        where = "all collections"
-    else:
-        try:
-            where = (collection_service.get_collection(collection_id) or {}).get("name") or "this collection"
-        except Exception:  # noqa: BLE001 - a label must never fail the turn
-            where = "this collection"
-    return {"type": "status", "stage": "search", "text": f"Searching {where}…"}
+        return "all collections"
+    try:
+        where = (collection_service.get_collection(collection_id) or {}).get("name") or "this collection"
+    except Exception:  # noqa: BLE001 - a label must never fail the turn
+        where = "this collection"
+    selected = _selected_document_ids(chat_request)
+    if selected:
+        return f"{len(selected)} selected source{'s' if len(selected) != 1 else ''} in {where}"
+    return where
+
+
+def _search_status(chat_request: ChatRequest, collection_id: str) -> dict:
+    return {"type": "status", "stage": "search",
+            "text": f"Searching {_searched_label(chat_request, collection_id)}…"}
 
 
 def _timed_turn(turn):
@@ -908,6 +934,7 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         )
         return {"type": "done", "usage": usage, "structured_results": structured_results,
                 "sources": sources, "related_questions": related, "depth": chat_request.depth,
+                "searched": _searched_label(chat_request, collection_id),
                 "cached": False, **extra}
 
     # ---------- cached answer: no provider, no tokens ----------------------
@@ -918,9 +945,17 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         yield {"type": "sources", "sources": sources}
         if related:
             yield {"type": "related", "questions": related}
+        # What the original turn found nowhere was worked out with its full
+        # context (overview, tables); an entry cached before that was stored
+        # is checked against what is at hand.
+        uncited = cache_entry.get("uncited")
+        if uncited is None:
+            uncited = uncited_claims(cache_entry["answer"], sources,
+                                     _check_context(chat_request, cache_entry["question"]))
         yield _done({"input_tokens": 0, "output_tokens": 0, "model": "answer-cache"}, [], sources,
                     related, cached=True, cached_question=cache_entry["question"],
                     answer_checks=check_answer(cache_entry["answer"], sources),
+                    uncited_claims=uncited,
                     cached_similarity=(round(float(cache_entry["similarity"]), 4)
                                        if cache_entry.get("similarity") is not None else None),
                     _answer=cache_entry["answer"])
@@ -1256,6 +1291,9 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
             yield {"type": "text", "text": answer}
         sources = _source_dicts(evidence.results, base_url)
         yield {"type": "sources", "sources": sources}
+        uncited = uncited_claims(answer, sources, _check_context(
+            chat_request, collection_overview, inline_block, tables_block, expertise_block,
+            executed=executed))
 
         # After the answer, so the reader never waits on the extra call.
         related, related_usage = _followups(chat_request, provider, ai_service, latest_query, answer, evidence.results)
@@ -1266,7 +1304,8 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         # Only single-query answers are cacheable: a turn that ran tools has
         # dependencies the cache can't fingerprint.
         if cache_ctx and not executed:
-            _cache_store(cache_ctx, answer, evidence.results, chat_request.provider, related=related)
+            _cache_store(cache_ctx, answer, evidence.results, chat_request.provider, related=related,
+                         uncited=uncited)
 
         ai_usage = AIUsage(
             features_used=["chat"] + (["reranking"] if rerank_usage else []) + (["structured_tools"] if executed else []),
@@ -1285,6 +1324,8 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
             executed, sources, related, _ai_usage=ai_usage, _answer=answer,
             # C4: each cited sentence checked against its passage, no model.
             answer_checks=check_answer(answer, sources),
+            # And each sentence that cites nothing, against all the evidence.
+            uncited_claims=uncited,
         )
 
     except HTTPException as e:
@@ -1394,6 +1435,8 @@ def chat_with_documents(  # sync: provider round-trips + tool loop run in FastAP
         related_questions=done["related_questions"],
         depth=done["depth"],
         answer_checks=done.get("answer_checks") or [],
+        uncited_claims=done.get("uncited_claims") or [],
+        searched=done.get("searched"),
     )
 
 

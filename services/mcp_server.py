@@ -4163,6 +4163,17 @@ def ask_documents_sync(
         "usage": {"input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0)},
         "tool_calls": sum(1 for r in (done.get("structured_results") or []) if r.get("tool") != "_thinking"),
     }
+    # What the app marks for a reader, an agent is told too: cited sentences
+    # their passage does not support, and specifics no evidence holds.
+    if done.get("answer_checks"):
+        payload["answer_checks"] = done["answer_checks"]
+    if done.get("uncited_claims"):
+        payload["uncited_claims"] = done["uncited_claims"]
+    from services.answer_check import CITATION_GROUP
+    if payload["answer"] and not CITATION_GROUP.search(payload["answer"]):
+        # Nothing in the answer is tied to a source: a "not found", a
+        # greeting, or a claim to verify before relying on it.
+        payload["unsourced"] = True
     if ids:
         payload["document_ids"] = ids
     if requested_depth == "research":

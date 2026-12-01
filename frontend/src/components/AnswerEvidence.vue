@@ -1,6 +1,28 @@
 <template>
   <div>
     <div class="chat-markdown" :class="{ 'is-answer': answer }" @click="reviewCitation" v-html="html"></div>
+    <!-- Specifics the answer states that no evidence holds: sentences that
+         cite nothing, checked against every passage, the question, the
+         overview and table results (services/answer_check.py). -->
+    <div v-if="!streaming && uncited.length" class="mt-3 border-s-2 border-warning ps-3 py-1" data-testid="uncited-claims">
+      <p class="text-xs font-medium">
+        Not in any retrieved passage. Check {{ uncited.length === 1 ? 'this' : 'these' }} before relying on {{ uncited.length === 1 ? 'it' : 'them' }}:
+      </p>
+      <ul class="mt-1 space-y-1">
+        <li v-for="(claim, index) in uncited" :key="index" class="text-xs leading-relaxed text-base-content/80">
+          “{{ claim.sentence }}”
+          <span class="text-warning whitespace-nowrap">· {{ (claim.missing || []).join(', ') }}</span>
+        </li>
+      </ul>
+    </div>
+    <!-- An answer that cites nothing: say what was looked through, so a
+         "not found" can be judged rather than trusted. -->
+    <p v-if="unsourced" class="mt-3 text-xs text-base-content/70 leading-relaxed" data-testid="answer-unsourced">
+      This answer cites none of the {{ sources.length }} passage{{ sources.length === 1 ? '' : 's' }} found in
+      <span class="font-medium">{{ searched || 'the sources searched' }}</span><template v-if="closest.length">; the closest {{ closest.length === 1 ? 'was' : 'were' }} {{ closest.join(', ') }}</template>.
+      <button type="button" class="link link-primary" @click="openAll">Review them</button>,
+      or try Find for the exact words if you expected an answer.
+    </p>
     <!-- Source strip: every passage behind the answer, one glance, one click
          to the evidence. Numbers match the [Source N] citations in the prose. -->
     <div v-if="sources.length && !streaming" class="mt-3 flex flex-wrap gap-1.5" role="list" aria-label="Sources" @click="reviewCitation">
@@ -67,7 +89,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
+import { citesASource, closestFiles, renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
 import { locationLabel } from '../utils/fileTypes'
 import { isPlainClick, praHref, praTargetFor } from '../utils/praFormat'
 import { useUiStore } from '../stores/uiStore'
@@ -82,6 +104,10 @@ const props = defineProps({
   streaming: Boolean,
   // C4: cited sentences not supported by their passage (from the server).
   checks: { type: Array, default: () => [] },
+  // Sentences that cite nothing and state what no evidence holds (from the server).
+  uncited: { type: Array, default: () => [] },
+  // Where the turn looked, in words ("Operations", "all collections").
+  searched: { type: String, default: '' },
   // Long-form answer on the page: gets the reading measure. Off for
   // compact places (search synthesis) that set their own width.
   answer: Boolean,
@@ -117,6 +143,9 @@ function openModel(event, source) {
 }
 
 const MAX_CHIPS = 8
+const unsourced = computed(() => props.answer && !props.streaming && !!props.content &&
+  props.sources.length > 0 && !citesASource(props.content))
+const closest = computed(() => closestFiles(props.sources))
 const visibleSources = computed(() => props.sources.slice(0, MAX_CHIPS))
 const chipTitle = (source) => {
   const snippet = String(source.text_snippet || '').replace(/\s+/g, ' ').trim()

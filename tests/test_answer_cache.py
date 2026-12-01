@@ -263,6 +263,33 @@ def test_store_then_lookup_roundtrip(chat_env, cache, monkeypatch):
     # URL rebuild uses the current request's host
     payload = chat_env._cached_sources(entry, "http://x")
     assert payload[0]["pdf_url"].startswith("http://x/documents/doc9/pdf?collection_id=default")
+    # Nothing was worked out for this entry, so a reader re-checks it.
+    assert entry["uncited"] is None
+
+
+def test_what_no_evidence_holds_is_kept_with_the_answer(cache):
+    """Worked out with the overview and tables at hand, which a cached
+    answer no longer has: stored, not recomputed."""
+    flagged = [{"sentence": "Restores take 45 minutes.", "missing": ["45"]}]
+    cache.store("col:default", "mini", "q", V_A, "a", sources=[], fingerprints=[], uncited=flagged)
+    cache.store("col:default", "mini", "other", V_B, "b", sources=[], fingerprints=[], uncited=[])
+    assert cache.find_best("col:default", "mini", V_A, threshold=0.9)["uncited"] == flagged
+    assert cache.find_best("col:default", "mini", V_B, threshold=0.9)["uncited"] == []
+
+
+def test_a_cache_from_before_the_column_gains_it(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("""CREATE TABLE answer_cache (id TEXT PRIMARY KEY, scope_key TEXT NOT NULL,
+            embedding_model TEXT NOT NULL, question TEXT NOT NULL, embedding BLOB NOT NULL,
+            answer TEXT NOT NULL, sources_json TEXT NOT NULL, fingerprints_json TEXT NOT NULL,
+            provider TEXT, created_at TEXT NOT NULL, hits INTEGER DEFAULT 0,
+            last_used_at TEXT NOT NULL, related_json TEXT)""")
+    old = AnswerCache(db_path=db)
+    _store(old)
+    assert old.find_best("col:default", "mini", V_A, threshold=0.9)["uncited"] is None
 
 
 # ── The request fingerprint: caching reflects the entire request ─────────
