@@ -1,0 +1,1866 @@
+{
+ "version": 1,
+ "commit": "1030e53640155e28fd872fa84cad84bf36f9de6f",
+ "tag": "v1.12.0",
+ "about": "Questions about this repository's own code at the pinned commit, each labelled with the file that answers it. Written by five agents that each read one part of the code and were told to ask as someone who had not read it, not to reuse a file's opening comment, and not to name identifiers outside the identifier category.",
+ "repositories": {
+  "backend": [
+   "services",
+   "api",
+   "middleware",
+   "models",
+   "main.py",
+   "config.py"
+  ],
+  "frontend": [
+   "frontend/src"
+  ]
+ },
+ "exclude": [
+  "__tests__"
+ ],
+ "questions": [
+  {
+   "id": "ba01",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code decides whether a given person is an administrator, from the operator's lists of named people and of identity-provider groups?",
+   "files": [
+    "services/admins.py"
+   ],
+   "evidence": "is_admin(): email in ADMIN_EMAILS, else intersection of ADMIN_GROUPS with the person's groups"
+  },
+  {
+   "id": "ba02",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where are exported spreadsheet files made safe against values that Excel would execute as a formula when an admin opens them?",
+   "files": [
+    "services/csv_safety.py"
+   ],
+   "evidence": "safe_cell()/safe_row(): text starting with = + - @ tab or CR gets a leading single quote"
+  },
+  {
+   "id": "ba03",
+   "repository": "backend",
+   "category": "where",
+   "question": "When a question is asked across every collection at once, which code puts the hits from each collection into a single order?",
+   "files": [
+    "services/collection_search.py"
+   ],
+   "evidence": "merge(): sort on rerank_score when every hit has one, else on similarity_score"
+  },
+  {
+   "id": "ba04",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where does the server decide whether a source is code, a document, tabular data or media for the source list's filters and counts?",
+   "files": [
+    "services/file_kinds.py"
+   ],
+   "evidence": "kind_for_filename() / extensions_for_kind() / kind_counts()"
+  },
+  {
+   "id": "ba05",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code works out the character encoding of a plain text file before it is read?",
+   "files": [
+    "services/format_readers.py"
+   ],
+   "evidence": "detect_encoding(): BOM, then BOM-less UTF-16 by NUL pattern, strict UTF-8, cp1252, latin-1"
+  },
+  {
+   "id": "ba06",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code saves the images taken out of a document into the collection's folder and records a row for each one?",
+   "files": [
+    "services/figures.py"
+   ],
+   "evidence": "store_figures(): writes <document_id>/<n>.<ext> and calls metadata_store.replace_figures"
+  },
+  {
+   "id": "ba07",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where do passages that the chat assistant finds through its own tool searches get their citation numbers during a turn?",
+   "files": [
+    "services/chat_evidence.py"
+   ],
+   "evidence": "ChatEvidence.observe() / _register(): appends new passages and sets passage['citation'] = '[Source N]'"
+  },
+  {
+   "id": "ba08",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where does the app read how many documents a collection holds and how many bytes its source files take up, without loading the vector index?",
+   "files": [
+    "services/db_helpers.py"
+   ],
+   "evidence": "_get_document_count_from_metadata() and _get_storage_bytes_from_metadata(): aggregates over the documents table"
+  },
+  {
+   "id": "ba09",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where is a repository clone forced to connect to the network address that was already vetted, so a host name that resolves differently a moment later cannot send it to an internal machine?",
+   "files": [
+    "services/git_source.py"
+   ],
+   "evidence": "_pin_options(): http.curloptResolve for https, HostName/HostKeyAlias for ssh; applied in _run()"
+  },
+  {
+   "id": "ba10",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code serves the browsable API reference page from script and style files bundled with the app, and what does it show when those files are missing?",
+   "files": [
+    "services/api_docs.py"
+   ],
+   "evidence": "docs_page(): Swagger UI from /vendor/swagger-ui, or a plain page linking to the spec when the bundle is absent"
+  },
+  {
+   "id": "ba11",
+   "repository": "backend",
+   "category": "how",
+   "question": "How is an hour-long recording transcribed without exhausting memory?",
+   "files": [
+    "services/audio_transcriber.py"
+   ],
+   "evidence": "AudioTranscriber._pieces() and transcribe(): ~10-minute pieces cut at the quietest half second, timestamps offset back"
+  },
+  {
+   "id": "ba12",
+   "repository": "backend",
+   "category": "how",
+   "question": "After a chat answer is written, how are its numbers and quoted phrases compared with the text of the sources it references, and what happens to a sentence that fails?",
+   "files": [
+    "services/answer_check.py"
+   ],
+   "evidence": "check_answer()/_check(): per cited sentence, figures, identifiers and quotes must appear in the cited passages; failures returned as not_in_passage / no_such_source"
+  },
+  {
+   "id": "ba13",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are names of people, organisations and acronyms picked out of a passage at indexing time without a language model?",
+   "files": [
+    "services/entity_graph.py"
+   ],
+   "evidence": "extract_entities(): _find_acronyms() plus _find_capitalized_phrases(), normalised and stopword-filtered"
+  },
+  {
+   "id": "ba14",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the search-quality report for a collection turn a sampled passage into a test query when no language model is used?",
+   "files": [
+    "services/coverage_report.py"
+   ],
+   "evidence": "derive_query(): heading line, else rarest entities plus TF-IDF keywords, else keywords only"
+  },
+  {
+   "id": "ba15",
+   "repository": "backend",
+   "category": "how",
+   "question": "How is a small collection turned into a zip of reference files and an instruction file that an AI coding agent can read without a live connection to the server?",
+   "files": [
+    "services/agent_skill.py"
+   ],
+   "evidence": "build(): SKILL.md plus references/<source>.md per document, refused above MAX_CHARS / MAX_SOURCES"
+  },
+  {
+   "id": "ba16",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does generating a saved report keep going after the browser page that requested it is closed, and how many can run at the same time?",
+   "files": [
+    "services/artifact_jobs.py"
+   ],
+   "evidence": "start(): queued row plus daemon worker thread in a copied context; MAX_CONCURRENT_JOBS semaphore and MAX_ACTIVE_JOBS queue limit"
+  },
+  {
+   "id": "ba17",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does splitting a document into passages keep a sentence whole when it runs over a page break?",
+   "files": [
+    "services/chunker.py"
+   ],
+   "evidence": "TextChunker._finish_sentences_across_pages(): moves the rest of the cut sentence back to the page it starts on"
+  },
+  {
+   "id": "ba18",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the PostgreSQL backend avoid handing a request a pooled connection that died while idle, for example after a database restart?",
+   "files": [
+    "services/db_postgres.py"
+   ],
+   "evidence": "PostgresBackend._live_connection(): a readable socket on an idle connection means it is dead; it is closed and another is taken"
+  },
+  {
+   "id": "ba19",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to a registered application's old API key when a new one is issued for it?",
+   "files": [
+    "services/api_apps.py"
+   ],
+   "evidence": "rotate_key(): old key hash kept with previous_key_expires_at for the grace hours (default 24, 0 ends it now); checked in verify_key()"
+  },
+  {
+   "id": "ba20",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a deleted collection's folder cannot be removed from disk, for instance because a file is locked on Windows?",
+   "files": [
+    "services/collection_service.py"
+   ],
+   "evidence": "delete_collection(): folder renamed aside with the deleted prefix; sweep_deleted() removes it at the next start"
+  },
+  {
+   "id": "ba21",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when the model's two-host podcast script stops before its closing marker?",
+   "files": [
+    "services/artifacts.py"
+   ],
+   "evidence": "_finish_script(): raises ValueError 'The script was cut off before its end' when _script_turns() reports no end marker"
+  },
+  {
+   "id": "ba22",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to triggers and views found inside the index database of an imported collection archive?",
+   "files": [
+    "services/collection_bundle.py"
+   ],
+   "evidence": "_sanitise_imported_db(): drops every trigger and every view except the by-symbol rollups; refuses virtual tables"
+  },
+  {
+   "id": "ba23",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when the same picture, such as a logo, appears many times in one document while its images are being pulled out?",
+   "files": [
+    "services/figure_extractor.py"
+   ],
+   "evidence": "_Collector.add(): _pixel_hash() dedupe per document, skipped_duplicate counted"
+  },
+  {
+   "id": "ba24",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens during indexing when the vision model fails on three pictures in a row?",
+   "files": [
+    "services/document_extractor.py"
+   ],
+   "evidence": "DocumentExtractor._note_vision() / _vision_paused(): paused for 5 minutes, pictures read by local OCR alone until then"
+  },
+  {
+   "id": "ba25",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What does someone who is not an administrator get back when they request a document that has been quarantined?",
+   "files": [
+    "services/governance.py"
+   ],
+   "evidence": "assert_document_servable(): raises 404 'Document not found' rather than 403"
+  },
+  {
+   "id": "ba26",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to files recognised by their name alone, like a Dockerfile or .gitignore, once indexing a folder has prefixed their directory onto the stored name?",
+   "files": [
+    "services/code_extractor.py"
+   ],
+   "evidence": "name_tails() and language_by_name(): each tail after an underscore is tried as the original name"
+  },
+  {
+   "id": "ba27",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens on first start to analysis guidance packs that an older version saved in a database under the working directory instead of the data directory?",
+   "files": [
+    "services/expertise_store.py"
+   ],
+   "evidence": "ExpertiseStore._copy_packs_from(): copied once, read-only from data/app.db, only when the new database never had the tables"
+  },
+  {
+   "id": "ba28",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to a setting saved from the app when its value contains a line break and the environment file is rewritten?",
+   "files": [
+    "services/config_manager.py"
+   ],
+   "evidence": "ConfigManager._update_env_file(): multi-line value is never written, its old line is removed, the database keeps it"
+  },
+  {
+   "id": "ba29",
+   "repository": "backend",
+   "category": "setting",
+   "question": "How long after its owner's last sign-in does a personal agent token keep the owner's group-based access, and where is that limit applied?",
+   "files": [
+    "services/groups.py"
+   ],
+   "evidence": "remembered(): returns no groups once seen_at is older than group_membership_max_age_hours (or when it is 0)"
+  },
+  {
+   "id": "ba30",
+   "repository": "backend",
+   "category": "setting",
+   "question": "Where does the limit on how many stored chat answers are kept per collection take effect, and which ones are discarded first?",
+   "files": [
+    "services/answer_cache.py"
+   ],
+   "evidence": "AnswerCache.store(): deletes entries beyond answer_cache_max_per_scope ordered by last_used_at"
+  },
+  {
+   "id": "ba31",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What changes when the operator switches off running file parsers in a separate helper process?",
+   "files": [
+    "services/extract_sandbox.py"
+   ],
+   "evidence": "run(): when settings.extract_isolation is false (or no helper can start) the in_process() callable runs inside the server"
+  },
+  {
+   "id": "ba32",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What does the operator's list of approved model endpoints change about which addresses a chat request may direct model calls to?",
+   "files": [
+    "services/ai_service.py"
+   ],
+   "evidence": "base_url_allowed() and allowed_base_urls(): any / none / listed entries plus the server's own AI and Ollama base URLs"
+  },
+  {
+   "id": "ba33",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "Why does utcnow return a datetime with no timezone attached?",
+   "files": [
+    "services/clock.py"
+   ],
+   "evidence": "utcnow(): datetime.now(timezone.utc).replace(tzinfo=None), to match timestamps already stored"
+  },
+  {
+   "id": "ba34",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does retrieval_prompts return for different embedding model families?",
+   "files": [
+    "services/embedder.py"
+   ],
+   "evidence": "retrieval_prompts(): (query_prefix, document_prefix) for qwen3-embedding, nomic-embed, bge/mxbai, e5"
+  },
+  {
+   "id": "ba35",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does seal_stored_secrets do when the server starts?",
+   "files": [
+    "services/db_backend.py"
+   ],
+   "evidence": "DatabaseBackend.seal_stored_secrets(): encrypts secret config fields and agent API keys stored unencrypted"
+  },
+  {
+   "id": "ba36",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does setting CLIO_SKIP_EMBEDDING_WARMUP do?",
+   "files": [
+    "services/embedding_status.py"
+   ],
+   "evidence": "EmbeddingStatus.warm_on_startup(): returns False without starting the background model load"
+  },
+  {
+   "id": "bb01",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where is the authentication challenge built that an agent client receives when its request to the agent endpoint is refused?",
+   "files": [
+    "services/mcp_oauth.py"
+   ],
+   "evidence": "challenge() builds the Bearer WWW-Authenticate value (resource_metadata, scope, error)"
+  },
+  {
+   "id": "bb02",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code makes sure monitoring labels carry a request's route pattern rather than its raw path with collection and document ids?",
+   "files": [
+    "services/metrics.py"
+   ],
+   "evidence": "route_label() returns the matched route template, '/mcp' or 'unmatched'"
+  },
+  {
+   "id": "bb03",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where are the printed ruling lines of a scanned form erased before the page image goes to a vision model?",
+   "files": [
+    "services/ocr_engine.py"
+   ],
+   "evidence": "VisionOCREngine._remove_ruled_lines paints rows/columns that are over 60% dark white"
+  },
+  {
+   "id": "bb04",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where are citation markers in a downloaded report turned into links that jump to the quoted passage further down the same page?",
+   "files": [
+    "services/report_file.py"
+   ],
+   "evidence": "_cite_links() rewrites [Source N] and [file.pdf p.3] to <a href=\"#passage-N\">"
+  },
+  {
+   "id": "bb05",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where is a password embedded in a database connection address removed before the value is shown to an administrator?",
+   "files": [
+    "services/settings_sources.py"
+   ],
+   "evidence": "display() rebuilds a URL without username/password and shows '(set)' for credential fields"
+  },
+  {
+   "id": "bb06",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where are write-ahead journaling and the lock wait time switched on for the SQLite connections the app opens?",
+   "files": [
+    "services/sqlite_utils.py"
+   ],
+   "evidence": "sqlite_connect() runs PRAGMA busy_timeout=5000 then PRAGMA journal_mode=WAL"
+  },
+  {
+   "id": "bb07",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where is SQL written by a model or an agent checked to be a single read-only query before it runs against spreadsheet tables?",
+   "files": [
+    "services/structured_store.py"
+   ],
+   "evidence": "validate_select() with _FORBIDDEN_KEYWORDS; only SELECT / WITH, no second statement"
+  },
+  {
+   "id": "bb08",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code keeps the chat model's tool calls confined to the sources a user ticked for the conversation, including tables it queries with SQL?",
+   "files": [
+    "services/structured_chat.py"
+   ],
+   "evidence": "_SourceSelection: merge_search_filters, require_document, require_table, require_sql"
+  },
+  {
+   "id": "bb09",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code decides whether a given person is an owner, a contributor, a reader or has no access at all to a collection?",
+   "files": [
+    "services/sharing_service.py"
+   ],
+   "evidence": "SharingService.check_collection_access() and team_permission()"
+  },
+  {
+   "id": "bb10",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code looks at the wording of a search query, such as an error code or a full question, and picks the balance between vector similarity and keyword matching?",
+   "files": [
+    "services/retrieval_planner.py"
+   ],
+   "evidence": "plan_retrieval() with _is_identifier(): quoted phrase / identifier / question / short term"
+  },
+  {
+   "id": "bb11",
+   "repository": "backend",
+   "category": "how",
+   "question": "How is the file name chosen for the saved copy of a web page that was added by its address?",
+   "files": [
+    "services/link_fetcher.py"
+   ],
+   "evidence": "suggest_filename(): Content-Disposition name, else page title plus host, else last path segment, else host"
+  },
+  {
+   "id": "bb12",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the live view of recent agent activity work out which client made a tool call when the call itself does not say?",
+   "files": [
+    "services/mcp_activity.py"
+   ],
+   "evidence": "record(): name remembered from initialize, keyed by user agent and credential, else the User-Agent product token"
+  },
+  {
+   "id": "bb13",
+   "repository": "backend",
+   "category": "how",
+   "question": "How is an agent's regular-expression search over document text kept from hanging the server when the pattern backtracks badly?",
+   "files": [
+    "services/mcp_server.py"
+   ],
+   "evidence": "_ChildRegex / _open_regex_scanner: pattern runs in a child interpreter killed at the 10 s budget"
+  },
+  {
+   "id": "bb14",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the multi-query deep search decide that a retrieved passage counts only as weak evidence?",
+   "files": [
+    "services/research_search.py"
+   ],
+   "evidence": "research(): evidence_strength is weak when branch_hits == 1 and best_rank > WEAK_SINGLE_BRANCH_RANK"
+  },
+  {
+   "id": "bb15",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the per-collection size cap stop several files that are being ingested in parallel from all passing the limit check together?",
+   "files": [
+    "services/storage_quota.py"
+   ],
+   "evidence": "reserve() / take() / release() hold accepted-but-uncommitted bytes in the _reserved ledger"
+  },
+  {
+   "id": "bb16",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the app tell that a screen recording has moved on to a new slide rather than just showing a moving pointer or a speaker's camera?",
+   "files": [
+    "services/video_frames.py"
+   ],
+   "evidence": "Watcher.look(): grey grid comparison, MIN_CHANGED share of cells, constantly changing cells ignored"
+  },
+  {
+   "id": "bb17",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are an identity provider's signing keys cached, and what stops a stream of tokens with unknown key ids from causing a fetch on every request?",
+   "files": [
+    "services/identity.py"
+   ],
+   "evidence": "JWKSCache._load()/get(): one-hour TTL, 60 s cooldown after a forced refetch or a failed fetch"
+  },
+  {
+   "id": "bb18",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are overly long names of uploaded files cut down so that two names differing only near the end do not become the same stored file?",
+   "files": [
+    "services/safe_names.py"
+   ],
+   "evidence": "_shorten(): 200-byte cap, extension kept, '~' plus 8 hex of the full name's hash"
+  },
+  {
+   "id": "bb19",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when an admin tries to hand a departed person's collection to someone who has never signed in?",
+   "files": [
+    "services/people.py"
+   ],
+   "evidence": "_recipient() raises UnknownPerson before anything changes (resolve() finds no known identity)"
+  },
+  {
+   "id": "bb20",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a document only quotes an attack phrase such as \"ignore previous instructions\" as an example, the way a security guide would?",
+   "files": [
+    "services/prompt_injection_detector.py"
+   ],
+   "evidence": "_in_example_context() / _in_fenced_code() and _DOWNGRADE: severity drops one level"
+  },
+  {
+   "id": "bb21",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when someone asks to re-index only spreadsheet files by naming their extension?",
+   "files": [
+    "services/reindex_service.py"
+   ],
+   "evidence": "normalize_reindex_extensions() raises ValueError for _TABULAR_EXTENSIONS"
+  },
+  {
+   "id": "bb22",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to a file that is uploaded again while a bulk delete of the same collection is still waiting or running?",
+   "files": [
+    "services/removal_jobs.py"
+   ],
+   "evidence": "without_pending_removals() and requested_at passed as written_before so newer files are left alone"
+  },
+  {
+   "id": "bb23",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to a search when every slot for the second-stage relevance model stays busy?",
+   "files": [
+    "services/reranker.py"
+   ],
+   "evidence": "rerank_with_status(): gate.acquire times out, retrieval order is returned and _shed_total is counted"
+  },
+  {
+   "id": "bb24",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens if a thread that holds shared read access to a vector index then tries to take exclusive access?",
+   "files": [
+    "services/rw_lock.py"
+   ],
+   "evidence": "ReadWriteLock.acquire() raises RuntimeError (returns False when not blocking)"
+  },
+  {
+   "id": "bb25",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a stored provider API key can no longer be decrypted because the encryption key has changed?",
+   "files": [
+    "services/secret_box.py"
+   ],
+   "evidence": "unseal() catches InvalidToken, logs a warning and returns an empty string"
+  },
+  {
+   "id": "bb26",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to an indexing job that makes no progress for a long time?",
+   "files": [
+    "services/upload_service.py"
+   ],
+   "evidence": "check_stalled_jobs(): sets the cancel flag, marks the job failed with STALLED_REASON, frees its slot"
+  },
+  {
+   "id": "bb27",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to vectors left in the index when a bulk delete was interrupted before the index was saved?",
+   "files": [
+    "services/vector_store.py"
+   ],
+   "evidence": "_drop_orphan_vectors() removes vector ids that have no chunk row"
+  },
+  {
+   "id": "bb28",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "Would two almost identical passages be folded into one search result if one says \"must\" and the other says \"must not\"?",
+   "files": [
+    "services/supersede.py"
+   ],
+   "evidence": "is_near_duplicate() requires equal _signature(): same numbers and same _MEANING_WORDS"
+  },
+  {
+   "id": "bb29",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What does listing approved folders on the server change about which paths can be added or synced as sources?",
+   "files": [
+    "services/local_roots.py"
+   ],
+   "evidence": "allowed() / _resolved_roots(): only resolved paths inside a configured root; a non-absolute root allows nothing"
+  },
+  {
+   "id": "bb30",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What changes when the server is told to write its logs as JSON?",
+   "files": [
+    "services/log_format.py"
+   ],
+   "evidence": "configure(): JsonFormatter set on the root and uvicorn handlers when log_format == 'json'"
+  },
+  {
+   "id": "bb31",
+   "repository": "backend",
+   "category": "setting",
+   "question": "Why would documents not be scanned for personal data even though an action for such findings is configured?",
+   "files": [
+    "services/pii_detector.py"
+   ],
+   "evidence": "action() returns 'off' unless settings.trust_no_one is on"
+  },
+  {
+   "id": "bb32",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What does setting the number of days to keep audit events to zero do?",
+   "files": [
+    "services/retention.py"
+   ],
+   "evidence": "_sweep(): audit events are only deleted when audit_retention_days > 0, so 0 keeps them forever"
+  },
+  {
+   "id": "bb33",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does exceeds_max_lifetime check?",
+   "files": [
+    "services/mcp_tokens.py"
+   ],
+   "evidence": "exceeds_max_lifetime(): a token with no expiry, or a longer one than the cap, minted before the cap"
+  },
+  {
+   "id": "bb34",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does first_rank return when none of the wanted items are in the results?",
+   "files": [
+    "services/retrieval_metrics.py"
+   ],
+   "evidence": "first_rank(): 1-based rank of the first wanted result, None when absent"
+  },
+  {
+   "id": "bb35",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What is LINEAGE_ID used for?",
+   "files": [
+    "services/provenance.py"
+   ],
+   "evidence": "LINEAGE_ID constant and origin(): marker that identifies a Clio-derived product"
+  },
+  {
+   "id": "bb36",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "How does version_key treat a version string it cannot parse?",
+   "files": [
+    "services/schema_versions.py"
+   ],
+   "evidence": "version_key() returns (-1,) so an unreadable version sorts first"
+  },
+  {
+   "id": "bc01",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where does the server refuse a state-changing request that a browser sent from a page on a different website?",
+   "files": [
+    "middleware/boundary.py"
+   ],
+   "evidence": "enforce_boundary: Origin / Sec-Fetch-Site check on POST, PUT, PATCH, DELETE, answered 403 cross_site_request"
+  },
+  {
+   "id": "bc02",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code stops an oversized document upload before the server has finished receiving the request body?",
+   "files": [
+    "middleware/upload_limit.py"
+   ],
+   "evidence": "UploadSizeLimit.__call__: declared Content-Length check and counted_receive, answered 413"
+  },
+  {
+   "id": "bc03",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where are differently written author names, like an initial versus a spelled-out first name, merged into a single person for the co-authorship network?",
+   "files": [
+    "services/research/network.py"
+   ],
+   "evidence": "resolve_authors (with parse_author and _given_compatible)"
+  },
+  {
+   "id": "bc04",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where is it worked out which page number a paper prints on a given page, as opposed to that page's position in the file, so that citations point to the right page?",
+   "files": [
+    "services/research/citations.py"
+   ],
+   "evidence": "page_offset / _edge_numbers / printed_page"
+  },
+  {
+   "id": "bc05",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code decides which sources of a collection may be included when it is published as a static website, and what blocks the export altogether?",
+   "files": [
+    "services/static_export/gate.py"
+   ],
+   "evidence": "_survey: blockers (local only, not labelled public), held and non-public documents left out"
+  },
+  {
+   "id": "bc06",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where does a static website export build the link a search result opens, for example the page of a file on a code-hosting site at a particular commit?",
+   "files": [
+    "services/static_export/addresses.py"
+   ],
+   "evidence": "document_link and repository_file_link (_FORGES)"
+  },
+  {
+   "id": "bc07",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where is the single combined response assembled that the web app fetches when it first opens, instead of making dozens of separate reads?",
+   "files": [
+    "api/bootstrap.py"
+   ],
+   "evidence": "bootstrap() gathers _run_get over _GLOBAL and _for_collection routes"
+  },
+  {
+   "id": "bc08",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code turns away a non-operator who tries to change deployment-wide settings, and tells them when no operator has been configured at all?",
+   "files": [
+    "api/deps.py"
+   ],
+   "evidence": "require_admin: 403 'No admin is configured' / 'Only an admin'"
+  },
+  {
+   "id": "bc09",
+   "repository": "backend",
+   "category": "where",
+   "question": "Where are the entries of a paper's reference list linked to other papers already held in the same collection?",
+   "files": [
+    "services/research/library.py"
+   ],
+   "evidence": "match_library: same DOI, same arXiv id, or title printed in the reference"
+  },
+  {
+   "id": "bc10",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code exposes a risk model's events, gates, sequences and cut sets as tables that the table-query tools can read?",
+   "files": [
+    "services/pra/tables.py"
+   ],
+   "evidence": "model_sheets with fixed column types in _COLUMNS"
+  },
+  {
+   "id": "bc11",
+   "repository": "backend",
+   "category": "where",
+   "question": "Which code decides the exact string handed to the embedding model for each passage, such as putting the source's title in front of it?",
+   "files": [
+    "services/indexing/embedding_text.py"
+   ],
+   "evidence": "texts_for_embedding: header line from title_from_filename under recipe 2"
+  },
+  {
+   "id": "bc12",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does the app check that a quotation a language model attributes to a paper really appears in that paper, while still tolerating OCR noise?",
+   "files": [
+    "services/research/grounding.py"
+   ],
+   "evidence": "verify_quote: normalize, similarity >= 0.92, faithful() exact check of numbers and negations"
+  },
+  {
+   "id": "bc13",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are per-person request quotas enforced, and how is the number of seconds a throttled caller must wait worked out?",
+   "files": [
+    "middleware/rate_limit.py"
+   ],
+   "evidence": "RateLimiter.check: token bucket per (class, identity), Retry-After from refill rate"
+  },
+  {
+   "id": "bc14",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are embedding vectors compressed to one byte per dimension for a published site without throwing away most of their precision?",
+   "files": [
+    "services/static_export/vectors.py"
+   ],
+   "evidence": "quantize: one scale for the file so the largest component lands on 127"
+  },
+  {
+   "id": "bc15",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are overlapping passages stitched back into continuous text when readable pages are generated for an exported site?",
+   "files": [
+    "services/static_export/reader.py"
+   ],
+   "evidence": "without_overlap and overlap_limit"
+  },
+  {
+   "id": "bc16",
+   "repository": "backend",
+   "category": "how",
+   "question": "How can service code far from the web layer find out the current request's id and the caller's address when it has no request object?",
+   "files": [
+    "middleware/request_context.py"
+   ],
+   "evidence": "RequestContext binds the ASGI scope to a contextvar; request_id(), source_ip(), audit_context()"
+  },
+  {
+   "id": "bc17",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does a thorough review of a very long document choose which parts to send to the model when the whole thing will not fit?",
+   "files": [
+    "services/research/briefs.py"
+   ],
+   "evidence": "prepare: _windows, then THOROUGH_MAX_WINDOWS parts picked evenly from first to last"
+  },
+  {
+   "id": "bc18",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does chat avoid reusing a cached answer for a question that is only superficially similar, such as one that differs by a year or by the word 'not'?",
+   "files": [
+    "api/chat.py"
+   ],
+   "evidence": "_same_question / _load_bearing_tokens in _cache_lookup"
+  },
+  {
+   "id": "bc19",
+   "repository": "backend",
+   "category": "how",
+   "question": "How are minimal cut sets computed for a fault tree, and what keeps the computation from running too long or returning too many results?",
+   "files": [
+    "services/pra/analysis.py"
+   ],
+   "evidence": "generate_cut_sets: top-down expansion with truncation, max order, max cut sets and time budget"
+  },
+  {
+   "id": "bc20",
+   "repository": "backend",
+   "category": "how",
+   "question": "How does a new website export work out which sources were added, changed or removed since the previous export?",
+   "files": [
+    "services/static_export/changes.py"
+   ],
+   "evidence": "compare(): ids and file names against the remembered or previous manifest summary"
+  },
+  {
+   "id": "bc21",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to passages that were stored without vectors because no embedding model was reachable, once a model becomes available again?",
+   "files": [
+    "services/indexing/indexer.py"
+   ],
+   "evidence": "_embed returns None; _catch_up_vectors starts fill_missing_vectors in a background thread, retry after 60 s"
+  },
+  {
+   "id": "bc22",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to a background batch of paper analyses that was still running when the server restarted?",
+   "files": [
+    "services/research/jobs.py"
+   ],
+   "evidence": "reconcile: queued/running jobs this process does not hold are marked failed with RESTART_REASON"
+  },
+  {
+   "id": "bc23",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a model says a paper is relevant to a question but none of the quotes it gives can be found in the paper?",
+   "files": [
+    "services/research/relevance.py"
+   ],
+   "evidence": "assess: positive verdict with no verified evidence becomes not_established, with a note"
+  },
+  {
+   "id": "bc24",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a paper is renamed to a name that another file in the collection already has?",
+   "files": [
+    "services/research/naming.py"
+   ],
+   "evidence": "_available_name appends ' (2)', ' (3)' ... in rename_document"
+  },
+  {
+   "id": "bc25",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when an XML risk-model file declares a DTD or XML entities?",
+   "files": [
+    "services/pra/readers/mef.py"
+   ],
+   "evidence": "parse_root raises PraFormatError when _DTD matches"
+  },
+  {
+   "id": "bc26",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a cut-set calculation is requested while the maximum number of such calculations are already in progress?",
+   "files": [
+    "services/pra/queries.py"
+   ],
+   "evidence": "_generate: semaphore of 2 slots, waits 2 s, then PraBusy (429, retry after 10 s)"
+  },
+  {
+   "id": "bc27",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What does the app-facing API return when a registered app asks for a collection it has not been granted?",
+   "files": [
+    "api/v1.py"
+   ],
+   "evidence": "granted_collection: 404 collection_not_found, same as a missing collection"
+  },
+  {
+   "id": "bc28",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens when a file upload names one collection in the URL and a different one in the form data?",
+   "files": [
+    "api/documents.py"
+   ],
+   "evidence": "_upload_collection raises 400 when the two disagree"
+  },
+  {
+   "id": "bc29",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens once a client address has made too many failed sign-in attempts in a short time?",
+   "files": [
+    "middleware/auth_failures.py"
+   ],
+   "evidence": "FailedAuthLimiter.retry_after / record_failure: 429 until the oldest failure leaves the window, auth.lockout audited"
+  },
+  {
+   "id": "bc30",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens at export time to a pre-written published answer that cites a passage from a source the export leaves out?",
+   "files": [
+    "services/static_export/answers.py"
+   ],
+   "evidence": "judge returns left_out_source, so _write does not publish it"
+  },
+  {
+   "id": "bc31",
+   "repository": "backend",
+   "category": "behaviour",
+   "question": "What happens to the AI summary step of a search when the collection holds data that must stay on the server and the chosen model is an outside provider?",
+   "files": [
+    "api/search.py"
+   ],
+   "evidence": "search_documents: ai_service set to None when provider_is_external and holds_local_only; search still answers"
+  },
+  {
+   "id": "bc32",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What stops happening after new papers are indexed when the operator switches off automatic library analysis?",
+   "files": [
+    "services/research/auto.py"
+   ],
+   "evidence": "enabled() gates analyze_after_index, which otherwise queues an analyze job"
+  },
+  {
+   "id": "bc33",
+   "repository": "backend",
+   "category": "setting",
+   "question": "Which defaults change when a deployment is switched to the hardened profile, and does a value the operator set explicitly still win?",
+   "files": [
+    "config.py"
+   ],
+   "evidence": "SECURE_PROFILE_DEFAULTS applied in Settings.__init__ only to fields not in model_fields_set"
+  },
+  {
+   "id": "bc34",
+   "repository": "backend",
+   "category": "setting",
+   "question": "Which option controls how long browsers are told to use only HTTPS for the site, and under what conditions is that header left off?",
+   "files": [
+    "middleware/security_headers.py"
+   ],
+   "evidence": "apply(): Strict-Transport-Security only when hsts_max_age_seconds > 0 and the request scheme is https"
+  },
+  {
+   "id": "bc35",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What happens when the files of a risk model add up to more than the configured size cap, and how is that cap switched off?",
+   "files": [
+    "services/pra/readers/base.py"
+   ],
+   "evidence": "limits() and check_size: PraFormatError over PRA_MAX_FILE_MB; 0 turns the limit off"
+  },
+  {
+   "id": "bc36",
+   "repository": "backend",
+   "category": "setting",
+   "question": "What changes in the requests sent to scholarly catalogues when the operator configures a contact email address?",
+   "files": [
+    "services/research/lookup.py"
+   ],
+   "evidence": "_user_agent appends mailto:<email>; _get adds a mailto parameter for OpenAlex"
+  },
+  {
+   "id": "bc37",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What problem does `_MCPPathNormalizer` solve?",
+   "files": [
+    "main.py"
+   ],
+   "evidence": "class _MCPPathNormalizer rewrites /mcp to /mcp/ so the bare path is not answered with a 307 redirect"
+  },
+  {
+   "id": "bc38",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does `default_ai_provider` return when a request does not name a provider?",
+   "files": [
+    "models/schemas.py"
+   ],
+   "evidence": "default_ai_provider: the deployment's AI_PROVIDER, else 'anthropic'"
+  },
+  {
+   "id": "bc39",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does `get_request_groups` return when it is asked about someone other than the caller?",
+   "files": [
+    "middleware/user_context.py"
+   ],
+   "evidence": "get_request_groups returns () unless the identity matches the one the groups were bound for"
+  },
+  {
+   "id": "bc40",
+   "repository": "backend",
+   "category": "identifier",
+   "question": "What does `prune_orphan_rows` remove, and what does it leave in place?",
+   "files": [
+    "services/research/store.py"
+   ],
+   "evidence": "prune_orphan_rows deletes research rows of missing documents; a citing reference stays, only its match pointer is cleared"
+  },
+  {
+   "id": "fd01",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where is the banner at the top of the screen that tells someone their sign-in has ended and lets them sign in again?",
+   "files": [
+    "frontend/src/components/Toaster.vue"
+   ],
+   "evidence": "template block shown when ui.authRequired is set (data-testid signed-out); signIn() reloads the page"
+  },
+  {
+   "id": "fd02",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where does an administrator see which configuration values come from the server's environment, and which of them a value saved in the app has taken precedence over?",
+   "files": [
+    "frontend/src/components/EnvironmentSettings.vue"
+   ],
+   "evidence": "onMounted GET /api/system/settings-sources; the 'overridden' warning list and the environment rows"
+  },
+  {
+   "id": "fd03",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where is the dropdown that lists recent updates to a collection's sources, showing which files were added, changed or removed and the latest commits?",
+   "files": [
+    "frontend/src/components/ChangesBell.vue"
+   ],
+   "evidence": "template list over changes.newestFirst with files(event) and event.commits"
+  },
+  {
+   "id": "fd04",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where is the small warning icon shown beside a collection in the collection switcher when the model it was indexed with is not installed on this server?",
+   "files": [
+    "frontend/src/components/CollectionPicker.vue"
+   ],
+   "evidence": "span v-if c.model_missing (data-testid collection-model-missing) in the dropdown list"
+  },
+  {
+   "id": "fd05",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where does the administration screen warn that free disk space has fallen below what adding sources needs?",
+   "files": [
+    "frontend/src/components/AdminFleetPanel.vue"
+   ],
+   "evidence": "lowDisk computed (free_disk_bytes < min_free_bytes) and the warning span beside the storage summary"
+  },
+  {
+   "id": "fd06",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where can a person run an on-demand check of the deployment that reports how many checks passed or failed and lists where data can go?",
+   "files": [
+    "frontend/src/components/AboutDialog.vue"
+   ],
+   "evidence": "checkReadiness() GET /api/system/readiness and the readiness block with the egress list"
+  },
+  {
+   "id": "fd07",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where can the accident sequences of an event tree be narrowed to only those that finish in a chosen end state or in a transfer?",
+   "files": [
+    "frontend/src/components/PraEventTree.vue"
+   ],
+   "evidence": "endings / shownSequences computeds and the 'Sequences ending in' segmented control"
+  },
+  {
+   "id": "fd08",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which component shows, once an indexing job is done, the documents that were skipped because they had no usable text separately from the ones that errored?",
+   "files": [
+    "frontend/src/components/JobFileOutcome.vue"
+   ],
+   "evidence": "two details blocks: job.failedFiles grouped by cause, and job.nothingToIndex parts"
+  },
+  {
+   "id": "fd09",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where does an administrator register an outside application and cap how many searches and answers it may request per minute?",
+   "files": [
+    "frontend/src/components/ApiAppsPanel.vue"
+   ],
+   "evidence": "register() POST /api/admin/apps with the BUDGETS per-minute fields in the form"
+  },
+  {
+   "id": "fd10",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which code decides whether a search hit's position is described as a row, a range of lines, a symbol, a page or a section?",
+   "files": [
+    "frontend/src/components/SearchResult.vue"
+   ],
+   "evidence": "the location computed (csv_row_number, line_start/line_end, symbol_name, page_number)"
+  },
+  {
+   "id": "fd11",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which code makes the browser ask for confirmation before the page is closed while files are still being uploaded or a meeting is being recorded?",
+   "files": [
+    "frontend/src/components/SourcesSidebar.vue"
+   ],
+   "evidence": "beforeUnloadHandler, registered on window 'beforeunload' in onMounted"
+  },
+  {
+   "id": "fd12",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which code decides whether the first-run welcome screen goes on to a second step for choosing the search index?",
+   "files": [
+    "frontend/src/components/WelcomeOnboarding.vue"
+   ],
+   "evidence": "needsEmbeddingStep() (non-admin or index already ready skips it), called from advance()"
+  },
+  {
+   "id": "fd13",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How are the entries in the Ctrl+K command launcher scored and ordered against what has been typed?",
+   "files": [
+    "frontend/src/components/CommandPalette.vue"
+   ],
+   "evidence": "score() (prefix > word start > substring > scattered letters) and the flat computed that sorts by it"
+  },
+  {
+   "id": "fd14",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does a half-written pasted note survive switching to the link form and back before it has been added as a source?",
+   "files": [
+    "frontend/src/components/PastedTextEditor.vue"
+   ],
+   "evidence": "module-scope draft object written by sync() and the title watcher, restored in onMounted"
+  },
+  {
+   "id": "fd15",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the sharing dialog protect against revoking a share link with one accidental click?",
+   "files": [
+    "frontend/src/components/ShareModal.vue"
+   ],
+   "evidence": "revokeShareLink(): first click arms confirmingRevokeId for 3 s, a second click revokes"
+  },
+  {
+   "id": "fd16",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the dialog for marking a source as replaced look up candidate newer sources while the person types, without a slow reply overwriting a newer one?",
+   "files": [
+    "frontend/src/components/SupersedeDialog.vue"
+   ],
+   "evidence": "watch(query) with a 250 ms timer and the candidatesSeq guard in loadCandidates()"
+  },
+  {
+   "id": "fd17",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the collapsible view of a fault tree's logic fetch the levels under a gate that the first request did not bring?",
+   "files": [
+    "frontend/src/components/PraFaultTreeOutline.vue"
+   ],
+   "evidence": "expand(): when node.more and no children, praApi.faultTree(node.name, MORE_DEPTH) then graft()"
+  },
+  {
+   "id": "fd18",
+   "repository": "frontend",
+   "category": "how",
+   "question": "After a person chooses an embedding option during first-run setup, how does the screen keep track of the model download until it finishes?",
+   "files": [
+    "frontend/src/components/EmbeddingSetup.vue"
+   ],
+   "evidence": "apply() POST /api/embedding/select then startPolling() -> refreshStatus() every second until status is ready"
+  },
+  {
+   "id": "fd19",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does clicking a numbered citation inside an answer open the evidence list and move to the matching passage?",
+   "files": [
+    "frontend/src/components/AnswerEvidence.vue"
+   ],
+   "evidence": "reviewCitation click handler: reads data-source-number, opens the details panel, focuses and scrolls to the passage"
+  },
+  {
+   "id": "fd20",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the review queue let an administrator mark many flagged documents as reviewed in one action?",
+   "files": [
+    "frontend/src/components/AdminTab.vue"
+   ],
+   "evidence": "selected Set keyed collection:document, bulkApprove() POST /api/admin/review/resolve after a confirm"
+  },
+  {
+   "id": "fd21",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "On the Settings page, what happens when the embedding configuration being saved fails its connection test?",
+   "files": [
+    "frontend/src/components/SettingsTab.vue"
+   ],
+   "evidence": "saveEmbeddingSettings(): probes /api/embedding/test first and returns 'Not saved' without posting /api/config"
+  },
+  {
+   "id": "fd22",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What prevents the admin form for data markings from deleting every marking if Save is pressed before the server's list has been read?",
+   "files": [
+    "frontend/src/components/ClassificationSettings.vue"
+   ],
+   "evidence": "the loaded ref: save() returns early and the Save button is disabled until load() succeeds"
+  },
+  {
+   "id": "fd23",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens when someone presses Escape on the usage-policy screen while they still have to accept it?",
+   "files": [
+    "frontend/src/components/AcceptableUseModal.vue"
+   ],
+   "evidence": "useOverlayFocus onEscape only calls close() when userStore.mustAcceptAup is false"
+  },
+  {
+   "id": "fd24",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens to an uploaded collection bundle that was inspected but never imported when the import dialog is closed?",
+   "files": [
+    "frontend/src/components/ImportCollectionModal.vue"
+   ],
+   "evidence": "discard() DELETE /api/collections/import/preview/{upload_id}, called from onClosed()"
+  },
+  {
+   "id": "fd25",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What does the footer's row of on/off capability indicators show for AI answers when the server has no model configured but one is connected in this browser?",
+   "files": [
+    "frontend/src/components/FeatureStatus.vue"
+   ],
+   "evidence": "features computed: the 'ai' row with state off is rewritten to on when providerStore.activeProviderId is set"
+  },
+  {
+   "id": "fd26",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens when an owner starts a collection's coverage check while someone else's run is already going?",
+   "files": [
+    "frontend/src/components/CoverageReportPanel.vue"
+   ],
+   "evidence": "startRun(): a 409 is not treated as an error, load() then polls the run in progress"
+  },
+  {
+   "id": "fd27",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What does the cut sets view do when the risk model stores no cut set list for the chosen fault tree?",
+   "files": [
+    "frontend/src/components/PraAnalysis.vue"
+   ],
+   "evidence": "fetchStored(): state becomes 'absent' and computing is offered (canCompute: fault trees and gates only)"
+  },
+  {
+   "id": "fd28",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens when someone dismisses a suggestion that one file is an older version of another, and is it remembered?",
+   "files": [
+    "frontend/src/components/SupersedeSuggestions.vue"
+   ],
+   "evidence": "dismiss() adds the key to a per-collection localStorage list; visible computed filters it out"
+  },
+  {
+   "id": "fd29",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What does pressing Enter do in the question box on a phone or other touch keyboard?",
+   "files": [
+    "frontend/src/components/ChatTab.vue"
+   ],
+   "evidence": "onKeydown returns without sending when matchMedia('(pointer: coarse)') matches, so Enter adds a line"
+  },
+  {
+   "id": "fd30",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What appears in the generated client configuration when the chosen access token was created in an earlier visit and its secret can no longer be shown?",
+   "files": [
+    "frontend/src/components/MCPTab.vue"
+   ],
+   "evidence": "selectedTokenPlaintext is empty so tokenForConfig falls back to TOKEN_PLACEHOLDER"
+  },
+  {
+   "id": "fd31",
+   "repository": "frontend",
+   "category": "setting",
+   "question": "Which preference lets a person trade speed for more retrieved passages and AI re-ordering in one click, and what does each level set?",
+   "files": [
+    "frontend/src/components/AISettingsDrawer.vue"
+   ],
+   "evidence": "PRESETS (fast/balanced/thorough: topK 5/10/20, rerank off/on/on) and applyPreset()"
+  },
+  {
+   "id": "fd32",
+   "repository": "frontend",
+   "category": "setting",
+   "question": "Which preference makes the dots on the citation map grow with a network measure instead of with their number of links?",
+   "files": [
+    "frontend/src/components/ResearchMap.vue"
+   ],
+   "evidence": "settings.sizeBy ('Size by' buttons) read in radiusOf()"
+  },
+  {
+   "id": "fd33",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "Which people does recipientsFor offer as someone to hand a leaver's collections to?",
+   "files": [
+    "frontend/src/components/AdminPeoplePanel.vue"
+   ],
+   "evidence": "recipientsFor(): everyone else who is not suspended and has a last_seen_at"
+  },
+  {
+   "id": "fd34",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "What does applyFocus do when a risk model is opened from a citation?",
+   "files": [
+    "frontend/src/components/PraViewer.vue"
+   ],
+   "evidence": "applyFocus(): checks the named tree exists, go()es to it and scrolls the list to the current item"
+  },
+  {
+   "id": "fd35",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "What does shortReason do to an error message from a model provider?",
+   "files": [
+    "frontend/src/components/ModelPicker.vue"
+   ],
+   "evidence": "shortReason(): keeps the first sentence and cuts it to 140 characters"
+  },
+  {
+   "id": "fd36",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "How does folderIcon pick the icon for a folder row in the list of sources?",
+   "files": [
+    "frontend/src/components/SourcesTree.vue"
+   ],
+   "evidence": "folderIcon(): by node.group (git, links/site, notes), else open or closed folder"
+  },
+  {
+   "id": "fe01",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where does the app make sure two people who sign in on the same shared computer don't see each other's saved keys and chat history?",
+   "files": [
+    "frontend/src/utils/storageScope.js"
+   ],
+   "evidence": "installStorageScope() / wrap(): Storage.prototype getItem/setItem/removeItem are prefixed with u:<hash of the signed-in identity>:"
+  },
+  {
+   "id": "fe02",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which code decides whether a failed request means the server is unreachable or just that one request took too long?",
+   "files": [
+    "frontend/src/utils/http.js"
+   ],
+   "evidence": "response interceptor error branch: ECONNABORTED/ETIMEDOUT -> isTimeout without the offline flag; no response or a non-Clio 502/503/504 -> ui.offline = true"
+  },
+  {
+   "id": "fe03",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where is it decided whether a cited passage's position is labelled as a page, a slide, a chapter or a sheet?",
+   "files": [
+    "frontend/src/utils/fileTypes.js"
+   ],
+   "evidence": "locationLabel(name, page): p.N for pdf, slide N for pptx/odp, chapter N for epub, sheet N for ods, part N for tables"
+  },
+  {
+   "id": "fe04",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which code groups saved web pages by the website they came from when a collection's documents are listed as nested folders?",
+   "files": [
+    "frontend/src/utils/sourceTree.js"
+   ],
+   "evidence": "buildTree(): source_type 'url' documents go under 'Links' and then a folder per host()"
+  },
+  {
+   "id": "fe05",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where are the words someone searched for wrapped in highlight markup inside a result passage?",
+   "files": [
+    "frontend/src/utils/searchPresentation.js"
+   ],
+   "evidence": "highlightSnippet(value, query) builds <mark> spans from highlightTerms(query), whole words plus common endings"
+  },
+  {
+   "id": "fe06",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where is the part of the address after the # turned into which screen to show and which collection to open?",
+   "files": [
+    "frontend/src/utils/route.js"
+   ],
+   "evidence": "parseRoute(hash) returns { tab, view, collection } from e.g. #/library/map?c=team"
+  },
+  {
+   "id": "fe07",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where are the bracketed source numbers in an AI answer turned into clickable buttons that open the cited passage?",
+   "files": [
+    "frontend/src/utils/answerEvidence.js"
+   ],
+   "evidence": "renderEvidenceMarkdown(): CITATION_GROUP matches in text nodes become <button data-source-number>"
+  },
+  {
+   "id": "fe08",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where are the copy-and-paste connection settings for outside AI tools such as Claude Desktop, Cursor or VS Code generated?",
+   "files": [
+    "frontend/src/utils/mcpClients.js"
+   ],
+   "evidence": "MCP_CLIENT_GROUPS recipes rendered by buildClientConfig(key, ctx, options)"
+  },
+  {
+   "id": "fe09",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Which code picks the AI service that answers when someone has more than one set up?",
+   "files": [
+    "frontend/src/utils/aiProviders.js"
+   ],
+   "evidence": "resolveProvider(): the saved active provider if still configured, else the first of getConfiguredProviderIds() (deployment default listed first)"
+  },
+  {
+   "id": "fe10",
+   "repository": "frontend",
+   "category": "where",
+   "question": "Where are the two-key jump shortcuts handled, where pressing g and then a letter opens a screen?",
+   "files": [
+    "frontend/src/App.vue"
+   ],
+   "evidence": "onGlobalKeydown: goPrefixUntil is armed for 1.2 s by 'g', the next letter maps to a tab and calls switchTab"
+  },
+  {
+   "id": "fe11",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the app avoid firing off dozens of separate requests when it first opens?",
+   "files": [
+    "frontend/src/utils/bootstrap.js",
+    "frontend/src/utils/http.js"
+   ],
+   "evidence": "beginBootstrap/lookupBootstrap answer matching GETs from one /api/bootstrap response for 10 s; the http adapter asks it before the network (startBootstrap)"
+  },
+  {
+   "id": "fe12",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does an answer that is still being written land in the right conversation if the person opens a different chat in the meantime?",
+   "files": [
+    "frontend/src/stores/chatStore.js"
+   ],
+   "evidence": "addStreamingMessage returns { collectionId, sessionId, messageId }; getStreamingMessage/appendStreamingText look the message up by that binding, not the active session"
+  },
+  {
+   "id": "fe13",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does a screen recover when its code fails to download, for instance because a new version was deployed while the page stayed open?",
+   "files": [
+    "frontend/src/utils/lazyView.js"
+   ],
+   "evidence": "lazyView(): onError retries once, then the error fallback offers Try again, which builds a new async component under a new key"
+  },
+  {
+   "id": "fe14",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How are the app's document-search tools handed to an AI assistant that is built into the browser itself?",
+   "files": [
+    "frontend/src/composables/useWebMcp.js",
+    "frontend/src/utils/webmcp.js"
+   ],
+   "evidence": "register(): tools/list filtered to read-only, each passed to modelContext.registerTool(toWebMcpTool(tool, invoke)) with an abort signal"
+  },
+  {
+   "id": "fe15",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the Library keep checking on several analysis or screening tasks at once until each has finished?",
+   "files": [
+    "frontend/src/utils/researchJobs.js"
+   ],
+   "evidence": "createJobPoller().watch(): one timer per watch re-fetches the job list every 2.5 s until none of its ids isActive"
+  },
+  {
+   "id": "fe16",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the app work out which changes to watched folders are new to this person and deserve a notification?",
+   "files": [
+    "frontend/src/stores/changesStore.js"
+   ],
+   "evidence": "refresh(): per-collection seen id kept in the browser, first load treats history as seen, events above announcedId raise one toast or a summary toast"
+  },
+  {
+   "id": "fe17",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How does the copy button still work when the site is served without HTTPS?",
+   "files": [
+    "frontend/src/utils/clipboard.js"
+   ],
+   "evidence": "writeClipboard falls back to a hidden textarea and document.execCommand('copy'); copyOrShow then shows the text for a manual copy"
+  },
+  {
+   "id": "fe18",
+   "repository": "frontend",
+   "category": "how",
+   "question": "How is keyboard focus kept inside a slide-out drawer while it is open, and put back where it was afterwards?",
+   "files": [
+    "frontend/src/composables/useOverlayFocus.js"
+   ],
+   "evidence": "onKeydown wraps Tab between first and last focusable; opened()/closed() save and restore previouslyFocused"
+  },
+  {
+   "id": "fe19",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens to the document counts on screen if you switch collections while the previous collection's numbers are still loading?",
+   "files": [
+    "frontend/src/stores/statsStore.js"
+   ],
+   "evidence": "fetchStats(): counts reset to 0, an in-flight request is shared only for the same collection, and a reply for a collection no longer current is dropped"
+  },
+  {
+   "id": "fe20",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens to a half-written answer if the page is reloaded before it finishes?",
+   "files": [
+    "frontend/src/stores/chatStore.js"
+   ],
+   "evidence": "ensureMessageIds() on load: a saved message with streaming true becomes streaming false, interrupted true, status removed"
+  },
+  {
+   "id": "fe21",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens if a second confirmation prompt is requested while one is still waiting for an answer?",
+   "files": [
+    "frontend/src/stores/uiStore.js"
+   ],
+   "evidence": "confirm() first calls settleConfirm(false), so the pending request resolves false"
+  },
+  {
+   "id": "fe22",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What stops saving an edit to a shared collection from making a read-only person look like its owner?",
+   "files": [
+    "frontend/src/stores/collectionStore.js"
+   ],
+   "evidence": "updateCollection(): keeps permission, team and shared from the existing list row and merges the PUT response over them"
+  },
+  {
+   "id": "fe23",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What does the person see when part of the page crashes unexpectedly or a background promise fails with nobody catching it?",
+   "files": [
+    "frontend/src/utils/errorHandler.js"
+   ],
+   "evidence": "installErrorHandler(): app.config.errorHandler and unhandledrejection show one persistent toast with a Reload action; isExpected() rejections are skipped"
+  },
+  {
+   "id": "fe24",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens to someone's customised icon bar when a newer release adds an item it has never seen?",
+   "files": [
+    "frontend/src/utils/ribbon.js"
+   ],
+   "evidence": "normalizeLayout(saved): unknown ids are appended to the saved order and take their default hidden state"
+  },
+  {
+   "id": "fe25",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens if someone asks for the demo documents to be loaded a second time?",
+   "files": [
+    "frontend/src/utils/sampleSources.js"
+   ],
+   "evidence": "loadSampleCollection(): reuses the owned collection with the sample name and uploads only when it holds no documents"
+  },
+  {
+   "id": "fe26",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What happens to scripts, images and styling when someone pastes formatted content from a web page into a typed note?",
+   "files": [
+    "frontend/src/utils/richText.js"
+   ],
+   "evidence": "sanitizeRichText(): DOMPurify with the RICH_TEXT_TAGS allowlist, only href kept, and hrefs that are not http(s)/mailto removed"
+  },
+  {
+   "id": "fe27",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What does the Ask screen show when the AI service itself rejects a question, and where does the raw error text go?",
+   "files": [
+    "frontend/src/utils/chatErrors.js"
+   ],
+   "evidence": "presentChatError(): a message starting 'Chat failed:' becomes a generic summary, the rest is returned as detail"
+  },
+  {
+   "id": "fe28",
+   "repository": "frontend",
+   "category": "behaviour",
+   "question": "What identity and permissions does the app fall back to when it cannot find out who is signed in?",
+   "files": [
+    "frontend/src/stores/userStore.js"
+   ],
+   "evidence": "loadCurrentUser() catch block: userId 'default', 'Default User', not admin, no admin console, private collections off"
+  },
+  {
+   "id": "fe29",
+   "repository": "frontend",
+   "category": "setting",
+   "question": "Where is the choice between showing a collection's documents as folders or as one detailed list remembered?",
+   "files": [
+    "frontend/src/stores/layoutStore.js"
+   ],
+   "evidence": "sourcesView ref and setSourcesView(), stored under clio_sources_view ('tree' unless 'list')"
+  },
+  {
+   "id": "fe30",
+   "repository": "frontend",
+   "category": "setting",
+   "question": "Where is someone's choice of matching by exact words, by meaning, or a blend of both kept so it survives leaving the search screen?",
+   "files": [
+    "frontend/src/stores/searchStore.js"
+   ],
+   "evidence": "searchMode and semanticWeight refs, read from and watched into clio_match_mode / clio_search_semantic_weight; 'auto' is the default"
+  },
+  {
+   "id": "fe31",
+   "repository": "frontend",
+   "category": "setting",
+   "question": "How does the app remember which referencing style, such as APA or MLA, to use on every screen?",
+   "files": [
+    "frontend/src/utils/citations.js"
+   ],
+   "evidence": "sharedStyle ref returned by useCitationStyle(), watched into the clio.research.citationStyle key; defaults to apa"
+  },
+  {
+   "id": "fe32",
+   "repository": "frontend",
+   "category": "setting",
+   "question": "What does the option to hide sources that have no links do to the map of which works cite each other?",
+   "files": [
+    "frontend/src/utils/citationGraph.js"
+   ],
+   "evidence": "visibleGraph(): when settings.showOrphans is false, nodes that appear in no edge are dropped (not applied inside a local graph)"
+  },
+  {
+   "id": "fe33",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "What does describeStorage do?",
+   "files": [
+    "frontend/src/utils/format.js"
+   ],
+   "evidence": "describeStorage(used, limit): 'X of Y used (N%)', or 'X used' when there is no limit"
+  },
+  {
+   "id": "fe34",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "What does normalizeDepth do?",
+   "files": [
+    "frontend/src/utils/answerDepth.js"
+   ],
+   "evidence": "normalizeDepth(value): 'research' reads as 'deep'; returns 'quick' or 'deep', null for anything else"
+  },
+  {
+   "id": "fe35",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "What is the browser storage key clio_failed_sources used for?",
+   "files": [
+    "frontend/src/stores/backgroundJobsStore.js"
+   ],
+   "evidence": "FAILED_KEY: failedSources list (up to 200) of files that could not be added, kept with reason and retry until retried or dismissed"
+  },
+  {
+   "id": "fe36",
+   "repository": "frontend",
+   "category": "identifier",
+   "question": "What does focusFromPassage do?",
+   "files": [
+    "frontend/src/utils/praFormat.js"
+   ],
+   "evidence": "focusFromPassage(text): reads the fault tree or event tree a cited passage names so the viewer opens there, else null"
+  }
+ ]
+}
