@@ -353,6 +353,9 @@ the collection in Clio to find out which.
 python -m pytest integrations/research_automation/tests -q     # from the repository root
 ```
 
+The path matters. A bare `python -m pytest` at the repository root runs Clio's own tests
+and not these: the two suites are kept in separate processes, in CI as well.
+
 Every test runs against `tests/ra_fixture_server.py`, a stand-in for `/api/v1` written
 from reading Clio's code. Passing them shows the client does what it was written to do
 against that description. It is not evidence about a real Clio deployment. In phase 6

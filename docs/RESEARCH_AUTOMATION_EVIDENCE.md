@@ -2167,6 +2167,63 @@ None is enabled, and none was. The runbook's section 12 proposes one for after t
 pilot: once a day on working days, catch-up off, one active run, and only once someone
 is told when a run is red.
 
+### After the phase: the merge, and what GitHub's runners showed
+
+Date: 2026-12-01, after the decision above. Nothing here changes it.
+
+At the operator's instruction the work was committed, rebased onto master (`974aa21`),
+merged by fast-forward as `2aabcbb` and pushed. A later instruction asked for the local
+Clio and the published images to be brought up to master.
+
+| Check | Where | Result |
+| --- | --- | --- |
+| The whole repository's suite, as CI runs it, on the branch before the merge | Windows | 3,801 passed, 63 skipped, **2 failed**: `tests/test_git_sources.py`, two lost-clone tests, `PermissionError` on read-only git objects. Recorded in earlier sessions as failing on Windows without this work; not run again on a clean master that day |
+| Integration and contract tests on the rebased commit | Windows | 407 passed, the same 2 failed |
+| The integration's tests from master's own checkout, which has Windows line endings | Windows | 201 passed, 1 skipped |
+| Both images rebuilt from that checkout; the DAG's tests and the package's tests in the test image | Linux in Docker | 23 passed; 200 passed, 2 skipped |
+| **Tests on GitHub for `2aabcbb`** (run 46751547286), and again when rerun | GitHub, Linux, Python 3.13 | **Failed twice**: 3,886 passed, 1 failed |
+| Tests on GitHub for the commit before, `974aa21`, rerun the same hour | GitHub | Passed: 3,687 passed |
+| Tests on GitHub for the fix, `4d08847` (run 46758029059) | GitHub | Passed: 3,687 passed, 13 skipped, then the integration's suite as a step of its own, 200 passed, 2 skipped |
+
+**The merge broke one of Clio's own tests on GitHub, and I had told the operator it
+would not.** Before the merge I reported that CI "collects it without trouble" and that
+the cost was two minutes. Collection was fine. Running was not: a bare `pytest` put the
+integration's 200 tests ahead of Clio's in one process, and
+`tests/test_collection_bundle.py::test_import_with_no_model_at_all_lands_for_keyword_search`
+then failed in two runs out of two. That test loads an embedding model on a new thread
+and waits zero seconds for it, twice; its second attempt lost. The commit before still
+passed when run again, so it was the merge and not the runner.
+
+What was ruled out, and what was not found:
+
+- The integration's tests leave no thread alive at the end of their run (a pytest plugin
+  listed them: none) and no process (every process in a Linux container, listed from
+  `/proc` after the run: none but the shell).
+- The failure did not reproduce on Windows, nor in a Linux container with the
+  integration's tests run first in the same process (Python 3.12; GitHub runs 3.13).
+- **Why the extra tests tip that race was not found.** The zero-second wait is in Clio's
+  test and can still lose on a busy runner for other reasons.
+
+The fix (`4d08847`) does not depend on knowing: `pytest.ini` at the root names `tests/`
+as what a bare `pytest` runs, which is the set it ran before the integration existed
+(3,713 collected on Windows either way), and the workflow runs
+`integrations/research_automation/tests` as a step of its own. This was the first time
+the integration's tests ran on GitHub's runners.
+
+Then, in order:
+
+- The local `clio:local` image was rebuilt from master and the operator's `clio`
+  container recreated on it: healthy, `/readyz` 200, its seven collection folders in
+  place. No collection was opened to check its contents. Uncommitted edits by another
+  session appeared in the checkout minutes after that build; the image holds committed
+  code only (the hash of `api/chat.py` in the container is that of the commit).
+- `v1.12.1` was tagged on `4d08847` once its Tests run was green. The release is the two
+  Clio commits since `v1.12.0`; its notes say the integration is in the repository, in no
+  image, and NOT VERIFIED. Publish run 46759300970: four variants, four `SMOKE OK`;
+  `latest`, `slim`, `bge` and `bge-slim` each labelled 1.12.1 at `4d08847`. The Dockerfile
+  is unchanged since `v1.12.0`, so nothing was run under Apptainer, and the published
+  images were not pulled and run by hand.
+
 ### Next gate
 
 There is no phase 7. What remains is the operator's: supply the deployment, the
