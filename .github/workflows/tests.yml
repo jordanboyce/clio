@@ -56,6 +56,10 @@ jobs:
             requirements-audio.txt
       - run: pip install -r requirements.txt -r requirements-postgres.txt -r requirements-dev.txt -r requirements-audio.txt
       - run: python -m pytest -q --tb=short
+      # The optional integration is a separate program: its tests run in a process of
+      # their own (pytest.ini keeps them out of the run above). Standard library only.
+      - name: Research automation (optional integration)
+        run: python -m pytest integrations/research_automation/tests -q --tb=short
 
   frontend:
     runs-on: ubuntu-latest
