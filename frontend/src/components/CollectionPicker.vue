@@ -42,6 +42,13 @@
               aria-label="Searched by keyword: its model is not on this server"
               data-testid="collection-model-missing"
             ><AlertTriangle :size="12" aria-hidden="true" /></span>
+            <span
+              v-if="c.local_only"
+              class="text-error"
+              title="Holds local-only data: no outside AI model, agent or app is given it"
+              aria-label="Holds local-only data"
+              data-testid="collection-local-only"
+            ><ShieldBan :size="12" aria-hidden="true" /></span>
             <span v-if="c.shared" class="text-[10px] uppercase tracking-wider text-base-content/40">shared</span>
             <span class="text-xs tabular-nums text-base-content/45">{{ c.document_count || 0 }}</span>
             <Check v-if="c.id === current?.id" :size="12" class="text-primary flex-shrink-0" aria-hidden="true" />
@@ -50,8 +57,8 @@
         <li v-if="!visible.length" class="px-2 py-3 text-xs text-base-content/50">No collection matches “{{ query }}”.</li>
       </ul>
       <div class="border-t border-base-300 mt-2 pt-1.5 flex items-center justify-between">
-        <button class="btn btn-xs btn-ghost gap-1.5" @click="$emit('overview')"><Layers :size="12" aria-hidden="true" />All collections</button>
-        <button class="btn btn-xs btn-ghost gap-1.5" @click="$emit('create')"><Plus :size="12" aria-hidden="true" />New</button>
+        <button class="btn btn-xs btn-ghost gap-1.5" @click="leave('overview')"><Layers :size="12" aria-hidden="true" />All collections</button>
+        <button class="btn btn-xs btn-ghost gap-1.5" @click="leave('create')"><Plus :size="12" aria-hidden="true" />New</button>
       </div>
     </div>
   </div>
@@ -59,7 +66,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { AlertTriangle, Check, ChevronDown, Layers, Plus } from 'lucide-vue-next'
+import { AlertTriangle, Check, ChevronDown, Layers, Plus, ShieldBan } from 'lucide-vue-next'
 
 const props = defineProps({
   collections: { type: Array, default: () => [] },
@@ -74,9 +81,21 @@ const visible = computed(() => {
   return q ? props.collections.filter(c => (c.name || '').toLowerCase().includes(q)) : props.collections
 })
 
-function pick(id) {
+// The menu is open while something inside it has focus, so every way out of
+// it gives the focus up. Without this the menu stayed open over the page or
+// dialog its own button had just opened.
+function close() {
   query.value = ''
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+}
+
+function pick(id) {
+  close()
   emit('select', id)
+}
+
+function leave(event) {
+  close()
+  emit(event)
 }
 </script>

@@ -1,7 +1,7 @@
 <template>
   <input ref="fileInput" type="file" accept=".zip,application/zip" class="hidden" @change="onFile" />
 
-  <dialog :ref="modal.dialogRef" class="modal" aria-labelledby="import-collection-title" @close="onClosed">
+  <dialog :ref="modal.dialogRef" class="modal" aria-labelledby="import-collection-title" @close="onClosed" @cancel="importing && $event.preventDefault()">
     <div class="modal-box max-w-md">
       <h3 id="import-collection-title" class="font-bold text-lg">Import a collection</h3>
 
@@ -43,6 +43,17 @@
           </div>
         </ModelFact>
 
+        <!-- The markings the bundle carries are kept here, known to this server or not. -->
+        <div
+          v-if="markingLine"
+          role="note"
+          class="alert text-sm"
+          :class="summary.markings.local_only ? 'alert-warning' : ''"
+          data-testid="import-markings"
+        >
+          <span>{{ markingLine }}</span>
+        </div>
+
         <p v-if="summary.blocked_here" class="text-xs text-warning">
           {{ summary.blocked_here }} source{{ summary.blocked_here === 1 ? ' is' : 's are' }} on this server's blocklist and will be left out.
         </p>
@@ -60,6 +71,9 @@
           Imported text is checked against this server's blocklist and content policy settings like any other source.
         </p>
 
+        <!-- In the dialog, not a toast: a toast is drawn under an open dialog. -->
+        <div v-if="importError" role="alert" class="alert alert-error text-sm" data-testid="import-error">{{ importError }}</div>
+
         <div class="modal-action mt-2">
           <button class="btn btn-ghost" :disabled="importing" @click="modal.close()">Cancel</button>
           <button class="btn btn-primary" :disabled="importing || !name.trim()" @click="confirm">
@@ -69,7 +83,7 @@
         </div>
       </div>
     </div>
-    <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>
+    <form method="dialog" class="modal-backdrop"><button aria-label="Close" :disabled="importing">close</button></form>
   </dialog>
 </template>
 
@@ -98,6 +112,7 @@ const error = ref('')
 const summary = ref(null)
 const name = ref('')
 let confirmed = false
+let opening = 0
 
 const nameTaken = computed(() => {
   const n = name.value.trim().toLowerCase()
@@ -111,7 +126,8 @@ function choose() {
 async function onFile(event) {
   const file = event.target.files?.[0]
   event.target.value = '' // let the same file be picked again after an error
-  if (!file) return
+  if (!file || importing.value) return
+  const asked = ++opening
   discard()
   fileName.value = file.name
   summary.value = null
@@ -124,18 +140,44 @@ async function onFile(event) {
     form.append('file', file)
     // Bundles with originals can be large: no client timeout.
     const { data } = await http.post('/api/collections/import/preview', form, { timeout: 0 })
+    if (asked !== opening) {
+      if (data.upload_id) http.delete(`/api/collections/import/preview/${data.upload_id}`).catch(() => {})
+      return
+    }
     summary.value = data
     name.value = data.name
   } catch (err) {
-    error.value = err?.message || 'Could not read that file.'
+    if (asked === opening) error.value = err?.message || 'Could not read that file.'
   } finally {
-    checking.value = false
+    if (asked === opening) checking.value = false
   }
 }
+
+// The markings in the bundle, in one sentence (the preview's `markings`).
+const markingLine = computed(() => {
+  const m = summary.value?.markings
+  if (!m) return ''
+  const parts = []
+  if (m.collection) parts.push(`the collection is marked ${m.collection.label}`)
+  for (const d of m.documents || []) {
+    parts.push(`${d.count} source${d.count === 1 ? ' is' : 's are'} marked ${d.label}`)
+  }
+  if (!parts.length) return ''
+  const what = `${parts.join(', and ')}.`
+  const sentence = what[0].toUpperCase() + what.slice(1)
+  if (!m.local_only) return `${sentence} The markings are kept.`
+  return `${sentence} The markings are kept, so the imported collection stays on this server: `
+    + 'no outside AI model, agent or app is given it'
+    + (m.unknown?.length ? `. ${m.unknown.join(', ')} ${m.unknown.length === 1 ? 'is' : 'are'} not on this server's list of markings, and so ${m.unknown.length === 1 ? 'is' : 'are'} treated as local only` : '')
+    + (m.keyword_only ? '. This server\'s embedding provider is outside the network, so it will be searched by keyword only.' : '.')
+})
+
+const importError = ref('')
 
 async function confirm() {
   if (!summary.value || importing.value || !name.value.trim()) return
   importing.value = true
+  importError.value = ''
   try {
     const form = new FormData()
     form.append('upload_id', summary.value.upload_id)
@@ -146,22 +188,29 @@ async function confirm() {
     modal.close()
     emit('imported', data)
   } catch (err) {
+    // The server keeps the uploaded bundle after a refusal it could get past
+    // (a full job queue, a storage limit), so Import can be pressed again.
+    importError.value = err?.message || 'Could not import that file.'
     ui.toastError(err, 'Could not import that file')
   } finally {
     importing.value = false
   }
 }
 
-// A previewed bundle that was never imported is discarded, not left for the sweep.
+// A previewed bundle that was never imported is discarded, not left for the
+// sweep. Never while the import is reading it: closing the dialog with Escape
+// during an import used to ask the server to delete the bundle in use.
 function discard() {
   const id = summary.value?.upload_id
-  if (id && !confirmed) http.delete(`/api/collections/import/preview/${id}`).catch(() => {})
+  if (id && !confirmed && !importing.value) http.delete(`/api/collections/import/preview/${id}`).catch(() => {})
 }
 
 function onClosed() {
+  ++opening
   modal.onClosed()
   discard()
   summary.value = null
+  importError.value = ''
 }
 
 defineExpose({ choose })

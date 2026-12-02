@@ -87,7 +87,7 @@ export const useCollectionStore = defineStore('collection', () => {
       // Ensure current collection still exists
       const exists = collections.value.some(c => c.id === currentCollectionId.value)
       if (!exists && collections.value.length > 0) {
-        currentCollectionId.value = 'default'
+        rememberCurrent('default')
       }
     } catch (err) {
       useUiStore().toastError(err, 'Could not load your collections')
@@ -101,6 +101,11 @@ export const useCollectionStore = defineStore('collection', () => {
     try {
       const response = await http.post('/api/collections', data)
       collections.value.push(response.data)
+      // Who may do what with it (and whether it is a team collection) is
+      // worked out by the list, not by the row a create answers with. Until
+      // the list was read again a new team collection said "Private" and
+      // offered Export and Edit to someone who would be refused.
+      await loadCollections()
       return response.data
     } finally {
       loading.value = false
@@ -113,12 +118,17 @@ export const useCollectionStore = defineStore('collection', () => {
       const response = await http.put(`/api/collections/${collectionId}`, updates)
       const index = collections.value.findIndex(c => c.id === collectionId)
       if (index !== -1) {
-        // PUT answers with the stored row, which carries no permission/share
-        // flags — merging rather than replacing keeps the ones the list
-        // resolved, so an edit can't silently promote a reader to owner.
-        const { permission, team, shared } = collections.value[index]
-        collections.value[index] = { permission, team, shared, ...response.data }
+        // PUT answers with the stored row, which carries none of what the
+        // list works out (permission, share and team flags, whether its
+        // model is missing, whether it holds local-only data). Merging onto
+        // the listed row keeps those, so an edit can't silently promote a
+        // reader to owner or drop a warning.
+        const { guide_warning: _warning, ...row } = response.data
+        collections.value[index] = { ...collections.value[index], ...row }
       }
+      // A marking changes whether the collection is closed to outside
+      // services, which only the list reports.
+      if ('classification' in updates && updates.classification !== undefined) loadCollections()
       return response.data
     } finally {
       loading.value = false
@@ -150,12 +160,22 @@ export const useCollectionStore = defineStore('collection', () => {
 
       // If we deleted the current collection, switch to default
       if (currentCollectionId.value === collectionId) {
-        currentCollectionId.value = 'default'
+        rememberCurrent('default')
       }
       return true
     } finally {
       loading.value = false
     }
+  }
+
+  // The current collection and its saved copy change together. Falling back
+  // to Default (the collection was deleted, or is no longer shared) used to
+  // change only the first, so every later page load started on the dead id.
+  function rememberCurrent(collectionId) {
+    currentCollectionId.value = collectionId
+    try {
+      localStorage.setItem('clio_current_collection', collectionId)
+    } catch { /* storage full or blocked: the choice lasts for this page */ }
   }
 
   function setCurrentCollection(collectionId) {
@@ -164,9 +184,7 @@ export const useCollectionStore = defineStore('collection', () => {
       return
     }
 
-    currentCollectionId.value = collectionId
-    // Persist selection
-    localStorage.setItem('clio_current_collection', collectionId)
+    rememberCurrent(collectionId)
 
     // Clear search state when switching collections
     const searchStore = useSearchStore()

@@ -706,7 +706,7 @@
         </select>
         <!-- Bulk classification marking for the selection -->
         <select
-          v-if="selectedDocuments.length > 0 && collectionStore.canEditCurrent && userStore.classifications.length"
+          v-if="selectedDocuments.length > 0 && collectionStore.canEditCurrent"
           class="select select-bordered select-xs w-28"
           :disabled="labelling"
           aria-label="Set classification marking for selected sources"
@@ -1813,27 +1813,62 @@ async function submitReport() {
 // Bulk sensitivity relabel of the current selection
 const labelling = ref(false)
 
+// One change for every selected source. The selection and the collection are
+// read once, before the first request: the loop used to read both on every
+// pass, so switching collection while it ran sent the rest of the changes to
+// the other collection (the same file has the same id in both). Every source
+// is tried; the answer says how many changed and why the others did not, and
+// the list is read again either way, so what is on screen is what was saved.
+async function applyToSelection(change) {
+  const collectionId = collectionStore.currentCollectionId
+  const ids = [...selectedDocuments.value]
+  const failed = []
+  let done = 0
+  labelling.value = true
+  try {
+    for (const docId of ids) {
+      try {
+        await http.patch(`/documents/${docId}/governance`, change, { params: { collection_id: collectionId } })
+        done += 1
+      } catch (err) {
+        failed.push(err)
+        // Signed out, or the server is gone: the rest would fail the same way.
+        if (!err?.status || err.status === 401) break
+      }
+    }
+  } finally {
+    labelling.value = false
+    if (collectionStore.currentCollectionId === collectionId) await loadDocuments()
+    // Whether the collection is closed to outside services may have changed.
+    if (done && 'classification' in change) collectionStore.loadCollections()
+  }
+  return { done, total: ids.length, failed }
+}
+
+const sourceCount = (n) => `${n} source${n === 1 ? '' : 's'}`
+
+// What to say when some of the selection could not be changed.
+function reportPartial(result, fallback) {
+  const { done, total, failed } = result
+  if (!failed.length) return false
+  const why = failed[0]?.message || fallback
+  ui.notify(
+    done
+      ? `Changed ${done} of ${sourceCount(total)}. The other ${total - done} ${total - done === 1 ? 'was' : 'were'} left as ${total - done === 1 ? 'it was' : 'they were'}: ${why}`
+      : `${fallback}: ${why}`,
+    done ? 'warning' : 'error', { duration: 12000 },
+  )
+  return true
+}
+
 async function applyBulkLabel(event) {
   const value = event.target.value
   event.target.value = ''
   if (!value || selectedDocuments.value.length === 0) return
   const sensitivity = value === '__inherit__' ? '' : value
-  labelling.value = true
-  try {
-    for (const docId of selectedDocuments.value) {
-      await http.patch(
-        `/documents/${docId}/governance`,
-        { sensitivity },
-        { params: { collection_id: collectionStore.currentCollectionId } },
-      )
-    }
-    ui.notify(`Labelled ${selectedDocuments.value.length} source${selectedDocuments.value.length === 1 ? '' : 's'}.`, 'success')
-    await loadDocuments()
-  } catch (err) {
-    ui.toastError(err, 'Could not update the label')
-  } finally {
-    labelling.value = false
-  }
+  const result = await applyToSelection({ sensitivity })
+  if (reportPartial(result, 'Could not update the label')) return
+  ui.notify(`Labelled ${sourceCount(result.done)}.`, 'success')
 }
 
 // Bulk classification marking of the current selection
@@ -1842,32 +1877,18 @@ async function applyBulkClassification(event) {
   event.target.value = ''
   if (!value || selectedDocuments.value.length === 0) return
   const classification = value === '__none__' ? '' : value
-  const count = selectedDocuments.value.length
-  labelling.value = true
-  try {
-    for (const docId of selectedDocuments.value) {
-      await http.patch(
-        `/documents/${docId}/governance`,
-        { classification },
-        { params: { collection_id: collectionStore.currentCollectionId } },
-      )
-    }
-    const marking = userStore.classifications.find((m) => m.id === classification)
-    const sources = `${count} source${count === 1 ? '' : 's'}`
-    if (marking?.local_only) {
-      ui.notify(
-        `Marked ${sources} ${marking.label}. This collection is now closed to outside AI models, agents and apps.` +
-        (userStore.embeddingExternal ? ' Text already indexed was sent to the embedding provider before the marking.' : ''),
-        'success', { duration: 10000 },
-      )
-    } else {
-      ui.notify(classification ? `Marked ${sources} ${marking?.label || classification}.` : `Cleared the marking on ${sources}.`, 'success')
-    }
-    await loadDocuments()
-  } catch (err) {
-    ui.toastError(err, 'Could not update the marking')
-  } finally {
-    labelling.value = false
+  const result = await applyToSelection({ classification })
+  if (reportPartial(result, 'Could not update the marking')) return
+  const marking = userStore.classifications.find((m) => m.id === classification)
+  const sources = sourceCount(result.done)
+  if (marking?.local_only) {
+    ui.notify(
+      `Marked ${sources} ${marking.label}. This collection is now closed to outside AI models, agents and apps.` +
+      (userStore.embeddingExternal ? ' Text already indexed was sent to the embedding provider before the marking.' : ''),
+      'success', { duration: 10000 },
+    )
+  } else {
+    ui.notify(classification ? `Marked ${sources} ${marking?.label || classification}.` : `Cleared the marking on ${sources}.`, 'success')
   }
 }
 

@@ -238,6 +238,16 @@
             </span>
           </span>
         </label>
+        <!-- What the bundle carries besides text: its markings travel with it. -->
+        <div
+          v-if="markingLine"
+          role="note"
+          class="alert text-sm"
+          :class="preview.markings.local_only ? 'alert-warning' : ''"
+          data-testid="export-markings"
+        >
+          <span>{{ markingLine }}</span>
+        </div>
         <p class="text-xs text-base-content/60">
           The extracted text is readable by anyone you give the file to.
         </p>
@@ -252,12 +262,20 @@
           :aria-disabled="!siteHref"
           :href="siteHref || '#'"
           download
-          @click="siteHref ? modal.close() : $event.preventDefault()"
+          @click="siteHref ? started() : $event.preventDefault()"
         >
           <Download :size="16" />
           Download
         </a>
-        <a v-else class="btn btn-primary" :class="{ 'btn-disabled': !preview }" :href="href" download @click="modal.close()">
+        <a
+          v-else
+          class="btn btn-primary"
+          :class="{ 'btn-disabled': !preview }"
+          :aria-disabled="!preview"
+          :href="href"
+          download
+          @click="preview ? started() : $event.preventDefault()"
+        >
           <Download :size="16" />
           Download
         </a>
@@ -273,8 +291,10 @@ import { Download } from 'lucide-vue-next'
 import http from '../utils/http'
 import { useModal } from '../composables/useModal'
 import { formatBytes } from '../utils/format'
+import { useUiStore } from '../stores/uiStore'
 import ModelFact from './ModelFact.vue'
 
+const ui = useUiStore()
 const modal = useModal()
 const target = ref(null)
 const preview = ref(null)
@@ -338,18 +358,22 @@ function takeAddresses(data) {
 
 async function loadAddresses(event) {
   if (!event?.target?.open || addresses.value || addressesLoading.value || !target.value) return
+  const asked = opening
   addressesLoading.value = true
   addressError.value = ''
   try {
-    takeAddresses((await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/addresses`)).data)
+    const { data } = await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/addresses`)
+    if (asked === opening) takeAddresses(data)
   } catch (err) {
-    addressError.value = err?.message || 'Could not read the addresses.'
+    if (asked === opening) addressError.value = err?.message || 'Could not read the addresses.'
   } finally {
-    addressesLoading.value = false
+    if (asked === opening) addressesLoading.value = false
   }
 }
 
 async function saveAddresses() {
+  const asked = opening
+  const id = target.value.id
   addressesSaving.value = true
   addressesSaved.value = false
   addressError.value = ''
@@ -357,16 +381,16 @@ async function saveAddresses() {
     .filter((row) => (ownUrls.value[row.id] || '').trim() !== (row.own_url || ''))
     .map((row) => [row.id, (ownUrls.value[row.id] || '').trim() || null]))
   try {
-    const { data } = await http.put(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/addresses`,
+    const { data } = await http.put(`/api/collections/${encodeURIComponent(id)}/export/static/addresses`,
       { files_base_url: (baseUrl.value || '').trim() || null, site_url: (siteUrl.value || '').trim() || null, documents })
+    if (asked !== opening) return
     takeAddresses(data)
-    // The additions' notes (a sitemap needs the site's address) follow what was saved.
-    site.value = (await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/preview`)).data
-    addressesSaved.value = true
+    await refreshSite()
+    if (asked === opening) addressesSaved.value = true
   } catch (err) {
-    addressError.value = err?.message || 'The addresses were not saved.'
+    if (asked === opening) addressError.value = err?.message || 'The addresses were not saved.'
   } finally {
-    addressesSaving.value = false
+    if (asked === opening) addressesSaving.value = false
   }
 }
 
@@ -378,34 +402,43 @@ const answerError = ref('')
 const answersUrl = () => `/api/collections/${encodeURIComponent(target.value.id)}/export/static/answers`
 
 async function refreshSite() {
-  site.value = (await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/preview`)).data
+  const asked = opening
+  const { data } = await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/preview`)
+  if (asked === opening) site.value = data
 }
 
 async function loadAnswers(event) {
   if (event && !event?.target?.open) return
   if (answerList.value || answersLoading.value || !target.value) return
+  const asked = opening
   answersLoading.value = true
   answerError.value = ''
   try {
-    answerList.value = (await http.get(answersUrl())).data
+    const { data } = await http.get(answersUrl())
+    if (asked === opening) answerList.value = data
   } catch (err) {
-    answerError.value = err?.message || 'Could not read the answers.'
+    if (asked === opening) answerError.value = err?.message || 'Could not read the answers.'
   } finally {
-    answersLoading.value = false
+    if (asked === opening) answersLoading.value = false
   }
 }
 
 async function changeAnswer(row, request) {
+  const asked = opening
+  const url = answersUrl()
   answerBusy.value = row.id
   answerError.value = ''
   try {
     await request()
-    answerList.value = (await http.get(answersUrl())).data
+    if (asked !== opening) return
+    const { data } = await http.get(url)
+    if (asked !== opening) return
+    answerList.value = data
     await refreshSite()
   } catch (err) {
-    answerError.value = err?.message || 'The answer was not changed.'
+    if (asked === opening) answerError.value = err?.message || 'The answer was not changed.'
   } finally {
-    answerBusy.value = ''
+    if (asked === opening) answerBusy.value = ''
   }
 }
 
@@ -429,17 +462,25 @@ function libraryStyle() {
   }
 }
 
+// Each opening of the dialog has a number, and an answer is used only if the
+// dialog is still on the opening that asked. Without it a slow preview for
+// one collection filled the dialog opened next for another, which then
+// offered the first collection's counts, blockers and options.
+let opening = 0
+
 async function setMode(next) {
   mode.value = next
   if (next !== 'site' || site.value || siteLoading.value) return
+  const asked = opening
   siteError.value = ''
   siteLoading.value = true
   try {
-    site.value = (await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/preview`)).data
+    const { data } = await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/preview`)
+    if (asked === opening) site.value = data
   } catch (err) {
-    siteError.value = err?.message || 'Could not read this collection.'
+    if (asked === opening) siteError.value = err?.message || 'Could not read this collection.'
   } finally {
-    siteLoading.value = false
+    if (asked === opening) siteLoading.value = false
   }
 }
 
@@ -447,30 +488,63 @@ const href = computed(() => preview.value && target.value
   ? `/api/collections/${encodeURIComponent(target.value.id)}/export?include_sources=${includeSources.value}`
   : '#')
 
+// The markings a bundle carries, in one sentence (the preview's `markings`).
+const markingLine = computed(() => {
+  const m = preview.value?.markings
+  if (!m) return ''
+  const parts = []
+  if (m.collection) parts.push(`the collection is marked ${m.collection.label}`)
+  for (const d of m.documents || []) {
+    parts.push(`${d.count} source${d.count === 1 ? ' is' : 's are'} marked ${d.label}`)
+  }
+  if (!parts.length) return ''
+  const what = parts.join(', and ')
+  return m.local_only
+    ? `This bundle holds local-only data: ${what}. The markings travel with it, and the Clio that imports it keeps them. Keep the file on systems cleared to hold it.`
+    : `${what[0].toUpperCase()}${what.slice(1)}. The markings travel with the bundle.`
+})
+
+// The server builds the whole zip before it sends the first byte, so for a
+// large collection nothing seems to happen after the click. Say so.
+function started() {
+  ui.notify(`Preparing the export of ${target.value?.name || 'this collection'}. The download starts when it is ready; a large collection takes a while.`, 'info', { duration: 8000 })
+  modal.close()
+}
+
 async function open(collection) {
+  const asked = ++opening
   target.value = collection
   includeSources.value = false
   mode.value = 'bundle'
   site.value = null
+  siteLoading.value = false
   siteError.value = ''
   confirmPublic.value = false
   includeModel.value = true
   chosen.value = {}
   answerList.value = null
+  answersLoading.value = false
   answerError.value = ''
   addresses.value = null
+  addressesLoading.value = false
+  addressesSaving.value = false
+  answerBusy.value = ''
   addressError.value = ''
   addressesSaved.value = false
+  baseUrl.value = ''
+  siteUrl.value = ''
+  ownUrls.value = {}
   preview.value = null
   error.value = ''
   loading.value = true
   modal.open()
   try {
-    preview.value = (await http.get(`/api/collections/${encodeURIComponent(collection.id)}/export/preview`)).data
+    const { data } = await http.get(`/api/collections/${encodeURIComponent(collection.id)}/export/preview`)
+    if (asked === opening) preview.value = data
   } catch (err) {
-    error.value = err?.message || 'Could not read this collection.'
+    if (asked === opening) error.value = err?.message || 'Could not read this collection.'
   } finally {
-    loading.value = false
+    if (asked === opening) loading.value = false
   }
 }
 

@@ -444,6 +444,12 @@
                         :title="`Sensitivity: ${collection.sensitivity}`"
                       >{{ collection.sensitivity }}</span>
                       <ClassificationBadge v-if="collection.classification" :marking="collection.classification" />
+                      <span
+                        v-else-if="collection.local_only"
+                        class="badge badge-xs badge-outline badge-error gap-0.5"
+                        data-testid="collection-holds-local-only"
+                        :title="localOnlySourcesTitle(collection)"
+                      >{{ countOf(collection.local_only_sources || 0, 'local-only source') }}</span>
                     </div>
                     <p v-if="collection.description" class="mt-1.5 text-[13px] leading-relaxed text-base-content/65 line-clamp-2 sm:line-clamp-1">{{ collection.description }}</p>
                   </div>
@@ -555,6 +561,12 @@
                           :title="`Sensitivity: ${collection.sensitivity}`"
                         >{{ collection.sensitivity }}</span>
                         <ClassificationBadge v-if="collection.classification" :marking="collection.classification" />
+                        <span
+                          v-else-if="collection.local_only"
+                          class="badge badge-xs badge-outline badge-error gap-0.5"
+                          data-testid="collection-holds-local-only"
+                          :title="localOnlySourcesTitle(collection)"
+                        >{{ countOf(collection.local_only_sources || 0, 'local-only source') }}</span>
                       </div>
                     </div>
                   </div>
@@ -1063,7 +1075,9 @@
                 Only you can add sources, change its settings or re-index it.
               </span>
               <span v-if="editCollectionSensitivity === 'restricted'" class="block text-xs text-warning mt-1">
-                Restricted collections cannot be released. Change the sensitivity label first.
+                {{ editingWasPublished
+                  ? 'A restricted collection cannot stay released: saving withdraws it from everyone, and ends its shares.'
+                  : 'Restricted collections cannot be released. Change the sensitivity label first.' }}
               </span>
             </span>
           </label>
@@ -1884,7 +1898,15 @@ const onCollectionImported = async (data) => {
   const blocked = data.documents_blocked
     ? ` ${countOf(data.documents_blocked, 'blocklisted source')} ${data.documents_blocked === 1 ? 'was' : 'were'} left out.`
     : ''
-  ui.notify(`Imported ${data.name}: ${countOf(data.documents_imported, 'source')}, ${how}.${blocked}`, 'success', { duration: 8000 })
+  // What this server's own content policy did with the bundle's sources.
+  const rejected = data.documents_rejected
+    ? ` ${countOf(data.documents_rejected, 'source')} ${data.documents_rejected === 1 ? 'was' : 'were'} refused by this server's content policy.`
+    : ''
+  const held = data.documents_held
+    ? ` ${countOf(data.documents_held, 'source')} ${data.documents_held === 1 ? 'is' : 'are'} held for review.`
+    : ''
+  ui.notify(`Imported ${data.name}: ${countOf(data.documents_imported, 'source')}, ${how}.${blocked}${rejected}${held}`,
+    rejected || held ? 'warning' : 'success', { duration: rejected || held ? 14000 : 8000 })
 }
 
 // Edit collection modal
@@ -2435,18 +2457,38 @@ const editClassificationOptions = computed(() => {
 // Closing the dialog with changes in it (a click just outside, Escape,
 // Cancel) threw them away without a word: several paragraphs of guide text
 // were gone, and reopening showed the old guide.
+// A collection with no marking of its own that is closed to outside services
+// all the same, because sources in it are marked local only.
+const localOnlySourcesTitle = (collection) => {
+  const n = collection.local_only_sources || 0
+  return `${n === 1 ? 'A source' : `${n} sources`} in this collection ${n === 1 ? 'is' : 'are'} marked local only, `
+    + 'so the whole collection stays on this server: no outside AI model, agent or app is given it.'
+}
+
+const editingStored = () => collectionStore.collections.find(c => c.id === editingCollectionId.value)
 const editCollectionChanged = () => {
-  const stored = collectionStore.collections.find(c => c.id === editingCollectionId.value)
+  const stored = editingStored()
   if (!stored) return false
   return editCollectionName.value !== stored.name
     || editCollectionDescription.value !== (stored.description || '')
     || editCollectionGuide.value !== (stored.guide || '')
+    || editCollectionSensitivity.value !== (stored.sensitivity || 'internal')
+    || editCollectionClassification.value !== (stored.classification || '')
+    || editCollectionColor.value !== (stored.color || '#3b82f6')
+    || editCollectionPublished.value !== !!stored.published
 }
+// A restricted collection cannot be released, so choosing that label turns
+// the switch off. It used to stay on and locked, and the save was refused
+// with no way to untick it.
+const editingWasPublished = computed(() => !!editingStored()?.published)
+watch(editCollectionSensitivity, (label) => {
+  if (label === 'restricted') editCollectionPublished.value = false
+})
 const closeEditCollection = async () => {
   if (updatingCollection.value) return
   if (editCollectionChanged() && !(await ui.confirm({
     title: 'Discard your changes?',
-    message: 'What you changed in this collection\'s name, description or guide has not been saved.',
+    message: 'What you changed in this collection has not been saved.',
     confirmLabel: 'Discard',
     cancelLabel: 'Keep editing',
     danger: true,
@@ -2471,16 +2513,28 @@ const updateCollection = async () => {
 
   updatingCollection.value = true
   try {
+    // The label and the marking go only when they were changed. Sent every
+    // time, a marking that has left the server's list was refused as unknown,
+    // and with it the whole save: such a collection could not even be renamed.
+    const stored = editingStored() || {}
+    const sensitivityChanged = editCollectionSensitivity.value !== (stored.sensitivity || 'internal')
+    const classificationChanged = editCollectionClassification.value !== (stored.classification || '')
     const saved = await collectionStore.updateCollection(editingCollectionId.value, {
       name: editingCollectionId.value === 'default' ? undefined : editCollectionName.value.trim(),
       description: editCollectionDescription.value.trim(),
       color: editCollectionColor.value,
       guide: editCollectionGuide.value,
-      sensitivity: editCollectionSensitivity.value,
-      classification: editCollectionClassification.value,
+      sensitivity: sensitivityChanged ? editCollectionSensitivity.value : undefined,
+      classification: classificationChanged ? editCollectionClassification.value : undefined,
       published: canPublishEditing.value ? editCollectionPublished.value : undefined,
     })
     editModal.close()
+    // Each source shows the label and marking it inherits, worked out by the
+    // server, so the open Sources panel is read again when either changed.
+    if ((sensitivityChanged || classificationChanged)
+        && editingCollectionId.value === collectionStore.currentCollectionId) {
+      ui.sourcesChanged()
+    }
     // The guide is saved either way. If the scan found wording aimed at an
     // AI assistant, say so: agents are told it is flagged and ignore it.
     if (saved?.guide_warning?.message) {
