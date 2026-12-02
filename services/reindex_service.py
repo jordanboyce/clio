@@ -674,6 +674,8 @@ class ReindexService:
             self.current_job_id = job_id
             self.current_collection_id = collection_id
 
+            from services import data_controls
+
             app_db.update_reindex_job(job_id, status="running")
 
             indexer = indexer_provider(collection_id)
@@ -703,19 +705,26 @@ class ReindexService:
             # the document row, which would otherwise drop superseded_by/at/note.
             supersede_marks = _safe_supersede_marks(metadata_store)
 
+            # Fail closed while the swaps run: each swap deletes a document
+            # row and writes it again, and a collection held local only by a
+            # marking on one of those documents read as open the moment its
+            # row went — the rest of its text could go to the outside
+            # embedding provider mid-job (data_controls.keeping_local, the
+            # same guard the full re-index holds).
             failures: List[str] = []
-            for idx, doc_info in enumerate(document_list, 1):
-                doc_path = doc_info["path"]
-                app_db.update_reindex_job(
-                    job_id, current_file=doc_path.name, processed_documents=idx - 1
-                )
-                try:
-                    with collection_write_lock(collection_id):
-                        self.replace_document(indexer, doc_info, collection_id)
-                    logger.info(f"Re-indexed ({idx}/{total_docs}): {doc_path.name}")
-                except Exception as e:
-                    logger.error(f"Failed to re-index {doc_path.name}: {e}")
-                    failures.append(f"{doc_path.name}: {e}")
+            with data_controls.keeping_local(collection_id, data_controls.holds_local_only(collection_id)):
+                for idx, doc_info in enumerate(document_list, 1):
+                    doc_path = doc_info["path"]
+                    app_db.update_reindex_job(
+                        job_id, current_file=doc_path.name, processed_documents=idx - 1
+                    )
+                    try:
+                        with collection_write_lock(collection_id):
+                            self.replace_document(indexer, doc_info, collection_id)
+                        logger.info(f"Re-indexed ({idx}/{total_docs}): {doc_path.name}")
+                    except Exception as e:
+                        logger.error(f"Failed to re-index {doc_path.name}: {e}")
+                        failures.append(f"{doc_path.name}: {e}")
 
             _safe_restore_supersede_marks(metadata_store, supersede_marks)
 

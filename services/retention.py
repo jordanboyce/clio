@@ -59,6 +59,17 @@ def _sweep() -> None:
     except Exception as e:
         logger.warning(f"Retention sweep of staged uploads failed: {e}")
 
+    # A bundle previewed but never imported, and the work folder of an export
+    # or import a crash left behind (services/collection_bundle). Swept here
+    # because a server that never restarts still needs them gone.
+    try:
+        from services.collection_bundle import sweep_staged, sweep_work_dir
+
+        sweep_staged()
+        sweep_work_dir()
+    except Exception as e:
+        logger.warning(f"Retention sweep of staged bundles failed: {e}")
+
 
 async def retention_loop() -> None:
     await asyncio.sleep(_FIRST_SWEEP_DELAY_S)

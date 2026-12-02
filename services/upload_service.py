@@ -420,13 +420,13 @@ class UploadService:
             spec = json.loads(raw)
         except (TypeError, ValueError):
             return None
-        return spec if isinstance(spec, dict) and spec.get("kind") in ("local", "repo", "link") else None
+        return spec if isinstance(spec, dict) and spec.get("kind") in ("local", "repo", "link", "import") else None
 
     @staticmethod
     def _remaining_items(spec: Dict[str, Any]) -> List[str]:
         """The inputs still there: links always, files only while they exist."""
         items = [str(i) for i in spec.get("items") or []]
-        if spec["kind"] == "link":
+        if spec["kind"] in ("link", "import"):
             return items
         return [i for i in items if Path(i).is_file()]
 
@@ -438,6 +438,8 @@ class UploadService:
         spec = self._rerun_spec(job)
         if spec is None:
             return False
+        if spec["kind"] == "import":
+            return bool(spec.get("items")) and app_db.get_collection(spec["collection_id"]) is not None
         if spec["kind"] == "link":
             return bool(spec.get("items"))
         return any(Path(str(i)).is_file() for i in spec.get("items") or [])
@@ -445,14 +447,20 @@ class UploadService:
     def _queued_job_from_spec(self, job_id: int, spec: Dict[str, Any], items: List[str]) -> _QueuedJob:
         collection_id = spec["collection_id"]
         uploaded_by = spec.get("uploaded_by")
+        if spec["kind"] == "import":
+            from services.collection_bundle import resume_import
+
+            return _QueuedJob(job_id=job_id, collection_id=collection_id, target=resume_import,
+                              args=(job_id, collection_id, spec.get("source_model")))
         if spec["kind"] == "local":
             return _QueuedJob(job_id=job_id, collection_id=collection_id, target=self._run_local_index,
-                              args=(job_id, items, collection_id, bool(spec.get("copy_to_library")), uploaded_by),
+                              args=(job_id, items, collection_id, bool(spec.get("copy_to_library")), uploaded_by,
+                                    spec.get("source_decisions")),
                               on_cancel=lambda: _remove_staged(collection_id, items))
         if spec["kind"] == "repo":
             return _QueuedJob(job_id=job_id, collection_id=collection_id, target=self._run_repo_index,
                               args=(job_id, items, spec.get("repo_path") or "", collection_id, uploaded_by,
-                                    bool(spec.get("all_pictures"))))
+                                    bool(spec.get("all_pictures")), dict(spec.get("replaces") or {})))
         return _QueuedJob(job_id=job_id, collection_id=collection_id, target=self._run_link_index,
                           args=(job_id, items, collection_id, uploaded_by))
 
@@ -461,7 +469,7 @@ class UploadService:
         browser uploads waiting in a collection's staging folder."""
         job = app_db.get_upload_job(job_id)
         spec = self._rerun_spec(job) if job else None
-        if spec is None or spec["kind"] == "link":
+        if spec is None or spec["kind"] in ("link", "import"):
             return []
         if spec["kind"] == "repo":
             return [spec.get("repo_path") or ""]
@@ -479,7 +487,7 @@ class UploadService:
             raise ValueError("This job cannot be run again: what it read is no longer there.")
         spec = self._rerun_spec(job)
         items = self._remaining_items(spec)
-        if spec["kind"] != "link":
+        if spec["kind"] not in ("link", "import"):
             items, _unchanged, _ = self._split_unchanged(items, spec["collection_id"])
             if not items:
                 raise ValueError("Nothing left to run: every file of that job is already in the collection.")
@@ -674,7 +682,11 @@ class UploadService:
             if collection_id.startswith("."):
                 continue  # a deleted collection's folder, waiting to be removed
             try:
-                with sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True) as conn:
+                import urllib.parse
+
+                with sqlite3.connect(
+                    f"file:{urllib.parse.quote(db_path.as_posix(), safe='/:')}?mode=ro", uri=True
+                ) as conn:
                     rows = conn.execute(
                         "SELECT document_id, filename, source_path FROM documents "
                         "WHERE source_type = 'local_reference' AND source_path LIKE '%.staged%'"
@@ -1001,11 +1013,12 @@ class UploadService:
         copy_to_library: bool = False,
         uploaded_by: Optional[str] = None,
         incremental: bool = False,
+        source_decisions: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Optional[int]:
         """Start a background job to index local files.
 
         Args:
-            file_paths: List of absolute file paths to index
+            file_paths: List of absolute paths to index
             collection_id: Target collection ID
             copy_to_library: If True, copy files to library; otherwise index in-place
             uploaded_by: Identity that started the job. Captured here, on the
@@ -1014,6 +1027,12 @@ class UploadService:
             incremental: Hash the files first and leave out those whose
                 bytes are already in the collection. Off by default: the
                 existing callers expect a job for every call.
+            source_decisions: What a copy (a clone) keeps about each of its
+                sources, by document id: ``{classification, sensitivity,
+                public_url, source_type, source_path}``. Applied as each
+                source lands, in this job, so nothing is applied after the
+                job says it is done; persisted in the rerun spec, so a job
+                a restart interrupted applies them when it runs again.
 
         Returns:
             Job ID for tracking progress, or None when ``incremental`` found
@@ -1039,14 +1058,15 @@ class UploadService:
                              "sample": [Path(p).name for p in file_paths[:10]]})
 
         self._save_rerun_spec(job_id, "local", collection_id, list(file_paths), uploaded_by,
-                              copy_to_library=bool(copy_to_library))
+                              copy_to_library=bool(copy_to_library),
+                              source_decisions=source_decisions or None)
         # Queued, not started: the dispatcher runs it as soon as this
         # collection is free and a slot is open.
         self._submit(_QueuedJob(
             job_id=job_id,
             collection_id=collection_id,
             target=self._run_local_index,
-            args=(job_id, file_paths, collection_id, copy_to_library, uploaded_by),
+            args=(job_id, file_paths, collection_id, copy_to_library, uploaded_by, source_decisions),
             on_cancel=lambda: _remove_staged(collection_id, file_paths),
         ))
         logger.info(f"Submitted local index job {job_id}: {len(file_paths)} files")
@@ -1060,7 +1080,8 @@ class UploadService:
         collection_id: str,
         copy_to_library: bool,
         uploaded_by: Optional[str] = None,
-    ):
+        source_decisions: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> None:
         """Run local file indexing in background thread."""
         documents_dir = indexer_manager.get_documents_path(collection_id)
 
@@ -1092,8 +1113,15 @@ class UploadService:
                     if path is not None:
                         path.unlink(missing_ok=True)
 
+                def finalize(indexer, doc_metadata):
+                    # A copy (a clone) keeps what was decided about each of
+                    # its sources: applied here, as the source lands, inside
+                    # this job - before it reports itself done.
+                    collection_service.apply_source_decision(
+                        collection_id, indexer, doc_metadata.document_id, source_decisions)
+
                 return _BulkFileWork(display_name=source_path.name, stage=stage_copy, cleanup=remove_copy,
-                                     size_bytes=_size_of(source_path))
+                                     finalize=finalize, size_bytes=_size_of(source_path))
 
             def finalize(indexer, doc_metadata):
                 indexer.vector_store.metadata_store.update_document_source(
@@ -1469,19 +1497,30 @@ class UploadService:
         uploaded_by: Optional[str],
         audit_detail: Dict[str, Any],
         all_pictures: bool = False,
+        replaces: Optional[Dict[str, str]] = None,
     ) -> int:
-        """Create the job row for a folder index and put it on the queue."""
+        """Create the job row for a folder index and put it on the queue.
+
+        ``replaces`` (a sync) maps a file's resolved path to the id of the old
+        document it replaces. The old rows stay indexed until the job has put
+        their governance on the new documents and retires them, so the
+        collection never loses its marking — not while the job waits, not if
+        it is cancelled, and not across a restart (the map travels on the
+        job's rerun spec).
+        """
         self._check_queue_capacity()
         job_id = app_db.create_upload_job(collection_id, len(files_to_index), job_type="index")
         audit.record("document.index_job", actor=uploaded_by, collection_id=collection_id,
                      target=str(job_id), detail={"kind": "repo", "path": repo_path, **audit_detail})
         self._save_rerun_spec(job_id, "repo", collection_id, list(files_to_index), uploaded_by,
-                              repo_path=str(repo_path), all_pictures=bool(all_pictures))
+                              repo_path=str(repo_path), all_pictures=bool(all_pictures),
+                              replaces=dict(replaces or {}))
         self._submit(_QueuedJob(
             job_id=job_id,
             collection_id=collection_id,
             target=self._run_repo_index,
-            args=(job_id, files_to_index, repo_path, collection_id, uploaded_by, bool(all_pictures)),
+            args=(job_id, files_to_index, repo_path, collection_id, uploaded_by,
+                  bool(all_pictures), dict(replaces or {})),
         ))
         logger.info(
             f"Submitted repo index job {job_id}: {len(files_to_index)} files from {repo_path}"
@@ -1658,7 +1697,7 @@ class UploadService:
         honoured) and its HEAD is remembered. Every sync after the first that
         adds, replaces or removes something leaves an event in the Updates
         feed (services/source_changes.py), with the commits since the last
-        sync for a git source. ``trigger`` records who started it ("manual" or
+        ``trigger`` records who started it ("manual" or
         "watch"); ``remember`` is extra memory to keep with the folder (a
         managed clone's remote URL, watch settings).
         """
@@ -1702,32 +1741,68 @@ class UploadService:
 
         replaced: List[str] = []
         pruned: List[str] = []
+        renamed: List[str] = []
         replaced_paths: List[str] = []
         pruned_paths: List[str] = []
         removed_ids: set = set()
+        # Changed files are NOT removed here. Their old document stays
+        # indexed — with its marking, its label and its hold — until the job
+        # has indexed the new version, put those decisions on it, and only
+        # then retires the old row (the job's ``finalize``). Removing it at
+        # submission left the collection with nothing marked for as long as
+        # the job waited, and for good if it was cancelled, the server
+        # restarted, or the queue was lost: the boundary held only in the
+        # memory of a process that could go away. ``replaces`` maps the
+        # file's resolved path to the old document id, and is kept on the
+        # job's rerun spec so even a rerun after a restart retires the
+        # right row.
+        replaces: Dict[str, str] = {}
         for doc in tracked:
             doc_id = doc["document_id"]
-            if doc_id in removed_ids:
+            if doc_id in removed_ids or doc_id in replaces.values():
                 continue
             source_path = doc.get("source_path") or ""
             current = current_hashes.get(source_path)
             if current is not None:
                 if current == doc.get("content_hash"):
                     continue  # still the same bytes
-                action, bucket, paths = "document.sync_replace", replaced, replaced_paths
+                replaces[str(Path(source_path).resolve())] = doc_id
+                replaced.append(doc.get("filename") or Path(source_path).name)
+                replaced_paths.append(source_path)
+                continue
             elif prune_missing and not Path(source_path).exists():
-                action, bucket, paths = "document.sync_prune", pruned, pruned_paths
+                # A rename: the bytes are still in the scan, under a new name.
+                # The document follows its file (same id, same governance,
+                # same review decisions) instead of being pruned here and
+                # re-indexed as an unmarked stranger on the next sync.
+                new_path = next((fp for fp in sorted(current_hashes)
+                                 if current_hashes[fp] == doc.get("content_hash")), None)
+                if new_path is not None:
+                    try:
+                        store.update_document_source(doc_id, source_path=new_path,
+                                                     source_type=self.FOLDER_SYNC_SOURCE_TYPE)
+                        renamed.append(f"{Path(source_path).name} -> {Path(new_path).name}")
+                        audit.record("document.sync_rename", actor=uploaded_by,
+                                     collection_id=collection_id, document_id=doc_id,
+                                     detail={"from": source_path, "to": new_path})
+                    except Exception as e:  # noqa: BLE001 - the sync can still prune it
+                        logger.warning(f"Could not follow {doc.get('filename')} to {new_path}: {e}")
+                    else:
+                        continue
             else:
                 continue  # excluded by the filters this time, or prune is off
+            # Only a pruned source is removed at submission: its file is gone,
+            # nothing is about to replace it, and nothing is marked by it that
+            # any queued work could carry.
             try:
                 governance.remove_document(
-                    collection_id, doc_id, actor=uploaded_by, action=action, save=False,
+                    collection_id, doc_id, actor=uploaded_by, action="document.sync_prune", save=False,
                 )
             except KeyError:
                 continue  # already gone
             removed_ids.add(doc_id)
-            bucket.append(doc.get("filename") or Path(source_path).name)
-            paths.append(source_path)
+            pruned.append(doc.get("filename") or Path(source_path).name)
+            pruned_paths.append(source_path)
         if removed_ids:
             # Once for the whole sync: it rewrites the entire vector index.
             indexer_manager.get_indexer(collection_id).save_index()
@@ -1740,6 +1815,7 @@ class UploadService:
                  "skipped_unsupported": scan.skipped_unsupported,
                  "replaced": len(replaced), "pruned": len(pruned), "sync": True},
                 all_pictures=all_pictures,
+                replaces=replaces,
             )
 
         audit.record("document.sync_folder", actor=uploaded_by, collection_id=collection_id,
@@ -1747,8 +1823,9 @@ class UploadService:
                      detail={"files_found": len(files_found), "queued": len(files_to_index),
                              "skipped_unchanged": len(unchanged),
                              "skipped_unsupported": scan.skipped_unsupported,
-                             "replaced": len(replaced),
-                             "pruned": len(pruned), "prune_missing": prune_missing,
+                             "replaced": len(replaced), "pruned": len(pruned),
+                             "renamed": len(renamed),
+                             "prune_missing": prune_missing,
                              "job_id": job_id})
 
         remembered: Dict[str, Any] = {}
@@ -1820,6 +1897,8 @@ class UploadService:
             "replaced_count": len(replaced),
             "pruned": pruned,
             "pruned_count": len(pruned),
+            "renamed": renamed,
+            "renamed_count": len(renamed),
             "last_synced_at": remembered.get("last_synced_at"),
         }
 
@@ -1831,13 +1910,36 @@ class UploadService:
         collection_id: str,
         uploaded_by: Optional[str] = None,
         all_pictures: bool = False,
+        replaces: Optional[Dict[str, str]] = None,
     ):
         """Run repository indexing in background thread.
 
         Pictures are sorted first: one a document in the folder points at
         goes to the vision model with that line as context, any other does
         not (services/picture_references.py). ``all_pictures`` sends every
-        picture, as a folder index did before."""
+        picture, as a folder index did before.
+
+        ``replaces`` is a sync's map of resolved path -> the old document id
+        the file replaces; ``finalize`` carries the old row's governance to
+        the new document and then retires the old row.
+        """
+        from services import picture_references
+
+        self._run_repo_index_inner(
+            job_id, file_paths, repo_path, collection_id, uploaded_by,
+            all_pictures=all_pictures, replaces=replaces or {},
+        )
+
+    def _run_repo_index_inner(
+        self,
+        job_id: int,
+        file_paths: List[str],
+        repo_path: str,
+        collection_id: str,
+        uploaded_by: Optional[str] = None,
+        all_pictures: bool = False,
+        replaces: Optional[Dict[str, str]] = None,
+    ):
         from services import picture_references
 
         documents_dir = indexer_manager.get_documents_path(collection_id)
@@ -1876,6 +1978,60 @@ class UploadService:
                 )
                 doc_metadata.source_path = original
                 doc_metadata.source_type = source_type
+                # A sync replacing an older version of this file: the old row
+                # is still indexed (it was deliberately kept so the collection
+                # never lost its marking while this job waited). Its
+                # governance is carried to the new document first, and only
+                # then is the old row retired — so no moment exists in which
+                # the file's decisions are on neither row.
+                old_id = (replaces or {}).get(original)
+                if old_id and old_id != doc_metadata.document_id:
+                    from services import governance
+
+                    store = indexer.vector_store.metadata_store
+                    old_row = store.get_document_info(old_id)
+                    if old_row is not None:
+                        fields: Dict[str, Any] = {}
+                        if old_row.get("classification"):
+                            fields["classification"] = old_row["classification"]
+                        if old_row.get("sensitivity"):
+                            fields["sensitivity"] = old_row["sensitivity"]
+                        if old_row.get("policy_status") == "quarantined":
+                            fields["policy_status"] = "quarantined"
+                            fields["policy_flags"] = old_row.get("policy_flags")
+                        if fields:
+                            store.set_document_governance(doc_metadata.document_id, **fields)
+                        if fields.get("policy_status") == "quarantined":
+                            audit.record("document.quarantined", actor=uploaded_by,
+                                         collection_id=collection_id,
+                                         document_id=doc_metadata.document_id,
+                                         detail={"filename": doc_metadata.filename,
+                                                 "replaces": old_id})
+                        try:
+                            governance.remove_document(
+                                collection_id, old_id, actor=uploaded_by,
+                                action="document.sync_replace", save=False,
+                            )
+                        except KeyError:
+                            pass  # an earlier job already retired it
+                        except Exception as e:  # noqa: BLE001 - the new version is indexed
+                            logger.warning(f"Could not retire the previous version of "
+                                           f"{doc_metadata.filename}: {e}")
+                        # The staged copy took a suffixed name (the previous
+                        # version's file was still in the library when it was
+                        # claimed). With that file now gone, the replacement
+                        # takes over the plain name its source always had.
+                        staged = saved.get("path")
+                        old_name = old_row.get("filename")
+                        if staged is not None and old_name and staged.name != old_name \
+                                and not (documents_dir / old_name).exists():
+                            try:
+                                staged.rename(documents_dir / old_name)
+                                store.set_document_filename(doc_metadata.document_id, old_name)
+                                doc_metadata.filename = old_name
+                            except OSError as e:
+                                logger.warning(f"Kept {staged.name}: could not take over "
+                                               f"{old_name} ({e})")
 
             def cleanup():
                 # Clean up copied file

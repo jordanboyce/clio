@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -246,11 +247,47 @@ def _static_addresses(collection_id: str) -> Optional[Dict[str, Any]]:
     return saved if any(saved.values()) else None
 
 
-def _static_answers(collection_id: str) -> Optional[List[Dict[str, Any]]]:
+def _citations_present(rows: Optional[List[Dict[str, Any]]], db_path: Optional[Path]) -> Optional[List[Dict[str, Any]]]:
+    """The answers every one of whose cited passages is in ``db_path``.
+
+    An answer is derived from the passages it cites: one written from a
+    source a bundle leaves out (held, deleted, blocklisted) says things its
+    collection no longer vouches for, so it stays behind with the source.
+    ``db_path`` None means nothing to check against; the rows pass as they are.
+    """
+    if rows is None or db_path is None:
+        return rows
+    if not isinstance(rows, list):
+        return []
+    kept: List[Dict[str, Any]] = []
+    conn = _connect_untrusted(db_path)
+    try:
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("citations"), list):
+                continue
+            wanted = list(dict.fromkeys(c for c in row["citations"] if isinstance(c, str) and c.strip()))
+            if not wanted or len(wanted) > 12:
+                continue
+            marks = ",".join("?" * len(wanted))
+            found = wanted and conn.execute(
+                f"SELECT COUNT(*) FROM chunks WHERE chunk_id IN ({marks})", wanted).fetchone()[0]
+            if wanted and found == len(wanted):
+                kept.append(row)
+    except sqlite3.OperationalError:
+        # Derived text must stay behind when its cited passages cannot be
+        # verified. The caller must never publish it merely because a table
+        # was missing from an old or malformed bundle.
+        return []
+    finally:
+        conn.close()
+    return kept
+
+
+def _static_answers(collection_id: str, db_path: Optional[Path] = None) -> Optional[List[Dict[str, Any]]]:
     try:
         from services.static_export import answers
 
-        return answers.carried(collection_id)
+        return _citations_present(answers.carried(collection_id), db_path)
     except Exception:  # noqa: BLE001
         return None
 
@@ -290,6 +327,23 @@ def describe_model(info: Dict[str, Any], documents: Iterable[Dict[str, Any]] = (
 # ── Export ───────────────────────────────────────────────────────────────────
 
 
+def _refuse_while_reindexing(collection_id: str) -> None:
+    """Refuse a bundle of a collection a full re-index is rebuilding.
+
+    A re-index empties the index and puts the sources back one by one, and
+    adding or removing sources is refused meanwhile. An export was not: a
+    snapshot taken in the middle shipped part of the collection as though it
+    were the whole of it. Say so, the same way the ingest paths do.
+    """
+    from services.reindex_service import is_reindexing
+
+    if is_reindexing(collection_id):
+        raise BundleError(
+            "This collection is being re-indexed. Download it once that has finished, "
+            "so the bundle holds every one of its sources."
+        )
+
+
 def export_collection(collection_id: str, include_sources: bool = False,
                       exported_by: Optional[str] = None) -> Tuple[Path, str]:
     """Write a bundle for a collection. Returns (zip path, download name).
@@ -303,6 +357,8 @@ def export_collection(collection_id: str, include_sources: bool = False,
     collection = collection_service.get_collection(collection_id)
     if not collection:
         raise BundleError(f"Collection '{collection_id}' not found")
+
+    _refuse_while_reindexing(collection_id)
 
     indexes_dir = collection_service.get_indexes_path(collection_id)
     documents_dir = collection_service.get_documents_path(collection_id)
@@ -416,10 +472,16 @@ def export_collection(collection_id: str, include_sources: bool = False,
                 "classification": collection.get("classification") or None,
                 "chunk_size": collection.get("chunk_size"),
                 "chunk_overlap": collection.get("chunk_overlap"),
+                # The names agents see in list_collections / get_collection_info
+                # (MCP and /api/v1): an owner's wording, so the copy a bundle
+                # makes on another server keeps it.
+                "mcp_display_name": collection.get("mcp_display_name") or None,
+                "mcp_display_description": collection.get("mcp_display_description") or None,
                 # Where its static export links and is served (services/static_export).
                 "static_export": _static_addresses(collection_id),
                 # Answers to publish with it; imported ones wait for approval there.
-                "static_answers": _static_answers(collection_id),
+                # One written from a source this bundle leaves out stays behind.
+                "static_answers": _static_answers(collection_id, db_copy),
             },
             "embedding": {**info, **{k: v for k, v in describe_model(info, documents).items()
                                      if k in ("provider", "label", "recorded")}},
@@ -442,6 +504,9 @@ def export_collection(collection_id: str, include_sources: bool = False,
                     "chunks": d.get("num_chunks"),
                     "content_hash": d.get("content_hash"),
                     "sensitivity": d.get("sensitivity"),
+                    # A marking travels with its source, known on the importing
+                    # server or not (the preview says what the bundle is marked).
+                    "classification": d.get("classification") or None,
                     "source_included": d["document_id"] in sources,
                 }
                 for d in documents
@@ -613,9 +678,16 @@ def _check_manifest_shape(manifest: Dict[str, Any]) -> None:
     if manifest.get("documents") is not None and not isinstance(manifest["documents"], list):
         raise BundleError(wrong + "'documents' is not a list.")
     meta = manifest.get("collection") or {}
-    for field in ("name", "description", "color", "guide", "classification", "sensitivity"):
+    for field in ("name", "description", "color", "guide", "classification", "sensitivity",
+                  "mcp_display_name", "mcp_display_description"):
         if meta.get(field) is not None and not isinstance(meta[field], str):
             raise BundleError(wrong + f"the collection's {field} is not text.")
+    for entry in manifest.get("documents") or []:
+        if not isinstance(entry, dict):
+            raise BundleError(wrong + "'documents' holds an entry that is not a set of named values.")
+        for field in ("classification", "sensitivity"):
+            if entry.get(field) is not None and not isinstance(entry[field], str):
+                raise BundleError(wrong + f"a source's {field} is not text.")
     embedding = manifest.get("embedding") or {}
     for field in ("signature", "model"):
         if embedding.get(field) is not None and not isinstance(embedding[field], str):
@@ -634,11 +706,16 @@ def _check_manifest_shape(manifest: Dict[str, Any]) -> None:
 def _check_member(name: str) -> None:
     """Only the paths a bundle is allowed to hold; nothing that escapes."""
     path = PurePosixPath(name)
-    if path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
+    if path.is_absolute() or ".." in path.parts or "\\" in name:
+        raise BundleError(f"The bundle contains an unsafe path: {name}")
+    payload = name.startswith((_SOURCES, _FIGURES, _ARTIFACT_FILES)) and len(path.parts) == 3
+    if ":" in name and not (payload and name.startswith(_SOURCES)):
+        # Only source names are rewritten before reaching the filesystem.
+        # Generated figure/artifact names have no platform rewrite path.
         raise BundleError(f"The bundle contains an unsafe path: {name}")
     if name in (_MANIFEST, _METADATA, _VECTORS) or name.endswith("/"):
         return
-    if name.startswith((_SOURCES, _FIGURES, _ARTIFACT_FILES)) and len(path.parts) == 3:
+    if payload:
         return
     raise BundleError(f"The bundle contains an unexpected file: {name}")
 
@@ -798,20 +875,23 @@ def _sanitise_imported_db(db_path: Path) -> None:
 
 
 def _plain_filenames(conn: sqlite3.Connection, tables: set) -> None:
-    """Cut every document's filename down to a plain name.
+    """Cut every document's filename down to a plain, storable name.
 
     The name on a row is joined to the collection's documents folder to open,
     export, rename and delete the source's file. A bundle whose database said
     ``filename = /app/.env`` therefore had the download route serve that file
     and the delete route remove it. Clio only ever writes plain names, so
     anything else is cut to its last component here (and every reader goes
-    through ``safe_names.stored_path`` as well).
+    through ``safe_names.stored_path`` as well). A last component this server
+    cannot store — a colon, ordinary on a Linux exporter — is replaced with the
+    name an upload of that file would get here, so a bundle from another
+    platform is readable on this one.
     """
-    from services.safe_names import stored_name
+    from services.safe_names import safe_upload_name, stored_name
 
     for document_id, filename in conn.execute("SELECT document_id, filename FROM documents").fetchall():
         try:
-            plain = stored_name(filename if isinstance(filename, str) else "")
+            plain = safe_upload_name(stored_name(filename if isinstance(filename, str) else ""))
         except ValueError:
             plain = f"unnamed-{document_id}"
         if plain == filename:
@@ -871,21 +951,56 @@ def _declared_size(value: Any) -> int:
 
 
 def _plan_sources(zf: zipfile.ZipFile, kept: Dict[str, Any]) -> Dict[str, zipfile.ZipInfo]:
-    """The original each kept document gets: its own member, the first one per
-    stored filename (two documents sharing a name keep the first)."""
+    """The original each kept document gets: its own member under its id.
+
+    Two documents may share a stored name (two README.txt from two folders):
+    both are unpacked, and the placement gives each its own file in the
+    library, so neither opens nor deletes the other's.
+
+    A member's name is compared as this server would store it, because an
+    exporter on another platform may write a name (``Minutes 10:30.txt``)
+    this one cannot, and the rows were rewritten on the way in.
+    """
+    from services.safe_names import safe_upload_name
+
     plan: Dict[str, zipfile.ZipInfo] = {}
-    names = set()
     for info in zf.infolist():
         if not info.filename.startswith(_SOURCES) or info.filename.endswith("/"):
             continue
         _, document_id, filename = PurePosixPath(info.filename).parts
         doc = kept.get(document_id)
         stored = Path(doc["filename"]).name if doc else ""
-        if not stored or Path(filename).name != stored or document_id in plan or stored in names:
+        try:
+            came = safe_upload_name(Path(filename).name)
+        except ValueError:
+            continue
+        if not stored or came != stored or document_id in plan:
             continue
         plan[document_id] = info
-        names.add(stored)
     return plan
+
+
+def _claim_library_name(documents_dir: Path, filename: str) -> Path:
+    """An unused name in the collection's library, taken by an empty file.
+
+    Two sources of one bundle can share a name (two README.txt from two
+    folders), and on a server whose filesystem ignores case two names that
+    differ only in case are one file: unpacking both under the names on their
+    rows left one source's bytes under the other's name, so opening the
+    second showed the first, and deleting either removed the other's file.
+    The empty file holds the name until the real bytes replace it; a taken
+    name gets a counter, as an upload's copy into the library does.
+    """
+    wanted = documents_dir / filename
+    candidate = wanted
+    counter = 0
+    while True:
+        try:
+            candidate.open("xb").close()
+            return candidate
+        except FileExistsError:
+            counter += 1
+            candidate = documents_dir / f"{wanted.stem}_{counter}{wanted.suffix}"
 
 
 def _stricter_label(*labels: Any) -> Optional[str]:
@@ -998,6 +1113,33 @@ def _settle_source_types(conn: sqlite3.Connection) -> None:
             "OR (public_url LIKE '/%' AND public_url NOT LIKE '//%'))")
 
 
+def _unique_name(name: str, owner_id: str) -> str:
+    """An import's name, distinct from the same owner's other collections.
+
+    The name comes from the bundle by default, so importing the same bundle
+    twice made two collections no list could tell apart. A number is added
+    only where the name is already the same owner's - compared without case,
+    as the list shows them; two people may well both have a "Handbooks" -
+    and the base is shortened first, so the numbered name stays within the
+    length a collection may be given and can still be edited.
+    """
+    from services.app_database import app_db
+    from services import authored_text
+
+    owner = owner_id or "default"
+    existing = {(c.get("name") or "").casefold() for c in app_db.get_all_collections()
+                if (c.get("owner_id") or "default") == owner}
+    base = name[: authored_text.MAX_NAME_CHARS]
+    if base.casefold() not in existing:
+        return base
+    room = authored_text.MAX_NAME_CHARS - len(" (999)")
+    base = base[:max(room, 1)].rstrip()
+    n = 1
+    while f"{base} ({n})".casefold() in existing:
+        n += 1
+    return f"{base} ({n})"
+
+
 def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
                       actor: Optional[str] = None) -> Dict[str, Any]:
     """Create a collection from a bundle and queue the job that finishes it.
@@ -1008,6 +1150,7 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
     the job queue is full.
     """
     from services import audit, content_policy, data_controls, storage_quota
+    from services.app_database import app_db
     from services.collection_service import collection_service
     from services.governance import normalize_sensitivity
     from services.indexer_manager import indexer_manager
@@ -1114,7 +1257,9 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
                 conn.close()
 
             collection = collection_service.create_collection(
-                name=(name or meta.get("name") or "Imported collection")[: authored_text.MAX_NAME_CHARS],
+                name=_unique_name(
+                    (name or meta.get("name") or "Imported collection")[: authored_text.MAX_NAME_CHARS],
+                    owner_id),
                 description=(meta.get("description") or "")[: authored_text.MAX_DESCRIPTION_CHARS],
                 color=meta.get("color") or "#3b82f6",
                 chunk_size=int(meta.get("chunk_size") or 500),
@@ -1133,6 +1278,14 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
                 # Kept as it came, known here or not, and set before anything is embedded.
                 updates["classification"] = marking
             collection_service.update_collection(cid, **{k: v for k, v in updates.items() if v})
+            display_name = str(meta.get("mcp_display_name") or "").strip() or None
+            display_description = str(meta.get("mcp_display_description") or "").strip() or None
+            if display_name or display_description:
+                # update_collection (the service) does not take these; the app
+                # database does, and they are an owner's wording for agents,
+                # not settings that need checking.
+                app_db.update_collection(cid, mcp_display_name=display_name,
+                                         mcp_display_description=display_description)
             if meta.get("static_export"):
                 from services.static_export import restore_address_settings
 
@@ -1140,10 +1293,43 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
             if meta.get("static_answers"):
                 from services.static_export import answers as static_answers
 
-                static_answers.restore(cid, meta.get("static_answers"))
+                # What this server kept of the bundle's sources decides which
+                # answers still stand: one citing a passage that was stripped
+                # (held, blocklisted) is not restored.
+                still_carried = _citations_present(meta.get("static_answers"), db_tmp)
+                if still_carried:
+                    static_answers.restore(cid, still_carried)
 
             indexes_dir = collection_service.get_indexes_path(cid)
             documents_dir = collection_service.get_documents_path(cid)
+
+            # Where each unpacked source lands. The name on its row was
+            # rewritten on the way in (a name this platform cannot store);
+            # two sources may still end up sharing one (two README.txt, or
+            # Report.txt and report.txt on a case-insensitive filesystem), so
+            # each takes its own file now and a renamed source's rows follow.
+            placements: Dict[str, Path] = {}
+            conn = sqlite3.connect(db_tmp)
+            try:
+                for document_id in kept:
+                    if document_id not in sources:
+                        continue
+                    stored = Path(kept[document_id]["filename"]).name
+                    target = _claim_library_name(documents_dir, stored)
+                    if target.name != stored:
+                        for table in ("documents", "chunks"):
+                            conn.execute(f"UPDATE {table} SET filename = ? WHERE document_id = ?",
+                                         (target.name, document_id))
+                        try:
+                            conn.execute("UPDATE csv_schemas SET filename = ? WHERE document_id = ?",
+                                         (target.name, document_id))
+                        except sqlite3.OperationalError:
+                            pass  # no structured tables in this collection
+                    placements[document_id] = target
+                conn.commit()
+            finally:
+                conn.close()
+
             # Copied through SQLite rather than moved: the scratch file has a
             # write-ahead log beside it that a plain move would leave behind.
             src, dst = sqlite3.connect(db_tmp), sqlite3.connect(indexes_dir / "metadata.db")
@@ -1158,14 +1344,18 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
             # never read: a FAISS file is parsed by native code, and vectors
             # need not match the text they claim to stand for.
             extracted = set()
-            for document_id in kept:
-                if document_id in sources:
-                    shutil.move(str(sources_dir / document_id),
-                                str(documents_dir / Path(kept[document_id]["filename"]).name))
-                    extracted.add(document_id)
+            for document_id, target in placements.items():
+                os.replace(sources_dir / document_id, target)
+                extracted.add(document_id)
             _restore_artifact_files(zf, artifact_members, indexes_dir / "metadata.db",
                                     collection_service.get_artifacts_path(cid))
             _restore_figure_files(zf, figure_members, collection_service.get_figures_path(cid))
+
+            # Keyword search is built here, not in the job: the job waits its
+            # turn behind other collections' indexing, and may never run at
+            # all (cancelled before it starts, a restart), and the collection
+            # must never sit in the list finding none of its sources' words.
+            _build_keyword_index(indexes_dir / "bm25.db", db_tmp)
     except Exception as e:
         if cid:
             indexer_manager.close_indexer(cid)
@@ -1192,6 +1382,18 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
         indexer_manager.close_indexer(cid)
         collection_service.delete_collection(cid)
         raise
+    try:
+        # What it takes to run this job again (E7): the rows and the keyword
+        # index landed when the collection was created, so an import's own
+        # collection is its input, and what is left is the embedding.
+        # upload_service requeues a waiting job from its spec after a restart
+        # and hands a spec of kind "import" to resume_import.
+        app_db.update_upload_job(job_id, rerun_spec=json.dumps({
+            "kind": "import", "collection_id": cid, "items": [cid],
+            "uploaded_by": actor, "source_model": embedding.get("model"),
+        }))
+    except Exception as e:  # noqa: BLE001 - the job runs either way
+        logger.warning(f"Could not record how to run import job {job_id} again: {e}")
     audit.record(
         "collection.imported", actor=actor, collection_id=cid, target=str(job_id),
         detail={
@@ -1220,20 +1422,24 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
     }
 
 
-def _run_import(job_id: int, collection_id: str, source_model: Optional[str]) -> None:
-    """Job body: rebuild keyword search, then embed the chunk text here."""
+def resume_import(job_id: int, collection_id: str, source_model: Optional[str] = None) -> None:
+    """Finish an import job a restart interrupted.
+
+    The rows, the original files and the keyword index were in place when the
+    collection was created, so the only work left is the embedding, which
+    ``_run_import`` does from the stored chunk text (and skips what is done).
+    ``upload_service`` dispatches a rerun spec of kind ``"import"`` here; the
+    spec this module writes names the collection and the model that indexed
+    the bundle.
+    """
+    _run_import(job_id, collection_id, source_model)
+
+
+def _build_keyword_index(bm25_path: Path, db_path: Path) -> None:
+    """Build the keyword (BM25) index from a collection's stored chunk text."""
     from services.bm25_service import BM25Index
-    from services.collection_service import collection_service
-    from services.embedder import EmbeddingDimensionMismatch, EmbeddingUnavailable
-    from services.indexer_manager import indexer_manager
-    from services.upload_service import upload_service
 
-    indexes_dir = collection_service.get_indexes_path(collection_id)
-    db_path = indexes_dir / "metadata.db"
-    total = _chunk_count(db_path)
-
-    upload_service.report_progress(job_id, "saving", 0, "Rebuilding keyword search", 0, total)
-    bm25 = BM25Index(indexes_dir / "bm25.db")
+    bm25 = BM25Index(bm25_path)
     bm25.clear()
     conn = sqlite3.connect(db_path)
     try:
@@ -1245,6 +1451,28 @@ def _run_import(job_id: int, collection_id: str, source_model: Optional[str]) ->
             bm25.add_documents_batch(rows)
     finally:
         conn.close()
+
+
+def _run_import(job_id: int, collection_id: str, source_model: Optional[str]) -> None:
+    """Job body: make sure keyword search is built, then embed the chunk text here."""
+    from services.collection_service import collection_service
+    from services.embedder import EmbeddingDimensionMismatch, EmbeddingUnavailable
+    from services.indexer_manager import indexer_manager
+    from services.upload_service import upload_service
+
+    indexes_dir = collection_service.get_indexes_path(collection_id)
+    db_path = indexes_dir / "metadata.db"
+    total = _chunk_count(db_path)
+
+    if (indexes_dir / "bm25.db").exists():
+        # import_collection built keyword search when it created the
+        # collection, so that a job which never runs - cancelled while
+        # waiting its turn, a restart - leaves no collection that lists its
+        # sources and finds none of their words.
+        upload_service.report_progress(job_id, "saving", 100, "Keyword search is ready", total, total)
+    else:
+        upload_service.report_progress(job_id, "saving", 0, "Rebuilding keyword search", 0, total)
+        _build_keyword_index(indexes_dir / "bm25.db", db_path)
 
     indexer = indexer_manager.get_indexer(collection_id)
     store = indexer.vector_store
@@ -1303,6 +1531,7 @@ def export_preview(collection_id: str) -> Dict[str, Any]:
     collection = collection_service.get_collection(collection_id)
     if not collection:
         raise BundleError(f"Collection '{collection_id}' not found")
+    _refuse_while_reindexing(collection_id)
     indexes_dir = collection_service.get_indexes_path(collection_id)
     db = indexes_dir / "metadata.db"
     if not db.exists():
@@ -1319,6 +1548,13 @@ def export_preview(collection_id: str) -> Dict[str, Any]:
         "chunks": chunks,
         "quarantined_excluded": len(docs) - len(visible),
         "embedding": model,
+        # The collection's marking and its sources', in words, the same shape
+        # the import preview gives a bundle (the Export dialog reads it to say
+        # what a download would carry).
+        "classification": str(collection.get("classification") or "").strip().lower() or None,
+        "sensitivity": governance.collection_sensitivity(collection),
+        "markings": _markings_payload(collection.get("classification"),
+                                      [d.get("classification") for d in visible]),
         # Reusable on import only when the vectors can be vouched for.
         "vectors_included": bool(model["recorded"]) and (indexes_dir / "faiss.index").exists(),
         "sources_bytes": sum(int(d.get("file_size") or 0) for d in visible),
@@ -1328,6 +1564,48 @@ def export_preview(collection_id: str) -> Dict[str, Any]:
 
 
 # ── Import preview: look inside a bundle before creating anything ────────────
+
+
+def _markings_payload(collection_marking: Any, document_markings: Iterable[Any]) -> Dict[str, Any]:
+    """What a bundle or a collection is marked with, for a dialog to say in words.
+
+    The shape is what the previews' consumers (ImportCollectionModal.vue,
+    ExportCollectionModal.vue) read: ``collection`` (a marking with its label
+    and whether it is local only) or None, ``documents`` ({id, label,
+    local_only, count} per marking), ``local_only`` for the whole, the labels
+    of markings this server does not know (they are kept, and treated as
+    local only), and ``keyword_only`` for the collection that stays because
+    this server's embedding provider is outside the network.
+    """
+    from services import data_controls
+
+    def as_marking(value: Any) -> Optional[str]:
+        return str(value or "").strip().lower() or None
+
+    collection_marking = as_marking(collection_marking)
+    counts: Dict[str, int] = {}
+    for value in document_markings:
+        marking = as_marking(value)
+        if marking:
+            counts[marking] = counts.get(marking, 0) + 1
+    every = [m for m in [collection_marking, *counts] if m]
+
+    def label(marking: str) -> str:
+        return data_controls.label_of(marking) or marking
+
+    def entry(marking: str, extra: Dict[str, Any]) -> Dict[str, Any]:
+        return {"id": marking, "label": label(marking),
+                "local_only": data_controls.is_local_only(marking), **extra}
+
+    local_only = any(data_controls.is_local_only(m) for m in every)
+    return {
+        "collection": (entry(collection_marking, {}) if collection_marking else None),
+        "documents": [entry(m, {"count": counts[m]}) for m in sorted(counts)],
+        "local_only": local_only,
+        "unknown": sorted({label(m) for m in every
+                           if (data_controls.marking(m) or {}).get("retired")}),
+        "keyword_only": local_only and data_controls.embedding_is_external(),
+    }
 
 
 def inspect_bundle(zip_path: Path) -> Dict[str, Any]:
@@ -1355,6 +1633,13 @@ def inspect_bundle(zip_path: Path) -> Dict[str, Any]:
     return {
         "name": name,
         "description": meta.get("description") or "",
+        # The person importing is told what the bundle is marked with, the
+        # collection's marking and its sources', in the `markings` payload
+        # (and plainly here, for anything that reads one field).
+        "classification": str(meta.get("classification") or "").strip().lower() or None,
+        "sensitivity": meta.get("sensitivity") or None,
+        "markings": _markings_payload(meta.get("classification"),
+                                     [d.get("classification") for d in docs]),
         "documents": len(docs),
         "chunks": int(contents.get("chunks") or 0),
         "sources_included": int(contents.get("sources_included") or 0),
@@ -1380,6 +1665,37 @@ def _staged_dir() -> Path:
     path = _work_dir() / "staged"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def sweep_work_dir(max_age: float = _STAGED_TTL) -> None:
+    """Remove an export's or an import's leftovers from the work folder.
+
+    A snapshot folder, an unpacked bundle or a zip that was being sent when
+    the server stopped was left there for good: nothing owned it any more.
+    Called from the start-up recovery and the daily retention sweep, so an
+    entry has to be older than the grace period to go - never one a live
+    export is still building.
+    """
+    import time
+
+    cutoff = time.time() - max_age
+    try:
+        entries = list(_work_dir().iterdir())
+    except OSError:
+        return
+    for path in entries:
+        name = path.name
+        if not (name.startswith("export-") or name.startswith("import-")):
+            continue  # staged bundles have their own sweep
+        try:
+            if path.stat().st_mtime >= cutoff:
+                continue
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def sweep_staged(max_age: float = _STAGED_TTL) -> None:

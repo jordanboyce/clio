@@ -417,7 +417,9 @@ def test_export_neutralises_spreadsheet_formulas(tmp_path, monkeypatch):
     assert "ok.txt" in names
     # Neutralising must not touch empty cells: they stay empty, not "'".
     ok = next(r for r in rows if r["filename"] == "ok.txt")
-    assert ok["sensitivity"] == "" and ok["source_path"] == ""
+    assert ok["source_path"] == "" and ok["classification"] == ""
+    # Inventory exports carry the effective label, not only a per-source override.
+    assert ok["sensitivity"] == "internal"
 
 
 def test_export_validation(client):

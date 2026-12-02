@@ -375,6 +375,10 @@ def list_collections(request: Request, user_id: str = Depends(get_current_user_i
         # the field; say it anyway so the app reads one shape.
         c.setdefault("permission", "owner")
         c["model_missing"] = _own_model_missing(c)
+        from services import data_controls
+        summary = data_controls.local_only_summary(c)
+        c["local_only"] = summary["local_only"]
+        c["local_only_sources"] = summary.get("documents", 0)
     return {
         "collections": collections,
         "user_id": user_id,
@@ -405,7 +409,7 @@ def create_collection(collection_data: dict, user_id: str = Depends(get_current_
             the caller until shared.
     """
     name = collection_data.get("name")
-    if not name:
+    if not isinstance(name, str) or not name.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Collection name is required"
@@ -429,8 +433,13 @@ def create_collection(collection_data: dict, user_id: str = Depends(get_current_
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+    if collection_data.get("visibility", "private") not in ("private", "team"):
+        raise HTTPException(status_code=400, detail="visibility must be private or team")
+    model = collection_data.get("embedding_model")
+    if model is not None and (not isinstance(model, str) or not model.strip() or len(model) > 200):
+        raise HTTPException(status_code=400, detail="embedding_model must be a nonempty model name of at most 200 characters")
     collection = collection_service.create_collection(
-        name=name,
+        name=name.strip(),
         description=collection_data.get("description") or "",
         color=collection_data.get("color") or "#3b82f6",
         chunk_size=collection_data.get("chunk_size", 500),
@@ -617,7 +626,18 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
             authored_text.check_length(field, value, limit)
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    prior = collection_service.get_collection(collection_id) or {}
+    prior = collection_service.get_collection(collection_id)
+    if not prior:
+        raise HTTPException(status_code=404, detail=f"Collection '{collection_id}' not found")
+    if updates.get("name") is not None and not updates["name"].strip():
+        raise HTTPException(status_code=400, detail="Collection name is required")
+    model = updates.get("embedding_model")
+    if model is not None and (not isinstance(model, str) or not model.strip() or len(model) > 200):
+        raise HTTPException(status_code=400, detail="embedding_model must be a nonempty model name of at most 200 characters")
+    if updates.get("published") is not None and not isinstance(updates["published"], bool):
+        raise HTTPException(status_code=400, detail="published must be true or false")
+    from services import audit
+    pending_audit = []
 
     # B8: renaming a collection's model while it holds vectors would leave
     # one model's vectors under another's name until someone re-indexed. A
@@ -646,8 +666,7 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
         previous = (collection_service.get_collection(collection_id) or {}).get("sensitivity")
         if previous != sensitivity:
             from services import audit
-            audit.record("collection.sensitivity", actor=user_id, collection_id=collection_id,
-                         detail={"from": previous, "to": sensitivity})
+            pending_audit.append(("collection.sensitivity", {"from": previous, "to": sensitivity}))
 
     # A classification marking decides which machines may be given the
     # collection (services/data_controls.py). "" clears it.
@@ -655,14 +674,16 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
     if "classification" in updates and updates["classification"] is not None:
         from services import audit, data_controls
         try:
-            classification = data_controls.normalize(updates["classification"]) or ""
+            wanted = updates["classification"] or ""
+            classification = (wanted if wanted == (prior.get("classification") or "")
+                              else data_controls.normalize(wanted) or "")
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
         previous = prior.get("classification") or ""
         if previous != classification:
-            audit.record("collection.classification", actor=user_id, collection_id=collection_id,
-                         detail={"from": previous or None, "to": classification or None,
-                                 "local_only": data_controls.is_local_only(classification)})
+            pending_audit.append(("collection.classification", {
+                "from": previous or None, "to": classification or None,
+                "local_only": data_controls.is_local_only(classification)}))
         else:
             classification = None
 
@@ -699,16 +720,14 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
                 )
         if bool(collection_row.get("published")) != published:
             from services import audit
-            audit.record("collection.published", actor=user_id, collection_id=collection_id,
-                         detail={"published": published})
+            pending_audit.append(("collection.published", {"published": published}))
 
     # Labelling a collection restricted withdraws what it had already
     # released: publication now, its shares once the label is saved.
     if sensitivity == "restricted" and published is None and prior.get("published"):
         from services import audit
         published = False
-        audit.record("collection.published", actor=user_id, collection_id=collection_id,
-                     detail={"published": False, "reason": "restricted"})
+        pending_audit.append(("collection.published", {"published": False, "reason": "restricted"}))
 
     try:
         collection = collection_service.update_collection(
@@ -739,8 +758,10 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
             detail=f"Collection '{collection_id}' not found"
         )
 
+    for action, detail in pending_audit:
+        audit.record(action, actor=user_id, collection_id=collection_id, detail=detail)
+
     if sensitivity == "restricted":
-        from services import audit
         from services.sharing_service import sharing_service
 
         for share in sharing_service.revoke_all_shares(collection_id):
@@ -1287,8 +1308,9 @@ def import_collection(  # sync: unpacks the bundle in the threadpool
                 shutil.copyfileobj(file.file, out)
     except BundleError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    consumed = False
     try:
-        return load(
+        result = load(
             tmp,
             owner_id=(
                 settings.default_user_id
@@ -1298,6 +1320,8 @@ def import_collection(  # sync: unpacks the bundle in the threadpool
             name=(name or "").strip() or None,
             actor=user_id,
         )
+        consumed = True
+        return result
     except BundleError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except storage_quota.StorageLimitExceeded as e:
@@ -1305,7 +1329,9 @@ def import_collection(  # sync: unpacks the bundle in the threadpool
     except RuntimeError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     finally:
-        tmp.unlink(missing_ok=True)
+        # Keep a staged upload after a refusal so the dialog can retry it.
+        if consumed or not upload_id:
+            tmp.unlink(missing_ok=True)
 
 
 @router.delete(

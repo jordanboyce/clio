@@ -1145,6 +1145,14 @@ def list_documents_payload(
         document_ids=document_ids,
     )
     documents = []
+    # The label in force (the stricter of the document's own override and the
+    # collection's), the same key search results and read_document give: the
+    # agent file list must not show a restricted collection's file as internal
+    # merely because the file has no override of its own.
+    from services.app_database import app_db
+    from services.governance import effective_sensitivity
+
+    collection = app_db.get_collection(resolved)
     for d in rows:
         entry: dict[str, Any] = {
             "document_id": d.get("document_id"),
@@ -1155,11 +1163,12 @@ def list_documents_payload(
             "chunks": d.get("num_chunks", 0),
             "uploaded": d.get("upload_timestamp") or None,
             "source_type": d.get("source_type") or "upload",
+            "sensitivity": effective_sensitivity(collection, d.get("sensitivity")),
         }
         if d.get("source_path"):
             entry["source_path"] = d["source_path"]
-        if d.get("sensitivity"):
-            entry["sensitivity"] = d["sensitivity"]
+        if d.get("classification"):
+            entry["classification"] = d["classification"]
         documents.append(entry)
     end = max(0, int(offset)) + len(documents)
     return {

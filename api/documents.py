@@ -1686,12 +1686,13 @@ def _document_row_for_export(d: dict) -> dict:
         "uploaded": d.get("upload_timestamp") or "",
         "source_type": d.get("source_type") or "upload",
         "source_path": d.get("source_path") or "",
-        "sensitivity": d.get("sensitivity") or "",
+        "sensitivity": d.get("sensitivity_effective") or d.get("sensitivity") or "",
+        "classification": d.get("classification") or "",
     }
 
 
 _EXPORT_FIELDS = ["document_id", "filename", "file_type", "bytes", "pages", "chunks",
-                  "uploaded", "source_type", "source_path", "sensitivity"]
+                  "uploaded", "source_type", "source_path", "sensitivity", "classification"]
 _EXPORT_PAGE = 1000
 _EXPORT_MEDIA_TYPES = {
     "csv": "text/csv; charset=utf-8",
@@ -1783,6 +1784,9 @@ def export_documents(
                 limit=_EXPORT_PAGE, offset=offset, q=q, keys=keys, sort=sort)
             if not rows:
                 break
+            collection = collection_service.get_collection(collection_id)
+            rows = [{**d, "sensitivity_effective": governance.effective_sensitivity(collection, d.get("sensitivity"))}
+                    for d in rows]
             if fmt == "csv":
                 buf.seek(0); buf.truncate()
                 for d in rows:
@@ -2738,23 +2742,26 @@ def update_document_governance(document_id: str, body: DocumentGovernanceUpdate,
     get_indexer(collection_id)
     _require_write(collection_id)
     try:
-        result: dict = {"document_id": document_id}
-        if "sensitivity" in body.model_fields_set or "classification" not in body.model_fields_set:
-            result.update(governance.set_document_sensitivity(collection_id, document_id, body.sensitivity))
-        if "classification" in body.model_fields_set:
-            from services import data_controls
-
-            # Anyone who can add sources can mark one. Taking a local-only
-            # marking off releases the document to outside services, so that
-            # is the owner's call.
-            current = (get_indexer(collection_id).vector_store.metadata_store.get_document_info(document_id)
-                       or {}).get("classification")
-            wanted = data_controls.normalize(body.classification)
+        info = get_indexer(collection_id).vector_store.metadata_store.get_document_info(document_id)
+        if info is None:
+            raise KeyError(document_id)
+        fields = body.model_fields_set
+        wanted = None
+        # Validate the entire request and its authority before writing either
+        # field: a refused classification must not change sensitivity.
+        if "sensitivity" in fields:
+            governance.normalize_sensitivity(body.sensitivity, allow_none=True)
+        if "classification" in fields:
+            current = info.get("classification")
+            wanted = body.classification or None
+            if wanted != (current or None):
+                wanted = data_controls.normalize(wanted)
             if data_controls.is_local_only(current) and not data_controls.is_local_only(wanted):
                 from middleware.user_context import get_request_user
                 require_collection_access(collection_id, get_request_user(), owner=True)
-            result.update(governance.set_document_classification(collection_id, document_id, wanted))
-        return result
+        return governance.update_document_governance(
+            collection_id, document_id, **body.model_dump(exclude_unset=True),
+        )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except KeyError:

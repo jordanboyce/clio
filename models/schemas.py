@@ -147,6 +147,7 @@ class SearchResult(BaseModel):
 
     # v3.3: Sensitivity label in force for the source document
     sensitivity: Optional[str] = Field(None, description="public | internal | confidential | restricted")
+    classification: Optional[str] = Field(None, description="Data classification marking on the source")
 
     # v3.0: CSV-specific result data (for table rendering)
     csv_row_number: Optional[int] = Field(None, description="Row number for CSV results")

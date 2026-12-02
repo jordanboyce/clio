@@ -366,6 +366,18 @@ class ConfigManager:
         current_values = self.get_current_config()
 
         def _changed(key: str, value: Any) -> bool:
+            if key == "data_classifications":
+                # The catalogue is saved as JSON text and read back as a list,
+                # so their spellings never match; compare the markings
+                # themselves. Saving the panel unchanged must not name
+                # data_classifications in the audit trail as if it changed.
+                from services import data_controls
+
+                current = before.get(key, current_values.get(key))
+                try:
+                    return data_controls.clean_catalog(current) != data_controls.clean_catalog(value)
+                except (ValueError, TypeError):
+                    return True
             if key in before:
                 return str(before[key]) != str(value)
             if key in SECRET_CONFIG_FIELDS:

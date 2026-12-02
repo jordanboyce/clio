@@ -29,6 +29,7 @@ _GOVERNANCE_DOC_COLUMNS = [
     ("uploaded_by", "TEXT DEFAULT NULL"),      # verified identity that added it
     ("content_hash", "TEXT DEFAULT NULL"),     # full sha256 (blocklist key)
     ("sensitivity", "TEXT DEFAULT NULL"),      # per-document label override
+    ("sensitivity_manual", "INTEGER DEFAULT NULL"),  # a person set or cleared the label; the scan must not bring it back
     ("policy_status", "TEXT DEFAULT 'clear'"), # clear|flagged|quarantined|approved
     ("policy_flags", "TEXT DEFAULT NULL"),     # JSON scan summary
 ]
@@ -172,6 +173,7 @@ class MetadataStore:
                     uploaded_by TEXT DEFAULT NULL,
                     content_hash TEXT DEFAULT NULL,
                     sensitivity TEXT DEFAULT NULL,
+                    sensitivity_manual INTEGER DEFAULT NULL,
                     policy_status TEXT DEFAULT 'clear',
                     policy_flags TEXT DEFAULT NULL,
                     -- v3.4: bytes of the source file (per-collection storage cap)
@@ -1046,6 +1048,12 @@ class MetadataStore:
             self._migrate_to_v3_8(conn)
             migrated = True
         # Additive and nullable, so it needs no schema version of its own.
+        if "sensitivity_manual" not in self._get_table_columns(conn, "documents"):
+            # A person's decision about this document's label (set or taken
+            # off) outlives a re-index of the same bytes.
+            conn.execute("ALTER TABLE documents ADD COLUMN sensitivity_manual INTEGER DEFAULT NULL")
+            conn.commit()
+        # Additive and nullable, so it needs no schema version of its own.
         if "classification" not in self._get_table_columns(conn, "documents"):
             conn.execute("ALTER TABLE documents ADD COLUMN classification TEXT DEFAULT NULL")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_classification "
@@ -1912,7 +1920,8 @@ class MetadataStore:
             ).fetchall())
 
     def set_document_governance(self, document_id: str, *, sensitivity=..., policy_status=None,
-                                policy_flags=..., injection_review=..., classification=...):
+                                policy_flags=..., injection_review=..., classification=...,
+                                sensitivity_manual=...):
         """Update the governance columns of one document.
 
         ``sensitivity`` and ``policy_flags`` use Ellipsis as "leave alone" so
@@ -1922,6 +1931,9 @@ class MetadataStore:
         if sensitivity is not ...:
             updates.append("sensitivity = ?")
             params.append(sensitivity)
+        if sensitivity_manual is not ...:
+            updates.append("sensitivity_manual = ?")
+            params.append(1 if sensitivity_manual else None)
         if policy_status is not None:
             updates.append("policy_status = ?")
             params.append(policy_status)
@@ -1952,6 +1964,23 @@ class MetadataStore:
             self._ensure_v3_1_columns(conn)
             changed = conn.execute("UPDATE documents SET public_url = ? WHERE document_id = ?",
                                    (url or None, document_id)).rowcount
+            conn.commit()
+        return bool(changed)
+
+    def set_document_filename(self, document_id: str, filename: str) -> bool:
+        """Rename a document (its row and its chunks' rows) to ``filename``.
+
+        For the handover when a folder sync's replacement takes over the
+        stored name its previous version held. Returns False when there is
+        no such document; the caller renames the stored file to match.
+        """
+        with sqlite_connect(self.db_path) as conn:
+            self._ensure_v3_1_columns(conn)
+            changed = conn.execute("UPDATE documents SET filename = ? WHERE document_id = ?",
+                                   (filename, document_id)).rowcount
+            if changed:
+                conn.execute("UPDATE chunks SET filename = ? WHERE document_id = ?",
+                             (filename, document_id))
             conn.commit()
         return bool(changed)
 
@@ -2197,7 +2226,7 @@ class MetadataStore:
                     placeholders = ",".join("?" * len(batch))
                     rows = conn.execute(
                         f"SELECT document_id, policy_status, policy_flags, sensitivity, injection_review, "
-                        f"classification, superseded_by, superseded_at, superseded_note "
+                        f"classification, superseded_by, superseded_at, superseded_note, sensitivity_manual "
                         f"FROM documents WHERE document_id IN ({placeholders})",
                         batch,
                     ).fetchall()
@@ -2207,10 +2236,17 @@ class MetadataStore:
                 logger.warning(f"Could not read prior review decisions: {e}")
                 prior = {}
             for doc in documents:
-                old_status, old_flags, old_sensitivity, old_review, old_classification, *old_supersede = prior.get(
-                    doc["document_id"], (None,) * 8
-                )
-                if old_sensitivity:
+                row = prior.get(doc["document_id"]) or (None,) * 9
+                old_status, old_flags, old_sensitivity, old_review, old_classification = row[:5]
+                old_supersede = row[5:8]
+                old_manual = bool(row[8])
+                if old_manual:
+                    # A person set or took off this document's label: the
+                    # scan's fresh suggestion must not bring it back, not even
+                    # as None where they cleared it.
+                    doc["sensitivity"] = old_sensitivity
+                    doc["sensitivity_manual"] = 1
+                elif old_sensitivity:
                     doc["sensitivity"] = old_sensitivity
                 # A marking is about the bytes, and these are the same bytes.
                 if old_classification:
@@ -2236,9 +2272,9 @@ class MetadataStore:
                 (document_id, filename, num_pages, num_chunks, upload_timestamp,
                  source_format, extraction_method, embedding_model, chunk_size,
                  chunk_overlap, schema_version, source_path, source_type, injection_warnings,
-                 uploaded_by, content_hash, sensitivity, policy_status, policy_flags, file_size,
+                 uploaded_by, content_hash, sensitivity, sensitivity_manual, policy_status, policy_flags, file_size,
                  injection_review, superseded_by, superseded_at, superseded_note, classification)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
                 (
                     doc["document_id"],
@@ -2258,6 +2294,7 @@ class MetadataStore:
                     doc.get("uploaded_by"),
                     doc.get("content_hash"),
                     doc.get("sensitivity"),
+                    doc.get("sensitivity_manual"),
                     doc.get("policy_status") or "clear",
                     json.dumps(doc["policy_flags"]) if doc.get("policy_flags") else None,
                     doc.get("file_size"),
@@ -2487,7 +2524,8 @@ class MetadataStore:
             self._ensure_v3_1_columns(conn)
             conn.row_factory = sqlite3.Row
             rows = conn.execute(f"""
-                SELECT document_id, filename, source_path, source_type, content_hash, file_size
+                SELECT document_id, filename, source_path, source_type, content_hash, file_size,
+                       classification, sensitivity, policy_status, policy_flags
                 FROM documents
                 WHERE source_path IS NOT NULL
                   AND (source_path LIKE ? ESCAPE '\\' OR source_path LIKE ? ESCAPE '\\')
@@ -2496,6 +2534,11 @@ class MetadataStore:
         result = []
         for row in rows:
             r = dict(row)
+            if r.get("policy_flags"):
+                try:
+                    r["policy_flags"] = json.loads(r["policy_flags"])
+                except (TypeError, ValueError):
+                    r["policy_flags"] = None
             try:
                 if not Path(r["source_path"]).is_relative_to(root):
                     continue

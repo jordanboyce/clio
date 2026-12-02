@@ -80,7 +80,15 @@ def row_results(indexer, query: str, limit: int, filters: Optional[dict] = None)
         return []
 
     results = []
+    # Each row's document: its own label override and its classification
+    # marking, so a spreadsheet row in the results says how its source is
+    # marked instead of falling back to the collection's label.
+    try:
+        doc_infos = metadata_store.get_documents_info({row["document_id"] for row in rows})
+    except Exception:  # noqa: BLE001 - never fail a search over this
+        doc_infos = {}
     for row in rows:
+        doc_info = doc_infos.get(row["document_id"]) or {}
         values = {k: (v if isinstance(v, (int, float)) else str(v)) for k, v in row["values"].items()}
         snippet = " | ".join(f"{k}: {v}" for k, v in values.items() if v != "")
         fmt = row["filename"].rsplit(".", 1)[-1].lower() if "." in row["filename"] else "csv"
@@ -99,6 +107,8 @@ def row_results(indexer, query: str, limit: int, filters: Optional[dict] = None)
             csv_row_number=row["row_number"],
             csv_columns=row["columns"],
             csv_values=values,
+            sensitivity=doc_info.get("sensitivity"),
+            classification=doc_info.get("classification"),
         ))
     return results
 

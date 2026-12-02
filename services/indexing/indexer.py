@@ -430,6 +430,24 @@ class DocumentIndexer:
         never reaches the embedder or the metadata store.
         """
         status, flags, suggested = policy_decision(page_results, page_texts, filename=filename)
+        if suggested:
+            # The scan's suggestion is a floor the collection already stands
+            # on: a key found in a file of a restricted collection must not
+            # come back labelled merely "confidential" and so lower the
+            # collection's own label in every listing. Only the automatic
+            # suggestion is raised — a person's override keeps winning
+            # (governance.effective_sensitivity), and None stays None.
+            try:
+                from services.app_database import app_db
+                from services.governance import SENSITIVITY_LEVELS, collection_sensitivity
+
+                row = app_db.get_collection(collection_id) if collection_id else None
+                base = collection_sensitivity(row)
+                if suggested in SENSITIVITY_LEVELS and base in SENSITIVITY_LEVELS \
+                        and SENSITIVITY_LEVELS.index(base) > SENSITIVITY_LEVELS.index(suggested):
+                    suggested = base
+            except Exception as e:  # noqa: BLE001 - a label is advisory; never fail the ingest
+                logger.warning(f"Could not floor the scan's label to the collection's: {e}")
         record_policy_decision(status, flags, filename=filename, document_id=document_id,
                                collection_id=collection_id, actor=uploaded_by)
         if status == "rejected":

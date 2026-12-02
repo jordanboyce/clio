@@ -32,8 +32,9 @@ def service(monkeypatch):
     svc.ran = []
     done = threading.Event()
 
-    def run_local(job_id, items, collection_id, copy, uploaded_by):
+    def run_local(job_id, items, collection_id, copy, uploaded_by, source_decisions=None):
         svc.ran.append((job_id, sorted(items), collection_id))
+        setattr(svc, "source_decisions", source_decisions)
         done.set()
 
     monkeypatch.setattr(svc, "_run_local_index", run_local)
@@ -82,6 +83,16 @@ def test_a_job_that_was_running_is_interrupted_and_can_run_again(jobs_db, servic
     assert new_id != job_id
     assert service.ran == [(new_id, [paths[0]], "c1")]
     assert json.loads(app_db.get_upload_job(new_id)["rerun_spec"])["items"] == [paths[0]]
+
+
+def test_a_waiting_clone_keeps_its_source_decisions_across_restart(jobs_db, service, tmp_path):
+    job_id, paths = _local_job(service, tmp_path, "pending")
+    decisions = {"source-id": {"classification": "cui", "sensitivity": "restricted"}}
+    service._save_rerun_spec(job_id, "local", "c1", paths, "a@example.org",
+                            copy_to_library=True, source_decisions=decisions)
+    assert service.recover_orphaned_jobs()["requeued"] == 1
+    assert service.done.wait(5)
+    assert getattr(service, "source_decisions") == decisions
 
 
 def test_nothing_to_run_again_when_the_inputs_are_gone(jobs_db, service, tmp_path):

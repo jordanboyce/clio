@@ -11,7 +11,7 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 from services import authored_text
 from services.app_database import app_db
@@ -149,7 +149,13 @@ class CollectionService:
         directory; local references live wherever they were indexed from. Same
         two cases reindex_service walks, resolved here because cloning needs
         the file list and not the index.
+
+        A held source is not in the list: it answers 404 to a reader, and a
+        clone of the collection must not hand them its file, indexed fresh
+        and clear in a copy of their own (the export leaves it out the same
+        way).
         """
+        from services import governance
         from services.indexer_manager import indexer_manager
 
         documents_dir = indexer_manager.get_documents_path(collection_id)
@@ -157,6 +163,8 @@ class CollectionService:
         seen: set = set()
         indexer = indexer_manager.get_indexer(collection_id)
         for doc in indexer.vector_store.metadata_store.list_documents():
+            if governance.is_hidden(doc):
+                continue
             source_path = doc.get("source_path")
             if (doc.get("source_type") or "upload") == "local_reference" and source_path:
                 path = Path(source_path)
@@ -241,12 +249,41 @@ class CollectionService:
                 classification=source.get("classification") or None,
             )
 
-        job_id = upload_service.start_local_index(
-            file_paths=[str(p) for p in paths],
-            collection_id=clone["id"],
-            copy_to_library=True,
-            uploaded_by=owner_id,
-        )
+        # What was decided about each source travels too: its marking, its
+        # sensitivity label, its public address, what kind of source it is,
+        # and the coverage questions about them. The decisions ride the one
+        # indexing job that builds the copy (`source_decisions`), applied in
+        # its per-file finalize as each source lands, so nothing is applied
+        # after the job says it is done. A local-only marking is guarded for
+        # the length of the job by the marker data_controls holds a
+        # re-indexing collection with - the rows that carry the marking are
+        # not all there yet - and cleared as they land; a source that never
+        # lands keeps the copy closed, which is the safe side.
+        # Failing to read what was decided fails the whole clone: a copy that
+        # cannot know a source is marked local only must not be made.
+        try:
+            decisions, visible_ids = self._visible_sources(source_id)
+        except Exception:
+            self.delete_collection(clone["id"])
+            raise
+        self._clone_static_export_settings(source_id, clone["id"], visible_ids)
+        self._clone_coverage_questions(source_id, clone["id"], visible_ids)
+        if decisions:
+            self._guard_clone_local_only(clone["id"], decisions)
+
+        try:
+            job_id = upload_service.start_local_index(
+                file_paths=[str(p) for p in paths],
+                collection_id=clone["id"],
+                copy_to_library=True,
+                uploaded_by=owner_id,
+                source_decisions=decisions or None,
+            )
+        except Exception:
+            # Without its job the copy holds nothing but its settings.
+            self._clear_clone_marker(clone["id"])
+            self.delete_collection(clone["id"])
+            raise
 
         clone = app_db.get_collection(clone["id"])
         clone["job_id"] = job_id
@@ -257,6 +294,136 @@ class CollectionService:
             f"({len(paths)} sources, job {job_id}) owner={owner_id}"
         )
         return clone
+
+    def _visible_sources(self, source_id: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+        """What each servable source of a collection carries with it, and
+        which sources those are.
+
+        A source's marking, sensitivity label, public address and what kind
+        of source it is are decisions about the source, so they belong to
+        its copy. A held source is not in the answer at all: it answers 404
+        to a reader, and a clone must not hand them its file or what was
+        derived from it. Nothing here is best effort - a collection whose
+        decisions cannot be read is not one to copy.
+        """
+        from services import governance
+        from services.indexer_manager import indexer_manager
+
+        indexer = indexer_manager.get_indexer(source_id)
+        store = indexer.vector_store.metadata_store if indexer else None
+        if store is None:
+            raise RuntimeError(f"Could not open the index of collection '{source_id}'")
+        decisions: Dict[str, Dict[str, Any]] = {}
+        visible_ids: List[str] = []
+        for row in store.list_documents():
+            if governance.is_hidden(row):
+                continue
+            visible_ids.append(row["document_id"])
+            # list_documents does not read every column; the full row does.
+            doc = store.get_document_info(row["document_id"]) or row
+            keep = {field: doc.get(field) for field in
+                    ("classification", "sensitivity", "public_url") if doc.get(field)}
+            # 'upload' is what indexing writes anyway; every other kind is a
+            # decision (a pasted note, a link) the copy must keep.
+            if doc.get("source_type") not in (None, "", "upload"):
+                keep["source_type"] = doc["source_type"]
+                if doc.get("source_path"):
+                    keep["source_path"] = doc["source_path"]
+            if keep:
+                decisions[row["document_id"]] = keep
+        return decisions, visible_ids
+
+    def _guard_clone_local_only(self, clone_id: str,
+                                 decisions: Dict[str, Dict[str, Any]]) -> None:
+        """Hold the copy closed to outside services until its marked sources land.
+
+        The marker is the one data_controls holds a re-indexing collection
+        with (``reindex-local-only``): the rows that carry the marking are
+        not all there yet. It is cleared as the marked sources land
+        (``apply_source_decision``); a source that never lands keeps the
+        copy closed, which is the safe side.
+        """
+        from services import data_controls
+        from services.reindex_service import REINDEX_LOCAL_ONLY
+
+        if not any(data_controls.is_local_only(keep.get("classification"))
+                   for keep in decisions.values()):
+            return
+        marker = self.get_indexes_path(clone_id) / REINDEX_LOCAL_ONLY
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("cloned from a collection with local-only sources\n",
+                          encoding="utf-8")
+
+    def _clear_clone_marker(self, clone_id: str) -> None:
+        """Open a copy again (its job was refused, so nothing is being built)."""
+        from services.reindex_service import REINDEX_LOCAL_ONLY
+
+        (self.get_indexes_path(clone_id) / REINDEX_LOCAL_ONLY).unlink(missing_ok=True)
+
+    def _clone_static_export_settings(self, source_id: str, clone_id: str,
+                                      visible_ids: List[str]) -> None:
+        """The addresses a static export links to, and the answers written to
+        publish with it, are part of how the owner works with the collection:
+        the copy keeps them, the answers waiting for approval there as an
+        import's do.
+
+        An answer is derived from the passages it cites, so one written from
+        a source the clone leaves out (held, deleted) is not copied: it is
+        not the reader's to get, exactly as in a bundle.
+        """
+        try:
+            import sqlite3
+
+            from services.static_export import address_settings, answers, restore_address_settings
+
+            restore_address_settings(clone_id, address_settings(source_id))
+            carried = answers.carried(source_id)
+            if not carried:
+                return
+            db = self.get_indexes_path(source_id) / "metadata.db"
+            with sqlite3.connect(db) as conn:
+                marks = ",".join("?" * len(visible_ids))
+                rows = (conn.execute(f"SELECT chunk_id FROM chunks "
+                                     f"WHERE document_id IN ({marks})", visible_ids)
+                        if visible_ids else [])
+                citable = {r[0] for r in rows}
+            kept = [row for row in carried
+                    if all(str(c) in citable for c in (row.get("citations") or []))]
+            if kept:
+                answers.restore(clone_id, kept)
+        except Exception as e:  # noqa: BLE001 - never fail a clone for this
+            logger.warning(f"Could not copy the static export settings to clone '{clone_id}': {e}")
+
+    def _clone_coverage_questions(self, source_id: str, clone_id: str,
+                                  visible_ids: List[str]) -> None:
+        """The questions an owner wrote about the collection, with the sources
+        that should answer them. The sources keep their ids in the copy (a
+        document's id is the hash of its bytes), so the questions name them
+        correctly - and a question about a source the clone leaves out goes
+        with that source, as it does in a bundle."""
+        try:
+            from services.indexer_manager import indexer_manager
+            from services.metadata_store import MetadataStore
+
+            source_store = indexer_manager.get_indexer(source_id).vector_store.metadata_store
+            questions = source_store.list_coverage_questions() if source_store else []
+            present = set(visible_ids)
+            kept = []
+            for question in questions:
+                expected = question.get("expected_documents")
+                if not isinstance(expected, list):
+                    continue  # unreadable, so nothing vouches for what it names
+                if all((d or {}).get("document_id") in present for d in expected if isinstance(d, dict)):
+                    kept.append(question)
+            if not kept:
+                return
+            clone_store = MetadataStore(self.get_indexes_path(clone_id) / "metadata.db")
+            for question in kept:
+                clone_store.add_coverage_question(question["question"],
+                                                  question.get("expected_documents") or [],
+                                                  created_by=question.get("created_by"))
+        except Exception as e:  # noqa: BLE001 - never fail a clone for this
+            logger.warning(f"Could not copy the coverage questions to clone '{clone_id}': {e}")
 
     def get_all_collections(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get all collections visible to a user.
@@ -414,6 +581,13 @@ class CollectionService:
         if not app_db.delete_collection(collection_id):
             return False
 
+        # The static export's saved answers and addresses live in the app
+        # database under this collection's id (services/static_export). Gone
+        # with the collection, not keyed to an id nothing will ever use
+        # again - and not left behind by an import that failed either, which
+        # unwinds through here.
+        self._clear_collection_config(collection_id)
+
         collection_dir = self._get_collection_dir(collection_id)
         if collection_dir.exists():
             try:
@@ -435,12 +609,47 @@ class CollectionService:
 
         return True
 
+    @staticmethod
+    def _clear_collection_config(collection_id: str) -> None:
+        """Remove the app-database settings keyed to one collection's id.
+
+        Everything a deleted collection leaves in the config table is keyed
+        by its id: the static export's saved answers, addresses and change
+        baseline, and the source-change feed's memory of it. Left behind,
+        each is a row nothing will ever read again - and one that names a
+        collection that no longer exists.
+        """
+        try:
+            from services.source_changes import _key as source_changes_key
+            from services.static_export import answers
+            from services.static_export.addresses import _ADDRESS_SETTINGS
+            from services.static_export.changes import _MEMORY
+
+            for key in (answers._SETTINGS.format(collection_id),
+                        _ADDRESS_SETTINGS.format(collection_id),
+                        _MEMORY.format(collection_id),
+                        source_changes_key(collection_id)):
+                app_db.delete_config(key)
+        except Exception as e:  # noqa: BLE001 - never fail a deletion for this
+            logger.warning(f"Could not clear the settings of collection '{collection_id}': {e}")
+
     def sweep_deleted(self) -> int:
-        """Remove the folders of deleted collections that could not be removed at the time."""
+        """Remove the folders of deleted collections that could not be removed at the time.
+
+        Runs at start-up, beside the job recovery, so the work folder of a
+        crashed export or import (data/tmp, services/collection_bundle) is
+        swept here too.
+        """
         removed = 0
         for folder in self.base_dir.glob(f"{_DELETED_PREFIX}*"):
             shutil.rmtree(folder, ignore_errors=True)
             removed += 0 if folder.exists() else 1
+        try:
+            from services.collection_bundle import sweep_work_dir
+
+            sweep_work_dir()
+        except Exception as e:  # noqa: BLE001 - never a reason not to start
+            logger.warning(f"Could not sweep the bundle work folder: {e}")
         return removed
 
     def get_documents_path(self, collection_id: str) -> Path:
@@ -465,6 +674,47 @@ class CollectionService:
 
     def add_document(self, collection_id: str, document_id: str):
         app_db.add_document_to_collection(collection_id, document_id)
+
+    def apply_source_decision(self, collection_id: str, indexer: Any,
+                              document_id: str,
+                              decisions: Optional[Dict[str, Dict[str, Any]]]) -> None:
+        """Write what was decided about a source onto its copy's row, as it lands.
+
+        The local-index job calls this from its per-file finalize, inside the
+        one job that builds a copy of a collection: a source's own decisions
+        - its marking, its sensitivity label, its public address, what kind
+        of source it is - reach the copy's freshly written row before the
+        job reports itself done. The decision is spent when it is applied,
+        and once no local-only marking is left waiting to land, the marker
+        that held the copy closed for the length of the job is cleared; a
+        source that never lands keeps it closed, which is the safe side.
+        """
+        if not decisions:
+            return
+        keep = decisions.get(document_id)
+        if not keep:
+            return
+        store = indexer.vector_store.metadata_store
+        if not store.get_document_info(document_id):
+            return
+        governance_kwargs = {field: keep[field] for field in ("classification", "sensitivity")
+                             if keep.get(field)}
+        if governance_kwargs:
+            store.set_document_governance(document_id, **governance_kwargs)
+        if keep.get("public_url"):
+            store.set_document_public_url(document_id, keep["public_url"])
+        if keep.get("source_type"):
+            # A pasted note has no path (stored as NULL, as at ingest); pyright
+            # cannot see that the store takes None for a text source.
+            store.update_document_source(document_id, keep.get("source_path"),  # type: ignore[arg-type]
+                                         keep["source_type"])
+        decisions.pop(document_id, None)
+        from services import data_controls
+        from services.reindex_service import REINDEX_LOCAL_ONLY
+
+        if not any(data_controls.is_local_only(k.get("classification"))
+                   for k in decisions.values()):
+            (self.get_indexes_path(collection_id) / REINDEX_LOCAL_ONLY).unlink(missing_ok=True)
 
     def remove_document(self, collection_id: str, document_id: str):
         app_db.remove_document_from_collection(collection_id, document_id)

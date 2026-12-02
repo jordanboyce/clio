@@ -67,7 +67,12 @@ def collection_sensitivity(collection: Optional[Dict[str, Any]]) -> str:
 
 
 def effective_sensitivity(collection: Optional[Dict[str, Any]], doc_sensitivity: Optional[str]) -> str:
-    """A document's override wins; otherwise the collection's label."""
+    """A document's override wins; otherwise the collection's label.
+
+    (The scan's automatic suggestion never lowers a collection's label — that
+    floor is applied where the suggestion is applied, in
+    ``DocumentIndexer._apply_policy`` — so an override reaching here is a
+    person's decision about this document and keeps winning.)"""
     if doc_sensitivity in SENSITIVITY_LEVELS:
         return doc_sensitivity
     return collection_sensitivity(collection)
@@ -465,7 +470,10 @@ def set_document_sensitivity(
         from middleware.user_context import get_request_user
 
         actor = get_request_user()
-    store.set_document_governance(document_id, sensitivity=label)
+    # A person decided this label (setting it or taking it off): the scan's
+    # suggestion must not bring it back the next time the same bytes are
+    # indexed (``sensitivity_manual`` on the row).
+    store.set_document_governance(document_id, sensitivity=label, sensitivity_manual=1)
     audit.record("document.sensitivity", actor=actor, collection_id=collection_id,
                  document_id=document_id,
                  detail={"filename": doc_info.get("filename"),
@@ -479,17 +487,20 @@ def set_document_classification(
     """Mark one document, or clear its marking with None or "".
 
     Raises KeyError for an unknown document and ValueError for a marking this
-    deployment does not have. Cached answers go: one of them may have been
+    deployment does not have — unless the document already carries that
+    marking and the administrator has since taken it off the list, in which
+    case sending it back unchanged is accepted (it keeps holding; see
+    ``data_controls.normalize``). Cached answers go: one of them may have been
     written by a model this document may no longer reach.
     """
     from services import data_controls
     from services.indexer_manager import indexer_manager
 
-    marking_id = data_controls.normalize(classification)
     store = indexer_manager.get_indexer(collection_id).vector_store.metadata_store
     doc_info = store.get_document_info(document_id)
     if not doc_info:
         raise KeyError(document_id)
+    marking_id = data_controls.normalize(classification, current=doc_info.get("classification"))
     if actor is _UNSET:
         from middleware.user_context import get_request_user
 
@@ -502,6 +513,71 @@ def set_document_classification(
                          "from": doc_info.get("classification"), "to": marking_id})
     return {"document_id": document_id, "classification": marking_id,
             "local_only": data_controls.is_local_only(marking_id)}
+
+
+def update_document_governance(
+    collection_id: str,
+    document_id: str,
+    *,
+    sensitivity: Any = _UNSET,
+    classification: Any = _UNSET,
+    actor: Any = _UNSET,
+) -> Dict[str, Any]:
+    """Set several governance fields on one document as one change.
+
+    The body of ``PATCH /documents/{id}/governance`` names the fields it is
+    changing; a field left out is left alone, and a change is refused whole:
+    every field is validated before any is written, so one bad value cannot
+    leave the others half-applied or half-audited (the route returns 400 and
+    the row is exactly as it was). The route enforces who may call this
+    (write access, and owner access for taking a local-only marking off)
+    before it calls; this helper re-validates the values regardless.
+
+    Raises KeyError for an unknown document and ValueError for a bad value.
+    Each applied field is audited as ``set_document_sensitivity`` /
+    ``set_document_classification`` would audit it.
+    """
+    from services import data_controls
+    from services.indexer_manager import indexer_manager
+
+    store = indexer_manager.get_indexer(collection_id).vector_store.metadata_store
+    doc_info = store.get_document_info(document_id)
+    if not doc_info:
+        raise KeyError(document_id)
+    wanted_sensitivity = (normalize_sensitivity(sensitivity, allow_none=True)
+                          if sensitivity is not _UNSET else _UNSET)
+    wanted_marking = (data_controls.normalize(classification, current=doc_info.get("classification"))
+                      if classification is not _UNSET else _UNSET)
+    if actor is _UNSET:
+        from middleware.user_context import get_request_user
+
+        actor = get_request_user()
+
+    result: Dict[str, Any] = {"document_id": document_id}
+    fields: Dict[str, Any] = {}
+    if wanted_sensitivity is not _UNSET:
+        fields["sensitivity"] = wanted_sensitivity
+        fields["sensitivity_manual"] = 1
+    if wanted_marking is not _UNSET:
+        fields["classification"] = wanted_marking
+    if fields:
+        # One write for the whole change: the row is never half-updated.
+        store.set_document_governance(document_id, **fields)
+    if wanted_sensitivity is not _UNSET:
+        audit.record("document.sensitivity", actor=actor, collection_id=collection_id,
+                     document_id=document_id,
+                     detail={"filename": doc_info.get("filename"),
+                             "from": doc_info.get("sensitivity"), "to": wanted_sensitivity})
+        result["sensitivity"] = wanted_sensitivity
+    if wanted_marking is not _UNSET:
+        _invalidate_answers(collection_id)
+        audit.record("document.classification", actor=actor, collection_id=collection_id,
+                     document_id=document_id,
+                     detail={"filename": doc_info.get("filename"),
+                             "from": doc_info.get("classification"), "to": wanted_marking})
+        result["classification"] = wanted_marking
+        result["local_only"] = data_controls.is_local_only(wanted_marking)
+    return result
 
 
 def set_document_superseded(

@@ -77,7 +77,10 @@ DEFAULT_CLASSIFICATIONS: List[Dict[str, Any]] = [
 ]
 
 MAX_CLASSIFICATIONS = 24
-_ID = re.compile(r"^[a-z0-9][a-z0-9_]{0,39}$")
+# A marking id: letters or digits (any alphabet) first, then those or
+# underscores, at most 40 characters. ASCII-only was too narrow for a
+# vocabulary an administrator writes in their own alphabet.
+_ID = re.compile(r"^[^\W_][\w]{0,39}$", re.UNICODE)
 
 # Providers that are always someone else's servers. Ollama and an
 # OpenAI-compatible endpoint are judged by their address instead.
@@ -89,7 +92,8 @@ BLOCKED_CODE = "external_service_blocked"
 # ── The catalogue ─────────────────────────────────────────────────────────
 
 def _slug(label: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:40]
+    """An id from a marking's name: word characters only, any alphabet."""
+    return re.sub(r"[\W_]+", "_", label.lower()).strip("_")[:40]
 
 
 def clean_catalog(value: Any) -> List[Dict[str, Any]]:
@@ -105,17 +109,32 @@ def clean_catalog(value: Any) -> List[Dict[str, Any]]:
         raise ValueError(f"At most {MAX_CLASSIFICATIONS} markings")
     out: List[Dict[str, Any]] = []
     seen: Set[str] = set()
+    labels: Set[str] = set()
     for entry in value:
         if not isinstance(entry, dict):
             raise ValueError("Each marking needs a name")
         label = str(entry.get("label") or "").strip()
         if not label or len(label) > 60:
             raise ValueError("Each marking needs a name of at most 60 characters")
-        marking_id = str(entry.get("id") or "").strip().lower() or _slug(label)
+        # Two markings cannot share a name, whatever their case: a rename that
+        # leaves "cui" and "CUI" in the list offers one marking as two.
+        folded = label.casefold()
+        if folded in labels:
+            raise ValueError(f"Two markings are both called '{label}'")
+        labels.add(folded)
+        explicit_id = str(entry.get("id") or "").strip().lower()
+        marking_id = explicit_id or _slug(label)
         if not _ID.match(marking_id):
             raise ValueError(f"'{label}' needs a name with letters or digits in it")
-        if marking_id in seen:
+        if explicit_id and marking_id in seen:
             raise ValueError(f"Two markings are both called '{label}'")
+        # A new marking may take the name an older one gave up (its id stays
+        # with it), so a freshly coined id that collides takes the next free
+        # spelling instead of being refused.
+        base, n = marking_id, 2
+        while marking_id in seen:
+            marking_id = f"{base[:37].rstrip('_')}_{n}"
+            n += 1
         seen.add(marking_id)
         local_only = entry.get("local_only", True)
         if not isinstance(local_only, bool):
@@ -131,8 +150,15 @@ def catalog() -> List[Dict[str, Any]]:
     raw = settings.data_classifications
     if isinstance(raw, str):
         raw = raw.strip()
-    if not raw:
+    if raw is None or raw == "":
         return [dict(m) for m in DEFAULT_CLASSIFICATIONS]
+    if not raw:
+        # An empty list, not an unset setting: a saved catalogue the
+        # administrator emptied (the database stores it as JSON, which reads
+        # back as a list). Emptied means emptied — not "use the built-ins" —
+        # so every stored marking is unknown, and unknown markings are local
+        # only.
+        return []
     try:
         return clean_catalog(raw)
     except ValueError as e:
@@ -146,13 +172,18 @@ def _by_id() -> Dict[str, Dict[str, Any]]:
     return {m["id"]: m for m in catalog()}
 
 
-def normalize(value: Any) -> Optional[str]:
+def normalize(value: Any, current: Optional[str] = None) -> Optional[str]:
     """A marking id for storage. Empty means none. Raises ValueError for one
-    this deployment does not have."""
+    this deployment does not have — unless it is the marking ``current`` says
+    is already stored on this row: a marking the administrator took off the
+    list keeps holding what carries it (it is treated as local only), and
+    sending it back unchanged must not lock the owner out of editing."""
     if value is None or str(value).strip() == "":
         return None
     marking_id = str(value).strip().lower()
     if marking_id not in _by_id():
+        if current and str(current).strip().lower() == marking_id:
+            return marking_id
         offered = ", ".join(m["id"] for m in catalog()) or "none are defined"
         raise ValueError(f"Unknown classification '{marking_id}'. This server has: {offered}")
     return marking_id
@@ -277,7 +308,9 @@ def effective_classification(collection: Any, doc_classification: Optional[str])
 
 
 # Collections held local only while a job rebuilds the rows that say so.
-_kept_local: set = set()
+# Each holder (a re-index, a sync's swap) holds by its own token, so one
+# job finishing can never release a hold another still needs.
+_kept_local: Dict[str, Set[Any]] = {}
 _kept_local_lock = threading.Lock()
 
 
@@ -294,13 +327,46 @@ def keeping_local(collection_id: str, local_only: bool):
     if not local_only:
         yield
         return
-    with _kept_local_lock:
-        _kept_local.add(collection_id)
+    token = hold_local(collection_id)
     try:
         yield
     finally:
-        with _kept_local_lock:
-            _kept_local.discard(collection_id)
+        release_local(collection_id, token)
+
+
+def hold_local(collection_id: str) -> Any:
+    """Hold a collection local only until ``release_local`` — the non-context
+    form of ``keeping_local``, for holds that must outlive the call that set
+    them: a sync that removes a marked source on the request thread and
+    re-indexes it in a background job keeps the collection closed for the
+    whole swap, and the job releases it when it is done. Returns the token
+    that releases exactly this hold. A hold that is never released (a job that
+    died) leaks fail-closed until the next start."""
+    token = object()
+    with _kept_local_lock:
+        _kept_local.setdefault(collection_id, set()).add(token)
+    return token
+
+
+def release_local(collection_id: str, token: Any) -> None:
+    """Give up one hold. Releasing twice, or someone else's token, is a no-op."""
+    with _kept_local_lock:
+        held = _kept_local.get(collection_id)
+        if held is not None:
+            held.discard(token)
+            if not held:
+                _kept_local.pop(collection_id, None)
+
+
+def holds_a_local_hold(collection_id: Optional[str]) -> bool:
+    """Whether a ``hold_local`` token is currently in force (tests)."""
+    with _kept_local_lock:
+        return bool(_kept_local.get(collection_id))
+
+
+def _held_collections() -> Set[str]:
+    with _kept_local_lock:
+        return set(_kept_local)
 
 
 def holds_local_only(collection_id: Optional[str]) -> bool:
@@ -343,13 +409,18 @@ def _document_markings(collection_id: str) -> Dict[str, str]:
         return indexer.vector_store.metadata_store.classified_document_ids()
 
     import sqlite3
+    from urllib.parse import quote
 
     from services.collection_service import collection_service
 
     db_path = collection_service.get_indexes_path(collection_id) / "metadata.db"
     if not db_path.exists():
         return {}
-    conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    # Percent-escape the path: a folder with "#" (or "?", "%", a space) in its
+    # name would otherwise be cut at that character, sqlite would open (and
+    # create) another file, find no documents table, and the collection would
+    # read as unmarked — a marked collection open to outside services.
+    conn = sqlite3.connect(f"file:{quote(db_path.as_posix(), safe='/:')}?mode=ro", uri=True)
     try:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
         if "classification" not in columns:
@@ -361,14 +432,24 @@ def _document_markings(collection_id: str) -> Dict[str, str]:
         conn.close()
 
 
-def local_only_summary(collection_id: str) -> Dict[str, Any]:
-    """Why a collection is closed to outside services, for messages and the UI."""
-    row = _collection(collection_id)
+def local_only_summary(collection: Any) -> Dict[str, Any]:
+    """Why a collection is closed to outside services, for messages and the UI.
+
+    Takes a collection row or an id; a row is used as given, with no second
+    ``get_collection`` round trip — a listing that already holds the row
+    passes it straight in.
+    """
+    row = _collection(collection)
+    cid = (row or {}).get("id") or (collection if isinstance(collection, str) else None)
     own = collection_classification(row)
     if is_local_only(own):
         return {"local_only": True, "classification": own, "documents": 0}
+    if cid and holds_a_local_hold(cid):
+        # A swap is in flight (hold_local): the rows that say why are being
+        # rebuilt, so the summary must not read as open while they are gone.
+        return {"local_only": True, "classification": None, "documents": 0}
     try:
-        marked = [m for m in _document_markings(collection_id).values() if is_local_only(m)]
+        marked = [m for m in _document_markings(cid).values() if is_local_only(m)]
     except Exception:  # noqa: BLE001
         return {"local_only": True, "classification": None, "documents": 0}
     return {"local_only": bool(marked), "classification": marked[0] if marked else None, "documents": len(marked)}
@@ -455,7 +536,7 @@ REMEDY = ("Use a model on your own network (local Ollama, or an OpenAI-compatibl
 
 def blocked_message(collection: Any, service: str) -> str:
     row = _collection(collection) or {}
-    why = local_only_summary(row.get("id")) if row.get("id") else {"documents": 0, "classification": None}
+    why = local_only_summary(row) if row.get("id") else {"documents": 0, "classification": None}
     name = label_of(why.get("classification")) or "local only"
     if why.get("documents"):
         n = why["documents"]

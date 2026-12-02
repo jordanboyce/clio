@@ -6,11 +6,14 @@ import these from one place instead of one importing from the other.
 """
 
 import logging
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
 from config import settings
-from services.sqlite_utils import sqlite_connect
+# Metadata summaries are reads, not store initialization: opening them must
+# not negotiate WAL mode or keep the file locked until garbage collection.
+from sqlite3 import connect as sqlite_connect
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,7 @@ def _get_document_count_from_metadata(collection_id: str, data_dir: Path = None)
         return 0
 
     try:
-        with sqlite_connect(metadata_db_path) as conn:
+        with closing(sqlite_connect(metadata_db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             try:
                 # documents table is authoritative: counts zero-chunk docs
                 # (CSV/XLSX live in the structured store) and avoids a
@@ -64,7 +67,7 @@ def _get_storage_bytes_from_metadata(collection_id: str, data_dir: Path = None) 
     if not metadata_db_path.exists():
         return 0
     try:
-        with sqlite_connect(metadata_db_path) as conn:
+        with closing(sqlite_connect(metadata_db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             try:
                 row = conn.execute("SELECT COALESCE(SUM(file_size), 0) FROM documents").fetchone()
             except sqlite3.OperationalError:
