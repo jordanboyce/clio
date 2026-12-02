@@ -28,6 +28,7 @@ export const RIBBON_ITEMS = [
   { id: 'cite', label: 'Cite & check', tab: 'research', view: 'write', group: 'work', hidden: true },
   { id: 'generate', label: 'Reports', tab: 'generate', group: 'work', hidden: true },
   { id: 'expertise', label: 'Saved instructions', tab: 'expertise', group: 'work', hidden: true },
+  { id: 'tasks', label: 'Tasks & skills', tab: 'tasks', group: 'work', hidden: true },
   { id: 'mcp', label: 'Connect', tab: 'mcp', group: 'share' },
   { id: 'collections', label: 'Collections', tab: 'collections', group: 'share', hidden: true },
   { id: 'admin', label: 'Administration', tab: 'admin', adminOnly: true, group: 'share', hidden: true },
@@ -41,7 +42,7 @@ export const RIBBON_ITEMS = [
 // The app's tabs by their internal id. The Library tab's id is `research`
 // (saved as the last open tab, and in old links); `library` is its name
 // since R9 and is accepted wherever a tab is named, such as ?tab=library.
-export const TABS = ['chat', 'search', 'generate', 'research', 'expertise', 'mcp', 'admin', 'settings', 'collections']
+export const TABS = ['chat', 'search', 'generate', 'research', 'expertise', 'tasks', 'mcp', 'admin', 'settings', 'collections']
 // The words people see, as used in URLs (#/find, ?tab=connect), as well as
 // the Library's name since R9.
 const TAB_ALIASES = { library: 'research', ask: 'chat', find: 'search', connect: 'mcp', reports: 'generate' }

@@ -268,6 +268,7 @@ class CollectionService:
             raise
         self._clone_static_export_settings(source_id, clone["id"], visible_ids)
         self._clone_coverage_questions(source_id, clone["id"], visible_ids)
+        self._clone_tasks_and_skills(source_id, clone["id"], visible_ids)
         if decisions:
             self._guard_clone_local_only(clone["id"], decisions)
 
@@ -424,6 +425,42 @@ class CollectionService:
                                                   created_by=question.get("created_by"))
         except Exception as e:  # noqa: BLE001 - never fail a clone for this
             logger.warning(f"Could not copy the coverage questions to clone '{clone_id}': {e}")
+
+    def _clone_tasks_and_skills(self, source_id: str, clone_id: str,
+                                 visible_ids: List[str]) -> None:
+        """What this collection is for comes with the copy: every task and
+        skill whose cited documents are all visible, their skill links kept
+        whole. A task whose governing document was held or deleted stays
+        behind, exactly as in a bundle."""
+        try:
+            from services.indexer_manager import indexer_manager
+            from services.metadata_store import MetadataStore
+
+            source_store = indexer_manager.get_indexer(source_id).vector_store.metadata_store
+            if source_store is None:
+                return
+            present = set(visible_ids)
+            kept_skills = {s["id"]: s for s in source_store.list_skills()
+                           if all(d.get("document_id") in present for d in s["documents"])}
+            tasks = [t for t in source_store.list_tasks()
+                     if all(d.get("document_id") in present for d in t["documents"])]
+            if not kept_skills and not tasks:
+                return
+            clone_store = MetadataStore(self.get_indexes_path(clone_id) / "metadata.db")
+            for skill in kept_skills.values():
+                clone_store.add_skill(skill["name"], skill["description"],
+                                      skill["documents"], created_by=skill.get("created_by"))
+            remap: Dict[int, int] = {}
+            for clone_skill in clone_store.list_skills():
+                for old_id, skill in kept_skills.items():
+                    if skill["name"] == clone_skill["name"] and old_id not in remap:
+                        remap[old_id] = clone_skill["id"]
+            for task in tasks:
+                skills = [remap[i] for i in task["skill_ids"] if i in remap]
+                clone_store.add_task(task["name"], task["description"], task["documents"],
+                                     skills, created_by=task.get("created_by"))
+        except Exception as e:  # noqa: BLE001 - never fail a clone for this
+            logger.warning(f"Could not copy the tasks and skills to clone '{clone_id}': {e}")
 
     def get_all_collections(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get all collections visible to a user.

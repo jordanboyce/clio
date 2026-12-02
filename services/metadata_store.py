@@ -154,6 +154,35 @@ class MetadataStore:
                 )
             """)
 
+            # What this collection is for: the tasks its material supports
+            # and the skills those tasks draw on, each citing the documents
+            # that govern it (api/tasks.py). Same additive, self-healing
+            # shape as the coverage tables: a backup or collection bundle
+            # carries them with the rest of the collection's metadata, and
+            # the bundle sweep vouches their citations (a task naming a
+            # document the bundle leaves out is not carried).
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    documents TEXT NOT NULL DEFAULT '[]',
+                    skill_ids TEXT NOT NULL DEFAULT '[]',
+                    created_by TEXT DEFAULT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS skills (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    documents TEXT NOT NULL DEFAULT '[]',
+                    created_by TEXT DEFAULT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS documents (
                     document_id TEXT PRIMARY KEY,
@@ -994,6 +1023,165 @@ class MetadataStore:
     def delete_coverage_question(self, question_id: int) -> bool:
         with sqlite_connect(self.db_path) as conn:
             cur = conn.execute("DELETE FROM coverage_questions WHERE id = ?", (int(question_id),))
+            conn.commit()
+            return cur.rowcount > 0
+
+    # ── Tasks and skills (api/tasks.py) ────────────────────────────────────
+    #
+    # A task cites the documents that govern it; a skill the documents that
+    # teach it. ``documents`` is a JSON snapshot of
+    # ``[{"document_id", "filename"}, ...]`` like a coverage question's, so a
+    # row stays readable after its document is deleted.
+
+    @staticmethod
+    def _task_skill_row(row) -> Dict[str, Any]:
+        def load(text, fallback):
+            try:
+                value = json.loads(text)
+            except (TypeError, ValueError):
+                return fallback
+            return value if isinstance(value, list) else fallback
+
+        return {"id": row[0], "name": row[1], "description": row[2],
+                "documents": load(row[3], []), "created_by": row[4], "created_at": row[5]}
+
+    def add_skill(self, name: str, description: str, documents: List[Dict[str, str]],
+                  created_by: Optional[str] = None) -> int:
+        from datetime import datetime, timezone
+
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute(
+                "INSERT INTO skills (name, description, documents, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (name, description, json.dumps(documents), created_by,
+                 datetime.now(timezone.utc).isoformat()))
+            conn.commit()
+            return int(cur.lastrowid)
+
+    def list_skills(self) -> List[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT id, name, description, documents, created_by, created_at "
+                "FROM skills ORDER BY name COLLATE NOCASE, id").fetchall()
+        return [self._task_skill_row(row) for row in rows]
+
+    def update_skill(self, skill_id: int, name: Optional[str] = None,
+                     description: Optional[str] = None,
+                     documents: Optional[List[Dict[str, str]]] = None) -> bool:
+        sets, args = [], []
+        if name is not None:
+            sets.append("name = ?"); args.append(name)
+        if description is not None:
+            sets.append("description = ?"); args.append(description)
+        if documents is not None:
+            sets.append("documents = ?"); args.append(json.dumps(documents))
+        if not sets:
+            return self.get_skill(int(skill_id)) is not None
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute(f"UPDATE skills SET {', '.join(sets)} WHERE id = ?",
+                               (*args, int(skill_id)))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def get_skill(self, skill_id: int) -> Optional[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT id, name, description, documents, created_by, created_at "
+                "FROM skills WHERE id = ?", (int(skill_id),)).fetchone()
+        return self._task_skill_row(row) if row else None
+
+    def delete_skill(self, skill_id: int) -> bool:
+        """Remove a skill, and its id from every task that drew on it."""
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute("DELETE FROM skills WHERE id = ?", (int(skill_id),))
+            if cur.rowcount == 0:
+                conn.commit()
+                return False
+            for tid, ids in conn.execute("SELECT id, skill_ids FROM tasks").fetchall():
+                try:
+                    loaded = json.loads(ids)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(loaded, list):
+                    continue
+                kept = []
+                for value in loaded:
+                    try:
+                        kept_id = int(value)
+                    except (TypeError, ValueError):
+                        continue
+                    if kept_id != int(skill_id):
+                        kept.append(kept_id)
+                conn.execute("UPDATE tasks SET skill_ids = ? WHERE id = ?",
+                             (json.dumps(kept), tid))
+            conn.commit()
+            return True
+
+    def add_task(self, name: str, description: str, documents: List[Dict[str, str]],
+                 skill_ids: List[int], created_by: Optional[str] = None) -> int:
+        from datetime import datetime, timezone
+
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute(
+                "INSERT INTO tasks (name, description, documents, skill_ids, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (name, description, json.dumps(documents), json.dumps(skill_ids), created_by,
+                 datetime.now(timezone.utc).isoformat()))
+            conn.commit()
+            return int(cur.lastrowid)
+
+    def list_tasks(self) -> List[Dict[str, Any]]:
+        with sqlite_connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT id, name, description, documents, skill_ids, created_by, created_at "
+                "FROM tasks ORDER BY name COLLATE NOCASE, id").fetchall()
+        out = []
+        for tid, name, description, documents, skill_ids, created_by, created_at in rows:
+            skills: List[int] = []
+            try:
+                loaded = json.loads(skill_ids)
+            except (TypeError, ValueError):
+                loaded = None
+            if isinstance(loaded, list):
+                for value in loaded:
+                    try:
+                        skills.append(int(value))
+                    except (TypeError, ValueError):
+                        continue
+            try:
+                docs = json.loads(documents)
+            except (TypeError, ValueError):
+                docs = []
+            out.append({"id": tid, "name": name, "description": description,
+                        "documents": docs if isinstance(docs, list) else [],
+                        "skill_ids": skills,
+                        "created_by": created_by, "created_at": created_at})
+        return out
+
+    def update_task(self, task_id: int, name: Optional[str] = None,
+                    description: Optional[str] = None,
+                    documents: Optional[List[Dict[str, str]]] = None,
+                    skill_ids: Optional[List[int]] = None) -> bool:
+        sets, args = [], []
+        if name is not None:
+            sets.append("name = ?"); args.append(name)
+        if description is not None:
+            sets.append("description = ?"); args.append(description)
+        if documents is not None:
+            sets.append("documents = ?"); args.append(json.dumps(documents))
+        if skill_ids is not None:
+            sets.append("skill_ids = ?"); args.append(json.dumps(skill_ids))
+        if not sets:
+            return any(t["id"] == int(task_id) for t in self.list_tasks())
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?",
+                               (*args, int(task_id)))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def delete_task(self, task_id: int) -> bool:
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute("DELETE FROM tasks WHERE id = ?", (int(task_id),))
             conn.commit()
             return cur.rowcount > 0
 

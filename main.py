@@ -45,6 +45,7 @@ from api import (
     search,
     sharing,
     system,
+    tasks,
 )
 
 log_format.configure(settings.log_format, settings.log_level)
@@ -971,7 +972,7 @@ async def _call_with_user_context(request, call_next):
         reset_request_groups(groups_token)
         reset_request_identity(identity_token)
 
-for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, bootstrap):
+for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, tasks, bootstrap):
     app.include_router(module.router)
 
 

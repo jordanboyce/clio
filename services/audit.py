@@ -74,6 +74,12 @@ ACTIONS: List[str] = [
     "coverage.run",             # retrieval coverage report started
     "coverage.question_add",    # owner question added to the coverage report
     "coverage.question_delete",
+    "task.create",               # a task added to a collection (documents/skill counts)
+    "task.update",
+    "task.delete",
+    "skill.create",             # a skill added to a collection (document count)
+    "skill.update",
+    "skill.delete",
     "share.create",
     "share.accept",
     "share.revoke",

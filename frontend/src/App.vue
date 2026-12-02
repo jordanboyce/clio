@@ -132,7 +132,7 @@
             </button>
           </li>
           <template v-if="providerPill.configured.length > 0">
-            <li class="menu-title pt-2"><span class="text-xs">Default AI provider</span></li>
+            <li class="menu-title pt-2"><span class="text-xs">{{ aiText('Default AI provider') }}</span></li>
             <li v-for="pid in providerPill.configured" :key="'m-' + pid">
               <button class="flex items-center gap-2" :class="{ 'active': pid === providerPill.id }" @click="setGlobalProvider(pid)">
                 <Check v-if="pid === providerPill.id" :size="12" class="flex-shrink-0" aria-hidden="true" />
@@ -628,6 +628,7 @@
             <ArtifactsTab v-if="activeTab === 'generate'" />
             <ResearchTab v-if="activeTab === 'research'" />
             <ExpertiseLibrary v-if="activeTab === 'expertise'" />
+            <TasksSkills v-if="activeTab === 'tasks'" />
             <MCPTab v-if="activeTab === 'mcp'" />
             <AdminTab v-if="activeTab === 'admin'" />
             <SettingsTab v-if="activeTab === 'settings'" :section-request="settingsSectionRequest" @data-cleared="handleDataCleared" @stats-updated="statsStore.fetchStats" @switch-tab="switchTab" @chat-tab-toggled="onChatTabToggled" @clone-collection="collectionStore.currentCollection && startClone(collectionStore.currentCollection)" />
@@ -745,7 +746,7 @@
       <span
         v-if="statsStore.offline"
         class="hidden sm:flex items-center gap-1 text-base-content/60"
-        title="Offline mode: cloud AI disabled — no external connections beyond your configured endpoints"
+        :title="aiText('Offline mode: cloud AI disabled — no external connections beyond your configured endpoints')"
       >
         <ShieldCheck :size="11" aria-hidden="true" />
         Air-gapped
@@ -1071,7 +1072,7 @@
             <span class="min-w-0">
               <span class="label-text font-medium">Share with everyone, read-only</span>
               <span class="block text-xs opacity-70 mt-1">
-                Anyone signed in can search it, ask about it and reach it from their AI tools.
+                {{ aiText('Anyone signed in can search it, ask about it and reach it from their AI tools.') }}
                 Only you can add sources, change its settings or re-index it.
               </span>
               <span v-if="editCollectionSensitivity === 'restricted'" class="block text-xs text-warning mt-1">
@@ -1418,8 +1419,9 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
+import { aiText } from './utils/terminology'
 import { useOverlayFocus } from './composables/useOverlayFocus'
-import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, CheckCircle, XCircle, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Sparkles, Quote } from 'lucide-vue-next'
+import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, CheckCircle, XCircle, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Sparkles, Quote, ListChecks } from 'lucide-vue-next'
 import CommandPalette from './components/CommandPalette.vue'
 import { clearThisBrowser } from './utils/storageScope'
 import EmbeddingMismatchNotice from './components/EmbeddingMismatchNotice.vue'
@@ -1470,6 +1472,7 @@ const SettingsTab = lazyView(() => import('./components/SettingsTab.vue'), { nam
 const MCPTab = lazyView(() => import('./components/MCPTab.vue'), { name: 'Connect' })
 const ShareModal = lazyView(() => import('./components/ShareModal.vue'))
 const ExpertiseLibrary = lazyView(() => import('./components/ExpertiseLibrary.vue'), { name: 'Saved instructions' })
+const TasksSkills = lazyView(() => import('./components/TasksSkills.vue'), { name: 'Tasks & skills' })
 const WelcomeOnboarding = lazyView(() => import('./components/WelcomeOnboarding.vue'))
 const AdminTab = lazyView(() => import('./components/AdminTab.vue'), { name: 'Administration' })
 const AcceptableUseModal = lazyView(() => import('./components/AcceptableUseModal.vue'))
@@ -2035,7 +2038,7 @@ const handleOnboardingComplete = () => {
   if (statsStore.documents === 0) {
     sourcesSidebarOpen.value = true
     ui.highlightAddSources = true
-    ui.notify('AI connected. Next: add your first sources in the left panel.', 'success', { duration: 8000 })
+    ui.notify(aiText('AI connected. Next: add your first sources in the left panel.'), 'success', { duration: 8000 })
   }
 }
 
@@ -2332,6 +2335,7 @@ const paletteCommands = computed(() => {
   if (!isCompact.value) add('Layout', 'Customize the ribbon', SlidersHorizontal, () => { showRibbonCustomize.value = true }, { keywords: 'sidebar icons toolbar hide reorder' })
   add('Go to', 'Reports', FileText, () => switchTab('generate'), { keywords: 'generate briefing summary' })
   add('Go to', 'Saved instructions', BookOpen, () => switchTab('expertise'), { keywords: 'expertise packs' })
+  add('Go to', 'Tasks & skills', ListChecks, () => switchTab('tasks'), { keywords: 'tasks skills what the collection is for' })
   if (userStore.adminConsole) add('Go to', 'Administration', Gauge, () => switchTab('admin'), { keywords: 'admin audit access' })
   add('Go to', 'Collections', Layers, () => switchTab('collections'), { keys: ['G', 'O'], keywords: 'overview all' })
   add('Go to', 'Settings', Settings, () => switchTab('settings'), { keys: ['G', 'S'], keywords: 'preferences provider model theme' })
@@ -2461,8 +2465,8 @@ const editClassificationOptions = computed(() => {
 // all the same, because sources in it are marked local only.
 const localOnlySourcesTitle = (collection) => {
   const n = collection.local_only_sources || 0
-  return `${n === 1 ? 'A source' : `${n} sources`} in this collection ${n === 1 ? 'is' : 'are'} marked local only, `
-    + 'so the whole collection stays on this server: no outside AI model, agent or app is given it.'
+  return aiText(`${n === 1 ? 'A source' : `${n} sources`} in this collection ${n === 1 ? 'is' : 'are'} marked local only, `
+    + 'so the whole collection stays on this server: no outside AI model, agent or app is given it.')
 }
 
 const editingStored = () => collectionStore.collections.find(c => c.id === editingCollectionId.value)

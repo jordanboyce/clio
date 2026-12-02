@@ -59,7 +59,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { MessageSquare, Search, Plug, Ellipsis, FileText, BookOpen, Gauge, StickyNote, LibraryBig } from 'lucide-vue-next'
+import { MessageSquare, Search, Plug, Ellipsis, FileText, BookOpen, Gauge, StickyNote, LibraryBig, ListChecks } from 'lucide-vue-next'
 
 const props = defineProps({
   activeTab: { type: String, required: true },
@@ -89,6 +89,7 @@ const secondaryTabs = computed(() => [
   { id: 'research', label: 'Library', icon: LibraryBig },
   { id: 'generate', label: 'Reports', icon: FileText },
   { id: 'expertise', label: 'Saved instructions', icon: BookOpen },
+  { id: 'tasks', label: 'Tasks & skills', icon: ListChecks },
   ...(props.adminConsole ? [{ id: 'admin', label: 'Administration', icon: Gauge }] : []),
 ])
 const secondaryActive = computed(() => secondaryTabs.value.some(tab => tab.id === props.activeTab))

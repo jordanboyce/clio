@@ -150,6 +150,29 @@ def _sweep_derived(conn: sqlite3.Connection, stripped: bool) -> None:
         reports = conn.execute("SELECT report FROM coverage_report").fetchall()
         if stripped or any(unvouched(r[0]) for r in reports):
             conn.execute("DELETE FROM coverage_report")
+    # Tasks and skills cite the documents that govern or teach them, so one
+    # whose documents are not all coming along stays behind — a task without
+    # its governing procedure is not the reader's to get.
+    for table in ("tasks", "skills"):
+        if table not in have:
+            continue
+        rows = conn.execute(f"SELECT id, documents FROM {table}").fetchall()
+        conn.executemany(f"DELETE FROM {table} WHERE id = ?",
+                         [(row_id,) for row_id, documents in rows if unvouched(documents)])
+    if "tasks" in have and "skills" in have:
+        # A skill swept above leaves a task pointing at nothing.
+        skill_ids = {r[0] for r in conn.execute("SELECT id FROM skills")}
+        for tid, ids in conn.execute("SELECT id, skill_ids FROM tasks").fetchall():
+            try:
+                loaded = json.loads(ids)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(loaded, list):
+                continue
+            kept = [s for s in loaded if s in skill_ids]
+            if kept != loaded:
+                conn.execute("UPDATE tasks SET skill_ids = ? WHERE id = ?",
+                             (json.dumps(kept), tid))
 
 
 def _strip_documents(db_path: Path, document_ids: Iterable[str]) -> List[int]:
