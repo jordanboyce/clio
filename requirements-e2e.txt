@@ -1,0 +1,4 @@
+# Browser tests (e2e/): a real Clio, its built frontend, a real browser.
+# The browser itself: the installed Edge or Chrome, or
+#   python -m playwright install chromium
+playwright>=1.50,<2

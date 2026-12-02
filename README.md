@@ -908,6 +908,7 @@ python -m pytest                              # backend tests
 cd frontend && npm install && npm run dev     # http://localhost:5173, proxies to the backend on :8473
 cd frontend && npm test && npm run lint       # frontend tests and lint
 cd frontend && npm run build                  # production build into frontend/dist (served by FastAPI)
+pip install -r requirements-e2e.txt && python -m pytest e2e   # browser tests against the built app
 ```
 
 The backend is FastAPI on Python 3.12 or newer; the frontend is Vue 3 +
@@ -934,6 +935,7 @@ clio/
 ├── skills/clio-deploy/  Agent skill for installing Clio behind a corporate firewall
 ├── scripts/             Setup, backup, preflight, image packaging, load and retrieval benchmarks
 ├── tests/               Backend test suite (pytest)
+├── e2e/                 Browser tests: a real server, the built frontend, test collections
 ├── docs/                Deployment, architecture, identity, on-prem, air-gap, Library guides
 ├── Dockerfile           Multi-stage image: frontend build, dependencies, slim runtime
 └── docker-compose*.yml  Standard, on-prem and hardened deployments
