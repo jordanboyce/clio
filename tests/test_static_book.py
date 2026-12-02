@@ -49,3 +49,22 @@ def test_one_page_holds_every_source_and_the_epub_is_well_formed(handbook, tmp_p
         assert any(_flat(LONG) in _flat(b) for b in bodies)
     again, _ = se.write_export(cid, tmp_path / "again", confirm_public=True, include="book")
     assert (tmp_path / "again" / entry["epub"]).read_bytes()[:200] == raw[:200]
+
+
+def test_untrusted_source_timestamps_cannot_break_epub_metadata(site, tmp_path):
+    import sqlite3
+    from services.collection_service import collection_service
+
+    cid, _ = _public(site)
+    conn = sqlite3.connect(collection_service.get_indexes_path(cid) / "metadata.db")
+    try:
+        conn.execute("UPDATE documents SET upload_timestamp = ?", ('</meta><evil/>',))
+        conn.commit()
+    finally:
+        conn.close()
+    manifest, _ = se.write_export(cid, tmp_path / "safe", confirm_public=True, include="book")
+    raw = (tmp_path / "safe" / manifest["additions"]["book"]["epub"]).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        opf = zf.read("OEBPS/content.opf")
+        ET.fromstring(opf)
+        assert b"<evil" not in opf

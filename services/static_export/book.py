@@ -75,7 +75,18 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
 def epub(ctx: ExportContext, name: str, grouped, limits, several) -> bytes:
     language = "en"
     book_id = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, 'clio:' + ctx.collection_id)}"
-    modified = (ctx.manifest.get("exported_at") or "2026-01-01T00:00:00")[:19] + "Z"
+    # Export time is not a content change. Stable metadata keeps the EPUB
+    # checksum stable when the same sources are exported again.
+    from datetime import datetime, timezone
+
+    stamps = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+    for doc in ctx.survey["documents"]:
+        try:
+            stamp = datetime.fromisoformat(doc.get("upload_timestamp") or "")
+            stamps.append(stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp)
+        except (TypeError, ValueError):
+            continue  # imported metadata is untrusted, even a source's date
+    modified = max(stamps).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     chapters = []
     for i, doc in enumerate(ctx.documents, start=1):
         passages = grouped.get(doc["id"], [])

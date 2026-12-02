@@ -17,10 +17,22 @@ def _library_titles(collection_id: str, document_ids: List[str]) -> Dict[str, st
     from services.research import library
     from services.research.store import ResearchStore
 
+    if not document_ids:
+        return {}
     try:
-        # The store itself, not an indexer: the export never opens one.
-        store = ResearchStore(collection_service.get_indexes_path(collection_id) / "metadata.db")
-        papers = store.get_papers(document_ids)
+        # Titles are optional read-only metadata. Do not initialize research
+        # tables or leave connections keeping this collection locked on Windows.
+        from services.static_export.gate import _open
+        conn = _open(collection_service.get_indexes_path(collection_id) / "metadata.db")
+        try:
+            papers = {}
+            for start in range(0, len(document_ids), 500):
+                batch = document_ids[start:start + 500]
+                marks = ",".join("?" for _ in batch)
+                for row in conn.execute(f"SELECT * FROM research_papers WHERE document_id IN ({marks})", batch):
+                    papers[row["document_id"]] = ResearchStore._paper_row(row)
+        finally:
+            conn.close()
     except Exception as e:  # noqa: BLE001 - a nicer title, never a reason to fail
         logger.info(f"Static export: no Library titles for {collection_id}: {e}")
         return {}

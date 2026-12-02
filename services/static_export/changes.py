@@ -47,7 +47,29 @@ def summary(manifest: Dict[str, Any], superseded: Dict[str, Optional[str]]) -> D
 def remember(collection_id: str, manifest: Dict[str, Any], superseded: Dict[str, Optional[str]]) -> None:
     from services.app_database import app_db
 
-    app_db.set_config(_MEMORY.format(collection_id), summary(manifest, superseded))
+    saved = summary(manifest, superseded)
+    if "changes" not in (manifest.get("additions") or {}):
+        previous = remembered(collection_id)
+        # A download without the changes page still advances the baseline,
+        # but must not erase the history gathered by earlier downloads.
+        if previous:
+            exported = {d["id"] for d in manifest.get("documents", [])}
+            from services.static_export.gate import _open
+            from services.collection_service import collection_service
+
+            conn = _open(collection_service.get_indexes_path(collection_id) / "metadata.db")
+            try:
+                hidden = {r[0] for r in conn.execute("SELECT document_id FROM documents")} - exported
+            finally:
+                conn.close()
+            previous = {**previous,
+                        "documents": [d for d in previous.get("documents", []) if d.get("id") not in hidden],
+                        "history": [e for e in previous.get("history", [])
+                                    if not ({e.get("id"), e.get("was"), e.get("by")} & hidden)]}
+            when = (manifest.get("exported_at") or "")[:19] + "Z"
+            saved["history"] = (compare(previous, manifest.get("documents", []), superseded, when)
+                                + previous["history"])[:HISTORY]
+    app_db.set_config(_MEMORY.format(collection_id), saved)
 
 
 def remembered(collection_id: str) -> Optional[Dict[str, Any]]:

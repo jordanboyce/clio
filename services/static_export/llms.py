@@ -66,8 +66,12 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
     ctx.put_root(ROOT_FILE, "\n".join(lines) + "\n")
 
     full = [f"# {markdown.escape(collection.get('name') or 'Sources')}", ""]
+    grouped = reader.by_document(ctx.passages)
+    limits = {d["document_id"]: reader.overlap_limit(d.get("chunk_overlap")) for d in ctx.survey["documents"]}
     for doc in ctx.documents:
-        page = (ctx.data_dir / pages[doc["id"]]).read_text(encoding="utf-8")
+        # The same pure renderer as the Markdown addition, without reopening
+        # hundreds of files we just wrote (slow on scanned Windows volumes).
+        page = markdown._source(doc, grouped.get(doc["id"], []), limits.get(doc["id"], 208))
         body = page.split("\n---\n", 1)[1].lstrip("\n") if page.startswith("---\n") else page
         link = (doc.get("link") or {}).get("url")
         full += [f"## {markdown.escape(doc.get('title') or doc.get('name'))}", "",

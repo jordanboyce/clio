@@ -20,7 +20,7 @@ from services.static_export.common import (
 
 def _open(db_path: Path) -> sqlite3.Connection:
     """Read only, and one transaction: every query sees the same collection."""
-    conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     conn.execute("BEGIN")
     return conn
@@ -132,6 +132,30 @@ def preview(collection_id: str, passages_per_file: int = DEFAULT_PASSAGES_PER_FI
 
     survey = _survey(collection_id)
     try:
+        # Preview uses the same readiness gate as the download: a recorded
+        # browser model alone does not mean all passages have vectors.
+        if survey["browser"] and not survey["blockers"]:
+            import faiss
+            from services.indexer_manager import indexer_manager
+
+            try:
+                cached = indexer_manager._indexers.get(collection_id)
+                if cached is not None:
+                    cached.vector_store.save()
+                index = faiss.read_index(str(survey["indexes_dir"] / "faiss.index"))
+                if not isinstance(index, faiss.IndexIDMap2):
+                    raise ValueError("The index uses an older layout; open the collection in Clio first.")
+                dimension = int(survey["info"].get("dimension") or 0)
+                if dimension and index.d != dimension:
+                    raise ValueError("The recorded model does not match the index dimension. Re-index the collection.")
+                present = set(map(int, faiss.vector_to_array(index.id_map)))
+                kept_ids = {d["document_id"] for d in survey["documents"]}
+                missing = sum(1 for row in survey["conn"].execute("SELECT id, document_id FROM chunks")
+                              if row[1] in kept_ids and row[0] not in present)
+                if missing:
+                    raise ValueError(f"{missing} passages have no vector yet. Open the collection in Clio so it can finish embedding, then export.")
+            except Exception as exc:
+                survey["blockers"].append({"code": "vectors", "message": str(exc)})
         # Each addition's size, worked out while the collection is open.
         extras = additions.offers(collection_id, survey)
     finally:

@@ -193,7 +193,12 @@ def document_link(doc: Dict[str, Any], files_base_url: Optional[str],
     if own:
         url, came_from = own, "own"
     elif doc.get("source_type") == "url" and str(doc.get("source_path") or "").lower().startswith(("http://", "https://")):
-        url, came_from = doc["source_path"], "link"
+        try:
+            url = clean_public_url(doc["source_path"])
+            came_from = "link" if url else None
+        except StaticExportError:
+            # A fetched URL may carry credentials; never publish them.
+            return None
     else:
         repo = _repository_link(doc, repositories)
         if repo:

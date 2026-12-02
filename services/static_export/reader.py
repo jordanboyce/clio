@@ -98,11 +98,29 @@ def page_names(documents: List[Dict[str, Any]]) -> Dict[str, str]:
     taken: Dict[str, int] = {}
     for s in slugs.values():
         taken[s] = taken.get(s, 0) + 1
+    candidates = {}
+    reserved = {"index", "changes", "terms", "all", "references"}
+    for doc_id, slug in slugs.items():
+        suffix = re.sub(r"[^a-z0-9]", "", doc_id.lower()) or "source"
+        candidates[doc_id] = f"{slug}-{suffix[:8]}" if taken[slug] > 1 or slug in reserved else slug
+    counts: Dict[str, int] = {}
+    for candidate in candidates.values():
+        counts[candidate] = counts.get(candidate, 0) + 1
     names = {}
-    for doc_id, s in slugs.items():
-        if taken[s] > 1 or s == "index":
-            s = f"{s}-{re.sub(r'[^a-z0-9]', '', doc_id.lower())[:8]}"
-        names[doc_id] = f"{FOLDER}/{s}.html"
+    used = set(reserved)
+    # Resolve collisions of the suffixes too, in stable order independent of
+    # how the caller happened to list the sources.
+    for doc_id in sorted(candidates):
+        candidate = candidates[doc_id]
+        if counts[candidate] > 1:
+            suffix = re.sub(r"[^a-z0-9]", "", doc_id.lower()) or "source"
+            candidate = f"{slugs[doc_id]}-{suffix}"
+        base, number = candidate, 2
+        while candidate in used:
+            candidate = f"{base}-{number}"
+            number += 1
+        used.add(candidate)
+        names[doc_id] = f"{FOLDER}/{candidate}.html"
     return names
 
 
