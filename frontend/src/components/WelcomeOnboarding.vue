@@ -221,7 +221,7 @@
             @click="customPrimary"
           >
             <span v-if="busy" class="loading loading-spinner loading-xs"></span>
-            {{ busy ? 'Testing…' : customId ? 'Connect' : 'Test & Connect' }}
+            {{ busy ? 'Testing…' : customId ? 'Connect' : 'Test and connect' }}
           </button>
         </template>
 

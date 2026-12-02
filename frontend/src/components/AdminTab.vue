@@ -1,11 +1,10 @@
 <template>
   <div class="max-w-4xl mx-auto space-y-8">
-    <header class="pb-4 border-b border-base-300/60">
-      <h1 class="text-[22px] leading-none font-semibold tracking-tight">Administration</h1>
-      <p class="mt-2 text-xs text-base-content/50">
-        What needs your decision, who is using this deployment, what it's spending, and who can reach it.
-      </p>
-    </header>
+    <PageHeader
+      title="Administration"
+      subtitle="What needs your decision, who is using this deployment, what it is spending, and who can reach it."
+      divider
+    />
 
     <!-- ═══ Needs review ═══
          First on the page: it is the one part of Admin that is a to-do list.
@@ -24,7 +23,7 @@
         </span>
       </div>
 
-      <div v-if="reviewError" class="alert alert-error py-2">
+      <div role="alert" v-if="reviewError" class="alert alert-error py-2">
         <span class="text-sm">{{ reviewError }}</span>
         <button class="btn btn-xs btn-ghost" @click="loadReview">Retry</button>
       </div>
@@ -236,7 +235,7 @@
             to warnings already on sources, and can be undone here.
           </p>
 
-          <div v-if="tuningError" class="alert alert-error py-2"><span>{{ tuningError }}</span></div>
+          <div role="alert" v-if="tuningError" class="alert alert-error py-2"><span>{{ tuningError }}</span></div>
           <div v-else-if="tuningLoading" class="text-base-content/50">Loading…</div>
           <template v-else>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -328,7 +327,7 @@
         </button>
       </div>
 
-      <div v-if="statsError" class="alert alert-error py-2">
+      <div role="alert" v-if="statsError" class="alert alert-error py-2">
         <span class="text-sm">{{ statsError }}</span>
         <button class="btn btn-xs btn-ghost" @click="loadAll">Retry</button>
       </div>
@@ -403,7 +402,7 @@
         </div>
       </div>
 
-      <div v-if="usageError" class="alert alert-error py-2">
+      <div role="alert" v-if="usageError" class="alert alert-error py-2">
         <span class="text-sm">{{ usageError }}</span>
         <button class="btn btn-xs btn-ghost" @click="loadUsage">Retry</button>
       </div>
@@ -585,7 +584,7 @@
           <a class="btn btn-xs btn-outline" :href="auditCsvHref" target="_blank" rel="noopener">Export CSV</a>
         </div>
       </div>
-      <div v-if="auditError" class="alert alert-error py-2"><span class="text-sm">{{ auditError }}</span></div>
+      <div role="alert" v-if="auditError" class="alert alert-error py-2"><span class="text-sm">{{ auditError }}</span></div>
       <div v-else-if="auditEvents.length === 0" class="text-center py-6 text-sm text-base-content/45 border border-dashed border-base-300 rounded-lg">
         No events yet.
       </div>
@@ -696,6 +695,8 @@ import AdminPeoplePanel from './AdminPeoplePanel.vue'
 import ApiAppsPanel from './ApiAppsPanel.vue'
 import ClassificationSettings from './ClassificationSettings.vue'
 import http from '../utils/http'
+import { formatDate, formatDateTime } from '../utils/format'
+import PageHeader from './PageHeader.vue'
 import { useUserStore } from '../stores/userStore'
 import { useUiStore } from '../stores/uiStore'
 import { useReviewStore } from '../stores/reviewStore'
@@ -1151,10 +1152,7 @@ const loadAcks = async () => {
   } catch { /* leave */ }
 }
 
-const formatWhen = (iso) => {
-  if (!iso) return '—'
-  try { return new Date(iso).toLocaleString() } catch { return iso }
-}
+const formatWhen = (iso) => formatDateTime(iso)
 
 const loading = ref(false)
 const sys = ref({})
@@ -1181,7 +1179,7 @@ const cacheHitRate = (row) =>
   row.turns ? `${Math.round(((row.cache_hits || 0) / row.turns) * 100)}%` : '0%'
 
 const formatNum = (n) => (n ?? 0).toLocaleString()
-const formatDay = (iso) => (iso ? iso.slice(0, 10) : '—')
+const formatDay = (iso) => formatDate(iso)
 const formatUptime = (s) => {
   if (s == null) return '—'
   if (s < 3600) return `${Math.floor(s / 60)}m`

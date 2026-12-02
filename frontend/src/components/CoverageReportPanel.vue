@@ -153,7 +153,7 @@
             v-model="newExpected"
             class="input input-bordered input-sm flex-1"
             type="text"
-            placeholder="Expected file name(s), comma separated"
+            placeholder="Expected file names, comma separated"
             aria-label="Expected files"
           />
           <button

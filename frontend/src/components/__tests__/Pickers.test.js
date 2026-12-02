@@ -127,7 +127,9 @@ describe('ModelPicker says why it cannot list models (B12)', () => {
   it('shows the reason with Try again, and a model can still be typed', async () => {
     invalidateModelCache()
     const axios = (await import('axios')).default
-    axios.post.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('Connection refused. Is the provider reachable?'), {})))
+    axios.post.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('Request failed with status code 502'), {
+      response: { status: 502, data: { detail: 'Connection refused. Is the provider reachable?' } },
+    })))
     upsertProviderConfig('anthropic', { apiKey: 'sk-ant-test' })
     setActiveProviderLS('anthropic')
     const wrapper = mount(ModelPicker)

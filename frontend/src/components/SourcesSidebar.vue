@@ -17,6 +17,7 @@
         v-if="collectionStore.canEditCurrent"
         class="side-icon-btn text-base-content/55 hover:text-base-content"
         :class="{ 'is-active': addSectionOpen }"
+        :aria-expanded="addSectionOpen"
         @click="toggleAddSection"
         :title="`Add sources  (${modKeyLabel} U)`"
         aria-label="Add sources"
@@ -36,6 +37,7 @@
         v-if="collectionStore.canEditCurrent"
         class="side-icon-btn text-base-content/55 hover:text-base-content"
         :class="{ 'is-active': textPanelOpen }"
+        :aria-pressed="textPanelOpen"
         @click="openAddText"
         title="Paste text"
         aria-label="Paste text"
@@ -353,7 +355,7 @@
                 </button>
               </div>
               <p v-if="capabilities.native_file_picker === false && !serverFolderAvailable" class="text-xs text-base-content/50 leading-tight" data-testid="server-folder-hint">
-                Already have a checkout on this server? Mount it and set LOCAL_SOURCE_ROOTS to add it by path, with no credentials.
+                Already have a checkout on this server? An administrator can allow its folder (LOCAL_SOURCE_ROOTS), and it can then be added by path with no credentials.
               </p>
             </div>
             <div v-else-if="activeLinkKind === 'path'" class="space-y-1.5" data-testid="server-folder-panel">
@@ -508,14 +510,14 @@
               <button class="btn btn-primary btn-xs ml-auto gap-1" @click="indexFiles" :disabled="indexing || selectedPaths.length === 0">
                 <span v-if="indexing" class="loading loading-spinner loading-xs"></span>
                 <FileSearch v-else :size="11" />
-                {{ indexing ? 'Adding...' : 'Add to Collection' }}
+                {{ indexing ? 'Adding…' : 'Add to collection' }}
               </button>
             </div>
 
             <!-- Progress -->
             <div v-if="indexing" class="space-y-1">
               <template v-if="uploading">
-                <progress class="progress progress-primary w-full h-1.5" data-testid="upload-progress"
+                <progress class="progress progress-primary w-full h-1.5" data-testid="upload-progress" aria-label="Upload progress"
                   :value="uploadBytes.total ? uploadBytes.sent : null" :max="uploadBytes.total || 100"></progress>
                 <div class="flex items-center gap-2 text-xs text-base-content/60">
                   <span class="flex-1 min-w-0 truncate">
@@ -526,7 +528,7 @@
                 </div>
               </template>
               <template v-else>
-                <progress class="progress progress-primary w-full h-1.5" :value="indexProgressPercent" max="100"></progress>
+                <progress class="progress progress-primary w-full h-1.5" :value="indexProgressPercent" max="100" aria-label="Indexing progress"></progress>
                 <div v-if="currentIndexingFile" class="text-xs text-base-content/50 truncate">{{ currentIndexingFile }}</div>
               </template>
             </div>
@@ -536,14 +538,14 @@
           <div v-if="indexSuccess" class="flex items-center gap-1.5 text-xs text-success bg-success/10 rounded px-2 py-1.5" role="status">
             <CheckCircle :size="12" aria-hidden="true" />
             <span v-if="indexResult.background">
-              {{ indexResult.count.toLocaleString() }} {{ indexResult.noun || 'file' }}(s) queued — indexing runs in the background, you can close this tab
+              {{ countOf(indexResult.count, indexResult.noun || 'file') }} queued — indexing runs in the background, you can close this tab
             </span>
-            <span v-else>{{ indexResult.count }} file(s), {{ indexResult.chunks }} passages</span>
+            <span v-else>{{ countOf(indexResult.count, 'file') }}, {{ countOf(indexResult.chunks, 'passage') }}</span>
             <button
               class="ml-auto btn btn-ghost btn-xs p-0 h-4 min-h-0"
               @click="indexSuccess = false"
               aria-label="Dismiss success message"
-            >✕</button>
+            ><X :size="12" aria-hidden="true" /></button>
           </div>
 
           <!-- Error -->
@@ -599,21 +601,22 @@
 
           <!-- Add pack dropdown -->
           <div v-if="availablePacks.length > 0 && collectionStore.canConfigureCurrent" class="dropdown w-full">
-            <label
+            <button
+              type="button"
               tabindex="0"
               class="btn btn-outline btn-xs w-full gap-1"
-              :class="{ 'btn-disabled': expertiseLoading }"
+              :disabled="expertiseLoading"
             >
-              <Plus :size="11" />
+              <Plus :size="11" aria-hidden="true" />
               Apply instructions…
-              <ChevronDown :size="11" class="ml-auto" />
-            </label>
+              <ChevronDown :size="11" class="ml-auto" aria-hidden="true" />
+            </button>
             <ul tabindex="0" class="dropdown-content z-[50] menu p-1 shadow-lg bg-base-100 border border-base-300 rounded-box w-full max-h-48 overflow-y-auto flex-nowrap">
               <li v-for="pack in availablePacks" :key="pack.id">
-                <a class="text-xs py-1.5" @click.prevent="addExpertisePack(pack.id)">
-                  <FileText :size="11" class="shrink-0" />
+                <button type="button" class="text-xs py-1.5" @click="addExpertisePack(pack.id)">
+                  <FileText :size="11" class="shrink-0" aria-hidden="true" />
                   <span class="truncate">{{ pack.name }}</span>
-                </a>
+                </button>
               </li>
             </ul>
           </div>
@@ -1013,7 +1016,7 @@
     <!-- Delete confirmation modal -->
     <dialog ref="deleteModal" class="modal" aria-labelledby="sidebar-delete-title">
       <div class="modal-box">
-        <h3 id="sidebar-delete-title" class="font-bold text-lg">Confirm Delete</h3>
+        <h3 id="sidebar-delete-title" class="font-bold text-lg">{{ documentToDelete || selectedDocuments.length === 1 ? 'Delete this source?' : 'Delete these sources?' }}</h3>
         <p v-if="documentToDelete" class="py-4">
           Delete <strong>{{ documentToDelete.filename }}</strong>?
           <span v-if="documentToDelete.source_type === 'local_reference'" class="block text-sm text-base-content/70 mt-2">
@@ -1021,7 +1024,7 @@
           </span>
         </p>
         <p v-else class="py-4">
-          Delete <strong>{{ selectedDocuments.length.toLocaleString() }} source(s)</strong>?
+          Delete <strong>{{ countOf(selectedDocuments.length, 'source') }}</strong>?
           <span v-if="moreThanLoaded" class="block text-sm text-base-content/70 mt-2" data-testid="more-than-loaded">
             Only the {{ selectedDocuments.length.toLocaleString() }} loaded in this list are selected.
             This collection has {{ docTotal.toLocaleString() }}.
@@ -1054,7 +1057,7 @@
         <h3 id="sidebar-chunks-title" class="font-bold text-lg">Passages</h3>
         <p v-if="chunkDocument" class="text-sm text-base-content/70 mt-1">{{ chunkDocument.filename }}</p>
         <div v-if="chunksLoading" class="flex justify-center py-10"><span class="loading loading-spinner loading-lg"></span></div>
-        <div v-else-if="chunksError" class="alert alert-error mt-4"><XCircle :size="20" /><span>{{ chunksError }}</span></div>
+        <div role="alert" v-else-if="chunksError" class="alert alert-error mt-4"><XCircle :size="20" /><span>{{ chunksError }}</span></div>
         <div v-else class="mt-4 space-y-4">
           <div class="flex items-center justify-between gap-3 flex-wrap">
             <div class="flex gap-2 flex-wrap">
@@ -1297,7 +1300,7 @@
           Pasted text<template v-if="noteDocument.indexed_at"> · added {{ new Date(noteDocument.indexed_at).toLocaleDateString() }}</template><template v-if="noteDocument.uploaded_by"> by {{ noteDocument.uploaded_by }}</template>
         </p>
         <div v-if="noteLoading" class="flex justify-center py-10"><span class="loading loading-spinner loading-lg"></span></div>
-        <div v-else-if="noteError" class="alert alert-error mt-4"><XCircle :size="20" /><span>{{ noteError }}</span></div>
+        <div role="alert" v-else-if="noteError" class="alert alert-error mt-4"><XCircle :size="20" /><span>{{ noteError }}</span></div>
         <!-- eslint-disable-next-line vue/no-v-html -- cleaned by noteBodyHtml (DOMPurify allowlist) -->
         <div v-else class="rich-text mt-4 max-h-[65vh] overflow-y-auto pr-1 text-sm" data-testid="note-body" v-html="noteHtml"></div>
         <div class="modal-action">
@@ -1341,7 +1344,7 @@ import { useExpertiseStore } from '../stores/expertiseStore'
 import { useSelectionStore } from '../stores/selectionStore'
 import { useLayoutStore } from '../stores/layoutStore'
 import { useStatsStore } from '../stores/statsStore'
-import { formatBytes, describeStorage } from '../utils/format'
+import { countOf, formatBytes, describeStorage } from '../utils/format'
 import { describeFile, FAMILIES, isTabularFile } from '../utils/fileTypes'
 import { isPraDoc } from '../utils/praFormat'
 import { useCustomFileTypesStore } from '../stores/customFileTypesStore'
@@ -1606,7 +1609,7 @@ async function startRecording() {
       : new MediaRecorder(mediaStream)
   } catch (err) {
     console.error('MediaRecorder init failed:', err)
-    recordError.value = 'Failed to start recorder.'
+    recordError.value = 'Could not start the recorder.'
     stopMediaTracks()
     return
   }
@@ -1980,7 +1983,7 @@ const openFilePicker = async () => {
     }
   } catch (err) {
     console.error('File picker error:', err)
-    indexError.value = err?.message || 'Failed to open file picker'
+    indexError.value = err?.message || 'Could not open the file picker'
   }
 }
 
@@ -2019,7 +2022,7 @@ const openFolderPicker = async () => {
     }
   } catch (err) {
     console.error('Folder picker error:', err)
-    indexError.value = err?.message || 'Failed to open folder picker'
+    indexError.value = err?.message || 'Could not open the folder picker'
   }
 }
 
@@ -2138,7 +2141,7 @@ const indexFiles = async () => {
             unsent.push(...group)
             const which = group.length === 1 ? group[0].name : `${group.length} files starting with ${group[0].name}`
             errors.push(`${which} could not be sent (${describe(err, 'the transfer failed')}). ` +
-                        'They are still listed here: Add to Collection sends them again.')
+                        'They are still listed here: Add to collection sends them again.')
           }
           uploaded += group.length
           sentBefore += group.reduce((n, item) => n + sizeOf(item), 0)
@@ -2552,7 +2555,7 @@ const loadDocuments = async () => {
     if (docTotal.value > 0) justIndexed.value = false
     if (docTotal.value > 0 && !addSectionTouched) addSectionOpen.value = false
   } catch (err) {
-    error.value = err?.message || 'Failed to load sources'
+    error.value = err?.message || 'Could not load the sources'
   } finally {
     loading.value = false
   }
@@ -2570,7 +2573,7 @@ const loadTreeRemainder = async (generation = loadGeneration) => {
       documents.value = documents.value.concat(page)
       docTotal.value = response.data.total_documents ?? docTotal.value
     } catch (err) {
-      error.value = err?.message || 'Failed to load more sources'
+      error.value = err?.message || 'Could not load more sources'
       break
     } finally {
       loadingMore.value = false
@@ -2586,7 +2589,7 @@ const loadMoreDocuments = async () => {
     documents.value = documents.value.concat(response.data.documents || [])
     docTotal.value = response.data.total_documents ?? docTotal.value
   } catch (err) {
-    error.value = err?.message || 'Failed to load more sources'
+    error.value = err?.message || 'Could not load more sources'
   } finally {
     loadingMore.value = false
   }
@@ -2696,7 +2699,7 @@ const openChunks = async (doc) => {
     )
     chunkResponse.value = response.data
   } catch (err) {
-    chunksError.value = err?.message || 'Failed to load document chunks'
+    chunksError.value = err?.message || 'Could not load the passages of this source'
   } finally {
     chunksLoading.value = false
   }
@@ -2737,7 +2740,7 @@ async function applyChunkBoost(chunk, boost) {
     chunk.boost = response.data.boost
     if (chunk.boost === 0) chunk.boost = null
   } catch (err) {
-    ui.toastError(err, 'Could not set chunk boost')
+    ui.toastError(err, 'Could not set the passage boost')
   } finally {
     boostingChunkId.value = null
   }
@@ -2803,7 +2806,7 @@ const startDelete = async (documentIds, failureMessage) => {
 
 const deleteDocument = () => {
   if (!documentToDelete.value) return Promise.resolve()
-  return startDelete([documentToDelete.value.document_id], 'Failed to delete source')
+  return startDelete([documentToDelete.value.document_id], 'Could not delete the source')
 }
 
 const confirmBulkDelete = () => {
@@ -2813,10 +2816,10 @@ const confirmBulkDelete = () => {
 
 const deleteBulk = () => {
   if (selectedDocuments.value.length === 0) return Promise.resolve()
-  return startDelete([...selectedDocuments.value], 'Failed to delete sources')
+  return startDelete([...selectedDocuments.value], 'Could not delete the sources')
 }
 
-const deleteAllSources = () => startDelete(null, 'Failed to delete sources')
+const deleteAllSources = () => startDelete(null, 'Could not delete the sources')
 
 // "Select all" takes what is loaded, and a long list loads a page at a time.
 // Someone who selected all of it most likely meant all of it, so say so and

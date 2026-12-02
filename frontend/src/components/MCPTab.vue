@@ -1,8 +1,8 @@
 <template>
   <div class="space-y-6">
     <header>
-      <h1 class="text-xl font-semibold">Connect your AI tools</h1>
-      <p class="mt-2 text-sm text-base-content/60 max-w-2xl">
+      <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>Connect your AI tools</h1>
+      <p class="mt-1.5 text-[13px] leading-snug text-base-content/65 max-w-3xl">
         <template v-if="oauth.enabled">
           Search your sources from Claude Desktop, claude.ai, ChatGPT, Claude Code, Codex, AnythingLLM, or VS Code using MCP.
         </template>
@@ -40,7 +40,7 @@
       <div v-if="oauth.enabled" class="card bg-base-200" data-testid="mcp-oauth">
         <div class="card-body space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="card-title text-base">Sign in from your client</h3>
+            <h2 class="card-title text-base">Sign in from your client</h2>
             <span class="badge badge-success badge-sm">OAuth</span>
           </div>
           <p class="text-sm text-base-content/60">
@@ -78,7 +78,7 @@
       <div class="card bg-base-200">
         <div class="card-body space-y-4">
           <div>
-            <h3 class="card-title text-base">Personal access tokens</h3>
+            <h2 class="card-title text-base">Personal access tokens</h2>
             <p class="mt-1 text-sm text-base-content/60">
               Create a token for each device. Tokens let clients read the collections you can access.
               You can revoke them here at any time; adding or updating sources is optional.
@@ -214,7 +214,7 @@
                   <td class="text-xs whitespace-nowrap">
                     <span v-if="t.can_write" class="badge badge-xs badge-warning badge-outline">read + write</span>
                     <span v-if="t.can_overwrite_uploads" class="badge badge-xs badge-error badge-outline ml-1">replaces uploads</span>
-                    <span v-else class="text-base-content/40">read-only</span>
+                    <span v-if="!t.can_write" class="text-base-content/40">read-only</span>
                   </td>
                   <td class="text-xs">
                     <span v-if="t.allowlist" class="flex flex-wrap gap-1">
@@ -258,7 +258,7 @@
       <div class="card bg-base-200">
         <div class="card-body space-y-4">
           <div>
-            <h3 class="card-title text-base">Connect a client</h3>
+            <h2 class="card-title text-base">Connect a client</h2>
             <p class="mt-1 text-sm text-base-content/60">
               Take exactly what your client needs: one value, the server entry to merge into a file you already have,
               or a whole file or command in the client's own format. Nothing here changes the server.
@@ -466,7 +466,7 @@
       <div class="card bg-base-200" data-testid="mcp-try-it">
         <div class="card-body space-y-4">
           <div>
-            <h3 class="card-title text-base">Try it</h3>
+            <h2 class="card-title text-base">Try it</h2>
             <p class="mt-1 text-sm text-base-content/60">
               Once your client has the server, give it this task. Each call it makes to Clio appears below as it happens.
             </p>
@@ -586,10 +586,10 @@
         <div class="card-body space-y-3">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3 class="card-title text-base">
+              <h2 class="card-title text-base">
                 Agents in this browser
                 <span class="badge badge-ghost badge-sm font-normal">Experimental</span>
-              </h3>
+              </h2>
               <p class="mt-1 text-sm text-base-content/60">
                 Browsers are starting to carry their own AI agents. With WebMCP, this page offers them Clio's read-only
                 tools directly: no server URL, no token, and your collections exactly as you see them here.
@@ -680,7 +680,7 @@
       </div>
     </details>
 
-    <div v-if="mcpError" class="alert alert-error py-2">
+    <div role="alert" v-if="mcpError" class="alert alert-error py-2">
       <span>{{ mcpError }}</span>
     </div>
     <div v-if="mcpStatus" class="alert alert-success py-2">
@@ -693,6 +693,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ShieldAlert, Plug, Wrench, MessageSquareText, FileText } from 'lucide-vue-next'
 import http from '../utils/http'
+import { formatDateTime } from '../utils/format'
 import { useUserStore } from '../stores/userStore'
 import { useUiStore } from '../stores/uiStore'
 import { copyOrShow } from '../utils/clipboard'
@@ -962,7 +963,7 @@ const loadMcpSettings = async () => {
     const response = await http.get('/api/mcp/config')
     mcpSettings.value = { ...mcpSettings.value, ...response.data }
   } catch (error) {
-    mcpError.value = error?.message || 'Failed to load MCP settings'
+    mcpError.value = error?.message || 'Could not load the agent access settings'
   } finally {
     mcpLoading.value = false
   }
@@ -990,14 +991,7 @@ const loadOAuth = async () => {
   }
 }
 
-const formatDate = (iso) => {
-  if (!iso) return ''
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
-}
+const formatDate = (iso) => formatDateTime(iso, '')
 
 const loadTokens = async () => {
   try {
@@ -1008,7 +1002,7 @@ const loadTokens = async () => {
       exportTokenId.value = activeTokens.value[0]?.id || ''
     }
   } catch (error) {
-    mcpError.value = error?.message || 'Failed to load MCP tokens'
+    mcpError.value = error?.message || 'Could not load your tokens'
   }
 }
 
@@ -1039,7 +1033,7 @@ const createToken = async () => {
     await loadTokens()
     exportTokenId.value = response.data.id
   } catch (error) {
-    mcpError.value = error?.message || 'Failed to create MCP token'
+    mcpError.value = error?.message || 'Could not create the token'
   } finally {
     tokenCreating.value = false
   }
@@ -1065,7 +1059,7 @@ const revokeToken = async (token) => {
     await loadTokens()
     mcpStatus.value = `${token.name} revoked`
   } catch (error) {
-    mcpError.value = error?.message || 'Failed to revoke token'
+    mcpError.value = error?.message || 'Could not revoke the token'
   }
 }
 
@@ -1096,7 +1090,7 @@ const saveMcpToggle = async () => {
   try {
     await http.post('/api/mcp/config', { enable_mcp: mcpSettings.value.enable_mcp })
   } catch (error) {
-    mcpError.value = error?.message || 'Failed to update MCP status'
+    mcpError.value = error?.message || 'Could not change agent access'
     mcpSettings.value.enable_mcp = !mcpSettings.value.enable_mcp
   }
 }
@@ -1116,14 +1110,14 @@ const saveMcpSettings = async () => {
 
     const response = await http.post('/api/mcp/config', payload)
     if (!response.data.success) {
-      mcpError.value = response.data.errors?.join(', ') || 'Failed to save MCP settings'
+      mcpError.value = response.data.errors?.join(', ') || 'Could not save the agent access settings'
       return
     }
 
     mcpStatus.value = 'MCP settings saved'
     await loadMcpSettings()
   } catch (error) {
-    mcpError.value = error?.message || 'Failed to save MCP settings'
+    mcpError.value = error?.message || 'Could not save the agent access settings'
   } finally {
     mcpSaving.value = false
   }

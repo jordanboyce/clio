@@ -486,13 +486,32 @@ export async function fetchProviderModels(providerId, { force = false, apiKey = 
       error: data.error || null,
     }
   } catch (err) {
-    result = { models: [], defaults: { ...NO_DEFAULTS }, suggested: {}, listed: false, error: err?.response?.data?.detail || err.message }
+    result = { models: [], defaults: { ...NO_DEFAULTS }, suggested: {}, listed: false, error: requestError(err) }
   }
 
   if (!result.error && apiKey === undefined && baseUrl === undefined) {
     _modelCache.set(cacheKey, result)
   }
   return result
+}
+
+// What a failed provider request says in the model picker, onboarding and
+// Settings: the server's own sentence when it sent one, otherwise a sentence
+// of ours. Never the HTTP client's wording ("Request failed with status code
+// 500", "Network Error", "timeout of 180000ms exceeded").
+function requestError(err) {
+  const detail = err?.response?.data?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') return detail[0].msg
+  if (err?.code === 'ECONNABORTED' || /timeout/i.test(err?.message || '')) {
+    return 'The model took too long to answer. Try again, or pick a smaller model.'
+  }
+  const status = err?.response?.status
+  if (!status) return 'Cannot reach the server. It may be restarting.'
+  if (status === 401 || status === 403) return 'You are not signed in, or not allowed to change this.'
+  if (status === 429) return 'Too many requests just now. Wait a moment and try again.'
+  if (status >= 500) return 'The server could not reach the provider. Check its address and try again.'
+  return 'The provider settings were not accepted. Check them and try again.'
 }
 
 /** Drop the cached model list for a provider (call after key/URL changes). */
@@ -516,7 +535,7 @@ export async function testProviderConnection(providerId, { apiKey = '', baseUrl 
     const resp = await axios.post('/api/ai/validate-key', null, { headers })
     return { valid: !!resp.data?.valid, error: resp.data?.error || null }
   } catch (err) {
-    return { valid: false, error: err?.response?.data?.detail || err.message }
+    return { valid: false, error: requestError(err) }
   }
 }
 
@@ -537,7 +556,7 @@ export async function testModelJobs(providerId, { apiKey = '', baseUrl = '', mod
     const resp = await axios.post('/api/ai/test-model', { jobs }, { headers, timeout: 180000 })
     return resp.data || { ok: false, jobs: {} }
   } catch (err) {
-    return { ok: false, jobs: {}, error: err?.response?.data?.detail || err.message }
+    return { ok: false, jobs: {}, error: requestError(err) }
   }
 }
 

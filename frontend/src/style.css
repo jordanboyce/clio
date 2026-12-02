@@ -49,6 +49,28 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   outline-offset: 2px;
 }
 
+/* Skip link: off-screen until it takes focus, then a chip in the top corner.
+   The first Tab stop on every view, so the keyboard reaches the content
+   without walking the header, the ribbon and the sources panel. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 200;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-primary-content);
+  background-color: var(--color-primary);
+  box-shadow: 0 4px 16px color-mix(in oklch, var(--color-base-content) 25%, transparent);
+  transform: translateY(-200%);
+}
+.skip-link:focus-visible { transform: none; }
+/* Where the skip link lands is a place to read from, not a control: no ring
+   around the whole page. */
+#main-content:focus, [data-main-focus]:focus { outline: none; }
+
 /* Quiet scrollbars in the two side panels and long lists. */
 .scroll-quiet { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--color-base-content) 25%, transparent) transparent; }
 .scroll-quiet::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -299,6 +321,11 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   background-color: color-mix(in oklch, var(--color-base-content) 6%, transparent);
 }
 .side-field:focus-within { background-color: color-mix(in oklch, var(--color-base-content) 9%, transparent); }
+/* The input inside drops its own outline, so the field wears the ring. */
+.side-field:has(input:focus-visible) {
+  outline: 2px solid color-mix(in oklch, var(--color-primary) 80%, transparent);
+  outline-offset: 1px;
+}
 .side-field input {
   flex: 1 1 auto;
   min-width: 0;
@@ -560,9 +587,110 @@ html, body { overscroll-behavior-y: none; }
 }
 @keyframes caret-blink { to { visibility: hidden; } }
 
+/* A citation in the prose: a quiet chip that sits against the sentence it
+   backs, with no gap before the full stop that follows it. The text stays
+   "[Source N]" so a selection copied out of an answer still says what it cites. */
+.cite-ref {
+  display: inline;
+  margin-left: 0.2em;
+  padding: 0.05em 0.35em;
+  border-radius: 0.3125rem;
+  font-size: 0.8em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--color-primary);
+  background-color: color-mix(in oklch, var(--color-primary) 12%, transparent);
+  transition: background-color 120ms ease;
+}
+.cite-ref:hover { background-color: color-mix(in oklch, var(--color-primary) 24%, transparent); }
+.cite-ref + .cite-ref { margin-left: 0.15em; }
+
 /* Composer: the field grows with the message and stops at a reading height. */
 .composer-input {
   min-height: 2.75rem;
   max-height: 14rem;
   field-sizing: content;
+}
+
+/* ─── Windows high-contrast (forced colours) ────────────────────────────── */
+/* The system replaces every colour, so anything that says "selected" or
+   "focused" with a tint alone goes silent. Say it with a border or an
+   outline instead, in the system's own colours. */
+@media (forced-colors: active) {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
+  .side-field:has(input:focus-visible),
+  .palette-field:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  [aria-current="page"], [aria-current="true"], [aria-pressed="true"], [aria-selected="true"], .palette-row.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .btn, .badge, .notice, .cite-ref, .modal-box, .palette, .dropdown-content { border: 1px solid CanvasText; }
+  .btn:disabled, .btn[disabled] { border-color: GrayText; color: GrayText; }
+  .skip-link { border: 2px solid Highlight; }
+  .hover-reveal { opacity: 1; }
+}
+
+
+/* ─── Print ─────────────────────────────────────────────────────────────── */
+/* An answer with its citations, a report, a search or the audit trail printed
+   (or saved as a PDF) for the file. Paper gets the content only: the shell,
+   the panels and the controls go, the scroll panes open out to their full
+   length, and the page is dark ink on white whichever theme is on screen.
+   This is the one place literal colours are right: the surface is paper. */
+@media print {
+  :root, [data-theme] {
+    color-scheme: light;
+    --color-base-100: #fff;
+    --color-base-200: #fff;
+    --color-base-300: #d4d4d4;
+    --color-base-content: #111;
+    --color-primary: #1d3a8a;
+  }
+  html, body { background: #fff !important; overflow: visible !important; height: auto !important; }
+  body { print-color-adjust: economy; -webkit-print-color-adjust: economy; }
+
+  .app-shell { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
+  .app-shell > header,
+  .app-shell > footer,
+  .app-shell nav,
+  .app-shell aside,
+  .skip-link,
+  .toast,
+  .no-print,
+  .hover-reveal,
+  .palette-backdrop { display: none !important; }
+
+  /* The body row and every scroll pane under it: full length, no clipping. */
+  .app-shell > div,
+  .app-shell main { display: block; }
+  .app-shell > div,
+  .app-shell main,
+  .app-shell main [class*="overflow-"],
+  .app-shell main [class*="h-full"],
+  .app-shell main [class*="min-h-0"] {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+  .app-shell main { padding: 0 !important; }
+
+  /* Controls are for the screen. Source chips and links stay: they are the record. */
+  .app-shell main .btn:not([data-source-chip]),
+  .app-shell main textarea,
+  .app-shell main input,
+  .app-shell main select { display: none !important; }
+
+  .chat-markdown.is-answer { max-width: none; }
+  .chat-markdown pre, .chat-markdown table, .chat-markdown blockquote { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+  a { color: inherit; }
+  /* Whatever had the keyboard when Print was pressed does not get a ring on paper. */
+  :focus, :focus-visible { outline: none !important; }
+
+  @page { margin: 18mm 16mm; }
 }

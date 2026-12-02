@@ -2,14 +2,12 @@
   <div class="max-w-4xl mx-auto">
 
     <!-- ── Page header: title + basic/advanced depth switch ── -->
-    <header class="flex items-end justify-between gap-6 flex-wrap pb-5 mb-6 border-b border-base-300/60">
-      <div class="min-w-0">
-        <h1 class="text-[22px] leading-none font-semibold tracking-tight">Settings</h1>
-        <p class="mt-2 text-xs text-base-content/50">
-          {{ advanced ? 'Everything, including expert tuning' : 'The essentials — switch to Advanced for expert tuning' }}
-        </p>
-      </div>
-
+    <PageHeader
+      title="Settings"
+      :subtitle="advanced ? 'Everything, including expert tuning.' : 'The essentials. Switch to Advanced for expert tuning.'"
+      divider
+    >
+      <template #actions>
       <div class="join" role="group" aria-label="Settings depth">
         <button
           class="btn btn-xs join-item px-3"
@@ -24,7 +22,8 @@
           :aria-pressed="advanced"
         >Advanced</button>
       </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <div class="flex flex-col sm:flex-row gap-4 sm:gap-10 items-stretch sm:items-start">
 
@@ -768,7 +767,7 @@
                   <div v-else-if="ocrOllamaVisionLoading" class="text-xs text-base-content/60 py-2">Checking models…</div>
                   <div v-else class="alert alert-warning py-2 text-xs">
                     <span v-if="ocrOllamaVisionTotal > 0">
-                      {{ ocrOllamaVisionTotal }} model(s) installed but none support vision.<template v-if="ocrOllamaVisionSuggested"> Try: <code>ollama pull {{ ocrOllamaVisionSuggested }}</code></template>
+                      {{ ocrOllamaVisionTotal === 1 ? '1 model is installed but it does not support vision.' : `${ocrOllamaVisionTotal} models are installed but none support vision.` }}<template v-if="ocrOllamaVisionSuggested"> Try: <code>ollama pull {{ ocrOllamaVisionSuggested }}</code></template>
                     </span>
                     <span v-else>Ollama not running or no models installed.<template v-if="ocrOllamaVisionSuggested"> <code>ollama pull {{ ocrOllamaVisionSuggested }}</code></template></span>
                   </div>
@@ -900,6 +899,7 @@
                   class="progress progress-error w-full h-1.5 block"
                   :value="clearJob.queuePosition ? undefined : clearJob.progress"
                   max="100"
+                  aria-label="Clearing this collection"
                 ></progress>
                 <p class="text-xs text-base-content/60 mt-1">
                   {{ clearJob.queuePosition ? 'Waiting for another job on this collection to finish.' : (clearJob.phaseDetail || 'Starting…') }}
@@ -1026,18 +1026,18 @@
     <!-- Clear All Confirmation Modal -->
     <dialog ref="clearModal" class="modal" aria-labelledby="clear-all-title">
       <div class="modal-box">
-        <h3 id="clear-all-title" class="font-bold text-lg text-error">Clear All Data</h3>
+        <h3 id="clear-all-title" class="font-bold text-lg text-error">Clear all data in this collection?</h3>
         <p class="py-4">
           This will <strong>permanently delete</strong> all sources and indexes in <strong>{{ collectionStore.currentCollection?.name || 'Default' }}</strong>.
         </p>
         <p class="text-sm text-error font-semibold">
-          This action cannot be undone.
+          This cannot be undone.
         </p>
         <div class="modal-action">
           <button class="btn" @click="closeClearModal" :disabled="clearStarting">Cancel</button>
           <button class="btn btn-error" @click="clearAllData" :disabled="clearing">
             <span v-if="clearStarting" class="loading loading-spinner"></span>
-            Delete Everything
+            Clear all data
           </button>
         </div>
       </div>
@@ -1053,6 +1053,8 @@ import { ref, computed, onMounted, watch } from 'vue'
 import http from '../utils/http'
 import { researchApi } from '../utils/researchApi.js'
 import { ChevronDown, Check, Plus, RefreshCw, ShieldCheck, ShieldAlert, AlertTriangle, X } from 'lucide-vue-next'
+import { countOf } from '../utils/format'
+import PageHeader from './PageHeader.vue'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useLayoutStore } from '../stores/layoutStore'
@@ -1774,7 +1776,7 @@ const saveChunkSettings = async () => {
     chunkSettingsSaved.value = true
     setTimeout(() => { chunkSettingsSaved.value = false }, 4000)
   } catch (err) {
-    chunkSettingsError.value = err?.message || 'Failed to save chunk settings.'
+    chunkSettingsError.value = err?.message || 'Could not save the passage settings.'
     setTimeout(() => { chunkSettingsError.value = '' }, 5000)
   }
 }
@@ -1819,7 +1821,7 @@ const startReindex = async () => {
     reindexSuccess.value = true
     setTimeout(() => { reindexSuccess.value = false }, 8000)
   } catch (error) {
-    reindexError.value = error?.message || 'Failed to start re-indexing'
+    reindexError.value = error?.message || 'Could not start re-indexing'
     setTimeout(() => { reindexError.value = '' }, 8000)
   } finally {
     reindexing.value = false
@@ -2284,7 +2286,7 @@ const clearAllData = async () => {
     // No job means the collection was already empty.
     if (!job) showClearSuccess()
   } catch (error) {
-    clearError.value = error?.message || 'Failed to clear data'
+    clearError.value = error?.message || 'Could not clear the data'
     clearModal.value?.close()
   } finally {
     clearStarting.value = false
@@ -2299,7 +2301,6 @@ const deleteReports = ref(true)
 const deletingOutputs = ref(false)
 const outputsDone = ref('')
 const outputsError = ref('')
-const countOf = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`
 const outputsSummary = computed(() => {
   const { reviews = 0, screenings = 0, reports = 0 } = outputs.value || {}
   if (!reviews && !screenings && !reports) return 'Nothing generated yet.'
@@ -2373,7 +2374,7 @@ watch(clearJob, (now, before) => {
   const finished = backgroundJobsStore.allJobs.find(j => j.type === 'delete' && j.id === before.id)
   if (!finished || backgroundJobsStore.isActiveStatus(finished.status)) return // switched collection
   if (finished.status === 'completed') showClearSuccess()
-  else clearError.value = finished.error || 'Failed to clear data'
+  else clearError.value = finished.error || 'Could not clear the data'
   emit('data-cleared')
 })
 

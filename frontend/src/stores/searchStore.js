@@ -193,7 +193,6 @@ export const useSearchStore = defineStore('search', () => {
       const firstValue = loadedCache[firstKey]
       if (firstValue && firstValue.query && firstValue.timestamp) {
         // Old format - migrate to new format under 'default' collection
-        console.log('Migrating search cache to collection-aware format')
         const migratedCache = { default: {} }
         for (const [key, entry] of Object.entries(loadedCache)) {
           if (entry && entry.query && entry.timestamp && entry.topK) {

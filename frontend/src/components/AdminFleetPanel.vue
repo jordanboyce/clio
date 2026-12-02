@@ -115,7 +115,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import http from '../utils/http'
-import { formatBytes } from '../utils/format'
+import { formatBytes, formatDate } from '../utils/format'
 import { useUiStore } from '../stores/uiStore'
 
 const ui = useUiStore()
@@ -151,9 +151,7 @@ const storageSummary = computed(() => {
 })
 
 const formatNum = (n) => Number(n || 0).toLocaleString()
-const formatDay = (iso) => {
-  try { return new Date(iso).toLocaleDateString() } catch { return iso }
-}
+const formatDay = (iso) => formatDate(iso)
 
 // What the token can open: everything its owner can, or only the collections it names.
 function reach(token) {

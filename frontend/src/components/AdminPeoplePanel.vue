@@ -133,7 +133,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import http from '../utils/http'
-import { formatBytes } from '../utils/format'
+import { formatBytes, formatDate } from '../utils/format'
 import { useUiStore } from '../stores/uiStore'
 import { useUserStore } from '../stores/userStore'
 
@@ -163,9 +163,7 @@ const shown = computed(() => {
 })
 
 const formatNum = (n) => Number(n || 0).toLocaleString()
-const formatDay = (iso) => {
-  try { return new Date(iso).toLocaleDateString() } catch { return iso }
-}
+const formatDay = (iso) => formatDate(iso)
 const plural = (n, word) => (Number(n) === 1 ? word : `${word}s`)
 
 function suspendedTitle(p) {

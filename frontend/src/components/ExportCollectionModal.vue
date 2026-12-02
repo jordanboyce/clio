@@ -17,7 +17,7 @@
 
       <template v-if="mode === 'site'">
         <div v-if="siteLoading" class="py-6 text-center"><span class="loading loading-spinner loading-sm"></span></div>
-        <div v-else-if="siteError" class="alert alert-error text-sm">{{ siteError }}</div>
+        <div role="alert" v-else-if="siteError" class="alert alert-error text-sm">{{ siteError }}</div>
         <div v-else-if="site" class="space-y-3">
           <ModelFact :embedding="site.embedding">
             <div class="text-xs text-base-content/60 mt-1.5">
@@ -209,7 +209,7 @@
       </template>
 
       <div v-else-if="loading" class="py-6 text-center"><span class="loading loading-spinner loading-sm"></span></div>
-      <div v-else-if="error" class="alert alert-error text-sm">{{ error }}</div>
+      <div role="alert" v-else-if="error" class="alert alert-error text-sm">{{ error }}</div>
       <div v-else-if="preview" class="space-y-3">
         <ModelFact :embedding="preview.embedding">
           <div class="text-xs text-base-content/60 mt-1.5">

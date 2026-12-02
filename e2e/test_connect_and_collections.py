@@ -45,9 +45,9 @@ def test_a_collection_is_made_switched_to_and_deleted(open_app, sample, clio):
     page = open_app(sample)
     page.get_by_label("Collection: E2E sample. Click to switch.").click()
     page.get_by_role("button", name="New", exact=True).click()
-    dialog = page.get_by_role("dialog", name="Create New Collection")
-    dialog.get_by_role("textbox", name="Collection Name").fill("E2E throwaway")
-    dialog.get_by_role("button", name="Create Collection").click()
+    dialog = page.get_by_role("dialog", name="New collection")
+    dialog.get_by_role("textbox", name="Collection name").fill("E2E throwaway")
+    dialog.get_by_role("button", name="Create collection").click()
     expect(dialog).to_be_hidden()
     # A new collection opens empty and offers the sample set.
     expect(page.get_by_label("Collection: E2E throwaway. Click to switch.")).to_be_visible()

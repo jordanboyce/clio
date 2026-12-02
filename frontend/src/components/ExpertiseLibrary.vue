@@ -2,18 +2,19 @@
   <div class="space-y-6">
 
     <!-- Header -->
-    <div class="flex items-center justify-between flex-wrap gap-2">
-      <div>
-        <h2 class="text-xl font-bold">Saved instructions</h2>
-        <p class="text-sm text-base-content/60 mt-0.5">
-          Write guidance once (terminology, house style, what to check first) and apply it to any collection. Every answer in that collection follows it.
-        </p>
-      </div>
-      <button v-if="canEdit" class="btn btn-primary" @click="startCreate">
-        <Plus :size="18" />
-        New instructions
-      </button>
-    </div>
+    <PageHeader
+      title="Saved instructions"
+      subtitle="Write guidance once (terminology, house style, what to check first) and apply it to any collection. Every answer in that collection follows it."
+      class="mb-0!"
+    >
+      <!-- With nothing saved yet the empty state carries the one call to action. -->
+      <template v-if="canEdit && !editing && store.packs.length > 0" #actions>
+        <button class="btn btn-primary btn-sm" @click="startCreate">
+          <Plus :size="16" aria-hidden="true" />
+          New instructions
+        </button>
+      </template>
+    </PageHeader>
 
     <!-- Packs are shared by every collection that uses them, so only an administrator may change them. -->
     <div v-if="!canEdit" class="alert py-2 text-sm" data-testid="expertise-readonly">
@@ -37,19 +38,20 @@
 
     <!-- Pack list -->
     <div v-if="!editing">
-      <div v-if="store.loading" class="flex justify-center py-12">
-        <span class="loading loading-spinner loading-md text-primary" />
+      <div v-if="store.loading" class="flex justify-center py-12" role="status">
+        <span class="loading loading-spinner loading-md text-primary" aria-hidden="true" />
+        <span class="sr-only">Loading saved instructions</span>
       </div>
 
-      <div v-else-if="store.error" class="alert alert-error">
+      <div v-else-if="store.error" class="alert alert-error" role="alert">
         <span>{{ store.error }}</span>
       </div>
 
       <div v-else-if="store.packs.length === 0" class="card bg-base-200">
         <div class="card-body items-center text-center py-12">
-          <BookOpen :size="40" class="text-base-content/30 mb-2" />
-          <p class="text-base-content/60">No saved instructions yet.</p>
-          <p class="text-sm text-base-content/40">For example: "Answer in plain English and define acronyms on first use."</p>
+          <BookOpen :size="28" class="text-base-content/35 mb-2" aria-hidden="true" />
+          <p class="font-medium">No saved instructions yet</p>
+          <p class="text-sm text-base-content/65">For example: “Answer in plain English and define acronyms on first use.”</p>
           <button v-if="canEdit" class="btn btn-primary btn-sm mt-4" @click="startCreate">
             <Plus :size="16" />
             New instructions
@@ -108,9 +110,9 @@
     </div>
 
     <!-- Delete confirmation modal -->
-    <dialog ref="deleteModal" class="modal">
+    <dialog ref="deleteModal" class="modal" aria-labelledby="expertise-delete-title">
       <div class="modal-box">
-        <h3 class="font-bold text-lg">Delete these instructions?</h3>
+        <h3 id="expertise-delete-title" class="font-bold text-lg">Delete these instructions?</h3>
         <p class="py-4 text-base-content/70">
           "<strong>{{ deletingPack?.name }}</strong>" will be removed from the library
           and detached from all collections. This cannot be undone.
@@ -138,6 +140,8 @@ import { useExpertiseStore } from '../stores/expertiseStore'
 import { useUserStore } from '../stores/userStore'
 import { useUiStore } from '../stores/uiStore'
 import ExpertisePackEditor from './ExpertisePackEditor.vue'
+import { formatDate as formatDay } from '../utils/format'
+import PageHeader from './PageHeader.vue'
 
 const store = useExpertiseStore()
 const userStore = useUserStore()
@@ -207,12 +211,5 @@ function onDelete() {
   editingPack.value = null
 }
 
-function formatDate(iso) {
-  if (!iso) return ''
-  try {
-    return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-  } catch {
-    return iso
-  }
-}
+const formatDate = (iso) => formatDay(iso, '')
 </script>

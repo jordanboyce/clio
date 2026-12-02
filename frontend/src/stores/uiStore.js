@@ -101,8 +101,14 @@ export const useUiStore = defineStore('ui', () => {
   // Normalized-error helper: accepts anything a catch block receives —
   // the interceptor's {status, message}, an axios error, or a plain Error.
   function toastError(err, fallback = 'Something went wrong') {
+    // Only a sentence reaches the reader: an error object with no message
+    // of its own (or a validation list) falls back, never "[object Object]".
+    const detail = err?.response?.data?.detail
     const message =
-      err?.message || err?.response?.data?.detail || String(err ?? fallback)
+      (typeof err === 'string' && err)
+      || (typeof err?.message === 'string' && err.message)
+      || (typeof detail === 'string' && detail)
+      || fallback
     // Errors linger a little longer than info toasts.
     return notify(message, 'error', { duration: 6000 })
   }

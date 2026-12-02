@@ -74,7 +74,14 @@ function fromClio(response) {
 function fallbackMessage(status, statusText) {
   if (status === 502 || status === 504) return 'A service this needed did not answer. Retrying is safe.'
   if (status === 503) return 'The server is busy or still starting. Retrying is safe.'
-  return statusText || 'Request failed'
+  // A sentence, never the bare status text ("Internal Server Error").
+  if (status === 403) return 'You do not have access to this.'
+  if (status === 404) return 'That could not be found. It may have been moved or deleted.'
+  if (status === 408) return 'The request took too long. Retrying is safe.'
+  if (status === 413) return 'That is larger than this server accepts.'
+  if (status >= 500) return 'The server ran into a problem. Try again; if it continues, tell your administrator.'
+  if (status >= 400) return 'The server could not accept that request.'
+  return statusText || 'The request did not complete.'
 }
 
 // Deduplicate the rate-limit toast: a burst of limited requests should not

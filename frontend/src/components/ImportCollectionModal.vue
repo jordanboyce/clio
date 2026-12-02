@@ -11,7 +11,7 @@
       </div>
 
       <div v-else-if="error" class="mt-3 space-y-3">
-        <div class="alert alert-error text-sm">{{ error }}</div>
+        <div role="alert" class="alert alert-error text-sm">{{ error }}</div>
         <div class="modal-action mt-2">
           <button class="btn btn-ghost" @click="modal.close()">Close</button>
           <button class="btn btn-primary" @click="choose">Choose another file</button>

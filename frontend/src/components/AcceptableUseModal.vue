@@ -44,7 +44,7 @@
         <div v-if="loading" class="flex items-center gap-2 text-sm text-base-content/60">
           <span class="loading loading-spinner loading-xs"></span> Loading policy…
         </div>
-        <div v-else-if="error" class="alert alert-error py-2 text-sm">
+        <div role="alert" v-else-if="error" class="alert alert-error py-2 text-sm">
           <span>{{ error }}</span>
           <button class="btn btn-xs btn-ghost" @click="load">Retry</button>
         </div>

@@ -98,7 +98,7 @@
             </div>
             <div v-if="job.current" class="text-xs text-base-content/60 truncate">Now: {{ job.current }}</div>
           </div>
-          <progress class="progress w-24" :value="job.done + job.failed" :max="job.total || 1" />
+          <progress class="progress w-24" :value="job.done + job.failed" :max="job.total || 1" :aria-label="`${job.done + job.failed} of ${job.total || 0} done`" />
           <button v-if="canWrite" class="btn btn-xs btn-ghost" @click="cancel(job)">Stop</button>
         </li>
       </ul>
@@ -309,6 +309,7 @@ import { reviewCost } from '../utils/libraryFlow.js'
 import { getProviderDisplayName } from '../utils/aiProviders.js'
 import { useCitationStyle } from '../utils/citations.js'
 import { useUiStore } from '../stores/uiStore'
+import { formatDateTime } from '../utils/format'
 
 const props = defineProps({
   collectionId: { type: String, required: true },
@@ -600,7 +601,7 @@ function jobStatus(job) {
 function when2(iso) {
   if (!iso) return ''
   const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`)
-  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return formatDateTime(d, '')
 }
 </script>
 

@@ -132,6 +132,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import http from '../utils/http'
+import { formatDate } from '../utils/format'
 import { useUiStore } from '../stores/uiStore'
 import { copyOrShow } from '../utils/clipboard'
 
@@ -159,7 +160,7 @@ const emptyForm = () => ({
 })
 const form = ref(emptyForm())
 
-const day = (iso) => new Date(`${iso}Z`).toLocaleDateString()
+const day = (iso) => formatDate(new Date(`${iso}Z`))
 const collectionNames = (app) => app.collections
   .map((id) => collections.value.find((c) => c.id === id)?.name || id)
   .join(', ')

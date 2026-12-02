@@ -4,7 +4,7 @@
       <h3 id="collection-overview-title" class="font-bold text-lg break-words">{{ target?.name }}</h3>
 
       <div v-if="loading" class="py-6 text-center"><span class="loading loading-spinner loading-sm"></span></div>
-      <div v-else-if="error" class="alert alert-error text-sm mt-3">{{ error }}</div>
+      <div role="alert" v-else-if="error" class="alert alert-error text-sm mt-3">{{ error }}</div>
       <div v-else-if="stats" class="mt-3 space-y-5">
         <div>
           <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">

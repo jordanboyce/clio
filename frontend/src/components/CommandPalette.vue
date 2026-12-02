@@ -45,6 +45,7 @@
                   class="palette-row"
                   :class="{ 'is-active': active && active.id === item.id }"
                   role="option"
+                  tabindex="-1"
                   :aria-selected="active && active.id === item.id"
                   @mousemove="activeIndex = flat.indexOf(item)"
                   @click="run(item)"
@@ -136,12 +137,20 @@ const groups = computed(() => {
 const active = computed(() => flat.value[activeIndex.value] || null)
 
 watch(flat, () => { activeIndex.value = 0 })
+// Closing puts focus back where it was, so Escape does not drop the keyboard
+// at the top of the page. A command that moves focus itself runs afterwards.
+let opener = null
 watch(() => props.open, async (v) => {
   if (v) {
+    opener = document.activeElement
     query.value = ''
     activeIndex.value = 0
     await nextTick()
     inputRef.value?.focus()
+  } else {
+    const target = opener
+    opener = null
+    if (target?.isConnected && target !== document.body) target.focus?.()
   }
 })
 
@@ -162,6 +171,8 @@ function scrollActiveIntoView() {
 
 function onKeydown(e) {
   if (e.key === 'Escape') { e.preventDefault(); close(); return }
+  // The arrows move through the list; Tab must not walk out of the dialog.
+  if (e.key === 'Tab') { e.preventDefault(); inputRef.value?.focus(); return }
   if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
     e.preventDefault()
     if (flat.value.length) activeIndex.value = (activeIndex.value + 1) % flat.value.length

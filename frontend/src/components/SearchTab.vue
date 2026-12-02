@@ -1,16 +1,12 @@
 <template>
   <div class="search-view flex flex-col h-full min-h-0 min-w-0">
 
-    <header class="flex items-center justify-between gap-3 flex-shrink-0 mb-4">
-      <div class="min-w-0">
-        <h2 class="text-lg font-semibold">Find</h2>
-        <p class="text-sm text-base-content/75 truncate">{{ collectionStore.currentCollection?.name || 'Current collection' }}</p>
-      </div>
-      <div class="flex items-center gap-1">
-        <button v-if="searchStore.searched" class="btn btn-ghost btn-sm min-h-11" :disabled="loading" @click="startNewSearch"><Plus :size="16" />Start over</button>
-        <button v-if="cacheStats.count > 0" class="btn btn-ghost btn-sm min-h-11" :disabled="loading" @click="historyModal.open()"><History :size="16" />History</button>
-      </div>
-    </header>
+    <PageHeader title="Find" :subtitle="collectionStore.currentCollection?.name || 'Current collection'" class="flex-shrink-0">
+      <template #actions>
+        <button v-if="searchStore.searched" class="btn btn-ghost btn-sm" :disabled="loading" @click="startNewSearch"><Plus :size="16" aria-hidden="true" />Start over</button>
+        <button v-if="cacheStats.count > 0" class="btn btn-ghost btn-sm" :disabled="loading" @click="historyModal.open()"><History :size="16" aria-hidden="true" />History</button>
+      </template>
+    </PageHeader>
 
     <SearchSettings
       v-model:open="searchSettingsOpen"
@@ -65,9 +61,8 @@
     <!-- Loading indicator -->
     <div v-if="loading" role="status" aria-live="polite" class="flex-shrink-0 mt-3 rounded-xl border border-primary/30 bg-primary/5 p-3">
       <div class="flex items-center gap-2">
-        <span class="loading loading-spinner loading-sm text-primary"></span>
+        <span class="loading loading-spinner loading-sm text-primary" aria-hidden="true"></span>
         <span class="text-sm font-semibold">{{ loadingHeadline }}</span>
-        <span class="loading loading-dots loading-xs text-primary"></span>
       </div>
       <p class="text-xs text-base-content/70 mt-1">{{ loadingPhaseMessage }}</p>
       <div class="mt-2 flex flex-wrap gap-2">
@@ -77,7 +72,7 @@
           AI answer
         </span>
       </div>
-      <progress class="progress progress-primary w-full mt-2"></progress>
+      <progress class="progress progress-primary w-full mt-2" aria-label="Searching"></progress>
     </div>
 
     <!-- Error Alert -->
@@ -195,7 +190,7 @@
     <!-- Search History Modal -->
     <dialog :ref="historyModal.dialogRef" class="modal" @close="historyModal.onClosed" aria-labelledby="search-history-title">
       <div class="modal-box max-w-3xl">
-        <h3 id="search-history-title" class="font-bold text-lg mb-4">Search History</h3>
+        <h3 id="search-history-title" class="font-bold text-lg mb-4">Search history</h3>
 
         <div class="space-y-2 max-h-96 overflow-y-auto">
           <div v-for="entry in historyEntries" :key="`${entry.query}|${entry.topK}`"
@@ -206,10 +201,10 @@
                   <button class="text-left font-semibold text-sm link link-hover min-h-11" @click="loadHistoryEntry(entry)">{{ entry.query }}</button>
                   <div class="text-xs text-base-content/60 mt-1">
                     {{ formatTimeAgo(entry.timestamp) }}
-                    &middot; {{ entry.results?.length || 0 }} results
-                    &middot; Top-{{ entry.topK }}
+                    &middot; {{ countOf(entry.results?.length || 0, 'result') }}
+                    &middot; Top {{ entry.topK }}
                     <span v-if="entry.aiResponses && entry.aiResponses.length > 0">
-                      &middot; {{ entry.aiResponses.length }} AI response(s)
+                      &middot; {{ countOf(entry.aiResponses.length, 'AI answer') }}
                     </span>
                   </div>
                 </div>
@@ -236,7 +231,7 @@
 
         <div class="modal-action">
           <button class="btn btn-sm btn-error" @click="clearAllHistory" :disabled="historyEntries.length === 0">
-            Clear All
+            Clear all
           </button>
           <button class="btn btn-sm" @click="historyModal.close()">Close</button>
         </div>
@@ -252,6 +247,8 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import http from '../utils/http'
 import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon } from 'lucide-vue-next'
+import { countOf, formatAgo } from '../utils/format'
+import PageHeader from './PageHeader.vue'
 import { answerWithReferences } from '../utils/answerEvidence'
 import { copyOrShow } from '../utils/clipboard'
 import AnswerEvidence from './AnswerEvidence.vue'
@@ -533,14 +530,7 @@ const historyEntries = computed(() => {
 
 const getProviderDisplayNameLocal = getProviderDisplayName
 
-const formatTimeAgo = (timestamp) => {
-  const seconds = Math.floor((Date.now() - timestamp) / 1000)
-
-  if (seconds < 60) return 'just now'
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} minutes ago`
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} hours ago`
-  return `${Math.floor(seconds / 86400)} days ago`
-}
+const formatTimeAgo = (timestamp) => formatAgo(timestamp)
 
 // Serve a cached entry immediately (no re-cache: the original timestamp
 // drives both the "cached · N ago" label and history ordering).

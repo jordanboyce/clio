@@ -159,7 +159,7 @@
                 </p>
               </div>
 
-              <div v-if="suggestError" class="alert alert-error py-2 text-sm" data-testid="cft-suggest-error">{{ suggestError }}</div>
+              <div role="alert" v-if="suggestError" class="alert alert-error py-2 text-sm" data-testid="cft-suggest-error">{{ suggestError }}</div>
 
               <div class="flex justify-end gap-2 pt-2">
                 <button class="btn btn-outline" @click="closeDialog">Cancel</button>
@@ -358,7 +358,7 @@
                       @change="onPreviewSampleSelected"
                     />
                   </div>
-                  <div v-if="previewError" class="alert alert-error py-2 text-sm" data-testid="cft-preview-error">{{ previewError }}</div>
+                  <div role="alert" v-if="previewError" class="alert alert-error py-2 text-sm" data-testid="cft-preview-error">{{ previewError }}</div>
                   <div v-else-if="preview" class="space-y-2" data-testid="cft-preview">
                     <div class="grid grid-cols-3 gap-2 text-xs">
                       <div class="bg-base-200 p-2 rounded"><span class="text-base-content/50">Records</span><br><span class="font-mono tabular-nums">{{ preview.records }}</span></div>
@@ -374,7 +374,7 @@
                   </div>
                 </div>
 
-                <div v-if="saveError" class="alert alert-error py-2 text-sm" data-testid="cft-save-error">{{ saveError }}</div>
+                <div role="alert" v-if="saveError" class="alert alert-error py-2 text-sm" data-testid="cft-save-error">{{ saveError }}</div>
 
                 <div class="flex justify-end gap-2 pt-4 border-t border-base-300/60">
                   <button v-if="!existing" class="btn btn-outline" @click="backToSuggest">Back</button>
@@ -427,7 +427,7 @@
             </p>
           </div>
           <p v-else-if="deleteUsageError" class="text-xs text-base-content/55">{{ deleteUsageError }}</p>
-          <div v-if="deleteError" class="alert alert-error py-2 text-sm mt-3" data-testid="cft-delete-error">{{ deleteError }}</div>
+          <div role="alert" v-if="deleteError" class="alert alert-error py-2 text-sm mt-3" data-testid="cft-delete-error">{{ deleteError }}</div>
           <div class="modal-action">
             <button class="btn" @click="closeDeleteDialog">Cancel</button>
             <button class="btn btn-error" data-testid="cft-confirm-delete" @click="deleteType" :disabled="deleting">
@@ -495,7 +495,7 @@
               Could not count {{ usage.unavailable.length }} collection{{ usage.unavailable.length === 1 ? '' : 's' }}.
             </p>
           </div>
-          <div v-if="usageError" class="alert alert-error py-2 text-sm mt-2" data-testid="cft-usage-error">{{ usageError }}</div>
+          <div role="alert" v-if="usageError" class="alert alert-error py-2 text-sm mt-2" data-testid="cft-usage-error">{{ usageError }}</div>
           <div class="modal-action">
             <button class="btn" @click="closeUsageDialog">Close</button>
           </div>
@@ -754,7 +754,7 @@ async function runSuggest() {
     step.value = 'edit'
   } catch (e) {
     if (handleForbidden(e)) return
-    suggestError.value = errorText(e, 'Failed to suggest profile')
+    suggestError.value = errorText(e, 'Could not suggest a profile')
   } finally {
     suggesting.value = false
   }
@@ -834,7 +834,7 @@ async function saveProfile() {
   } catch (e) {
     if (handleForbidden(e)) return
     // A 400 carries the reason ("record_path ... not found"): keep it in the dialog.
-    saveError.value = errorText(e, 'Failed to save the type')
+    saveError.value = errorText(e, 'Could not save the type')
   } finally {
     saving.value = null
   }
@@ -850,7 +850,7 @@ async function toggleEnabled(type, enabled) {
     ui.notify(`${extension} ${enabled ? 'enabled' : 'disabled'}`, 'success')
   } catch (e) {
     if (handleForbidden(e)) return
-    ui.toastError(e, 'Failed to update type')
+    ui.toastError(e, 'Could not update the type')
   } finally {
     saving.value = null
     await store.load({ force: true })
@@ -907,7 +907,7 @@ async function deleteType() {
     await store.load({ force: true })
   } catch (e) {
     if (handleForbidden(e)) return
-    deleteError.value = errorText(e, 'Failed to delete the type')
+    deleteError.value = errorText(e, 'Could not delete the type')
   } finally {
     deleting.value = false
   }

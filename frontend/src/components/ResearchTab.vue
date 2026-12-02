@@ -1,9 +1,9 @@
 <template>
-  <div class="max-w-6xl mx-auto py-4 space-y-4" data-testid="research-tab">
+  <div class="max-w-6xl mx-auto space-y-4" data-testid="research-tab">
     <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div class="min-w-0">
-        <h2 class="text-lg font-semibold">Library</h2>
-        <p class="hidden sm:block text-sm text-base-content/65">
+        <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>Library</h1>
+        <p class="hidden sm:block mt-1.5 text-[13px] leading-snug text-base-content/65">
           Decide what to read, and follow what it cites. Details come from each source's own text<span v-if="capabilities.registry_lookups"> or its catalogue record</span>.
         </p>
       </div>
@@ -39,7 +39,7 @@
         <span v-if="job.failed" class="text-warning tabular-nums">{{ job.failed }} failed</span>
         <span v-if="job.current" class="min-w-0 flex-1 truncate text-xs text-base-content/60">Now: {{ job.current }}</span>
         <span v-else class="flex-1" />
-        <progress class="progress w-24" :value="(job.done || 0) + (job.failed || 0)" :max="job.total || 1" />
+        <progress class="progress w-24" :value="(job.done || 0) + (job.failed || 0)" :max="job.total || 1" :aria-label="`${(job.done || 0) + (job.failed || 0)} of ${job.total || 0} done`" />
         <button v-if="canWrite" class="btn btn-xs btn-ghost" :disabled="stopping.has(job.job_id)" @click="stopJob(job)">
           {{ stopping.has(job.job_id) ? 'Stopping…' : 'Stop' }}
         </button>

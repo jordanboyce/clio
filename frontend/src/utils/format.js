@@ -26,3 +26,52 @@ export function describeStorage(used, limit) {
   const pct = Math.min(100, Math.round((used / limit) * 100))
   return `${formatBytes(used)} of ${formatBytes(limit)} used (${pct}%)`
 }
+
+/** 1 → "1 source", 2 → "2 sources", 1200 → "1,200 sources". The plural is
+ *  the noun plus "s" unless given. One place, so no screen says "1 sources"
+ *  or "source(s)". */
+export function countOf(n, one, many = `${one}s`) {
+  const value = Number(n) || 0
+  return `${value.toLocaleString()} ${value === 1 ? one : many}`
+}
+
+// Dates. One way to write a day and one way to write a moment, in the
+// reader's own locale and time zone, so the audit trail, the token list and
+// a saved report agree. Anything that is not a date prints as an em dash.
+const toDate = (value) => {
+  if (value == null || value === '') return null
+  // Seconds since the epoch (the server's token and job timestamps) or
+  // milliseconds (what the browser keeps); a string goes to Date as it is.
+  const date = value instanceof Date ? value
+    : new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** "Dec 2, 2026" */
+export function formatDate(value, fallback = '—') {
+  const date = toDate(value)
+  return date ? date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : fallback
+}
+
+/** "Dec 2, 2026, 2:15 PM" */
+export function formatDateTime(value, fallback = '—') {
+  const date = toDate(value)
+  return date
+    ? date.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : fallback
+}
+
+/** "just now", "5 minutes ago", "1 hour ago", "3 days ago", then the date. */
+export function formatAgo(value, { now = Date.now(), fallback = '—' } = {}) {
+  const date = toDate(value)
+  if (!date) return fallback
+  const seconds = Math.max(0, Math.round((now - date.getTime()) / 1000))
+  if (seconds < 60) return 'just now'
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${countOf(minutes, 'minute')} ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${countOf(hours, 'hour')} ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${countOf(days, 'day')} ago`
+  return formatDate(date)
+}

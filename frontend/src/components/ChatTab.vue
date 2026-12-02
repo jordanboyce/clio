@@ -1,8 +1,9 @@
 <template>
   <div class="flex flex-col h-full min-h-0" @dragover="onFilesOver" @drop="onFilesDropped">
+      <h1 class="sr-only" tabindex="-1" data-main-focus>Ask</h1>
 
       <!-- Header row -->
-      <div class="flex items-center justify-between flex-shrink-0 py-1.5 mb-1 border-b border-base-300/60">
+      <div class="flex items-center justify-between flex-shrink-0 py-1.5 mb-1 border-b border-base-300/60 print-title-row">
         <div class="flex items-center gap-1.5 min-w-0">
           <MessageSquare :size="14" class="text-base-content/40 flex-shrink-0" aria-hidden="true" />
           <form v-if="renaming" class="min-w-0" @submit.prevent="commitRename">
@@ -56,7 +57,7 @@
             </label>
             <ul tabindex="0" class="dropdown-content z-[60] menu p-2 shadow-lg bg-base-100 border border-base-300 rounded-box w-72 max-h-96 overflow-y-auto">
               <li class="menu-title">
-                <span class="text-xs">Chat sessions ({{ sessions.length }})</span>
+                <span class="text-xs">Chats ({{ sessions.length }})</span>
               </li>
               <li v-if="sessions.length > 4" class="px-1 pb-1">
                 <label class="sr-only" for="chat-session-filter">Find a chat</label>
@@ -87,7 +88,7 @@
                   </button>
                   <button
                     class="btn btn-xs btn-ghost btn-circle hover-reveal"
-                    title="Delete session"
+                    title="Delete chat"
                     :aria-label="`Delete chat: ${session.title || 'New chat'}`"
                     @click.stop="deleteSession(session.id)"
                   >
@@ -111,8 +112,8 @@
             v-if="messages.length > 0"
             class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-error"
             @click="clearChat"
-            title="Clear this session"
-            aria-label="Clear messages"
+            title="Clear this chat"
+            aria-label="Clear this chat"
           >
             <Trash2 :size="13" />
           </button>
@@ -144,9 +145,9 @@
       </div>
 
       <!-- No providers configured notice (inline, always visible) -->
-      <div v-if="providerStore.serverLoaded && !hasAnyProvider" class="notice notice-info flex-shrink-0">
+      <div v-if="providerStore.serverLoaded && !hasAnyProvider" class="notice notice-info flex-wrap flex-shrink-0">
         <Info :size="15" class="text-info" aria-hidden="true" />
-        <span class="flex-1">Connect a model to ask questions, or find passages without one.</span>
+        <span class="flex-1 min-w-[14rem]">Connect a model to ask questions, or find passages without one.</span>
         <button class="btn btn-xs btn-primary" @click="ui.connectModel()">Connect a model</button>
         <button class="btn btn-xs btn-ghost" @click="$emit('switch-tab', 'search')">Find passages</button>
       </div>
@@ -154,13 +155,13 @@
       <!-- Chat Settings Drawer -->
       <AISettingsDrawer
         v-model:open="settingsDrawerOpen"
-        title="Chat Settings"
+        title="Chat settings"
         :provider-id="selectedProvider"
         v-model:top-k="topK"
         v-model:search-mode="searchMode"
         v-model:rerank="rerank"
         v-model:cache-threshold="cacheThreshold"
-        top-k-label="Context chunks"
+        top-k-label="Passages per answer"
         :top-k-max="20"
         @switch-tab="$emit('switch-tab', $event)"
       >
@@ -366,7 +367,7 @@
                      where the auto-scroll anchor keeps it in view as it streams) -->
                 <details v-if="msg.structuredResults && msg.structuredResults.length > 0" class="mt-3 space-y-2" :open="msg.streaming || msg.structuredResults.some(sr => sr.error || sr.result?.partial_failure)">
                   <summary class="cursor-pointer text-xs text-base-content/70 py-2" aria-live="polite">
-                    Search activity · {{ msg.structuredResults.filter(sr => sr.tool !== '_thinking').length }} steps
+                    Search activity · {{ countOf(msg.structuredResults.filter(sr => sr.tool !== '_thinking').length, 'step') }}
                     <span v-if="msg.streaming"> · Working…</span>
                     <span v-else-if="msg.structuredResults.some(sr => sr.error || sr.result?.partial_failure)"> · Some steps failed</span>
                   </summary>
@@ -445,10 +446,10 @@
                       <table class="table table-xs">
                         <thead>
                           <tr>
-                            <th class="text-xs">{{ sr.result.group_column || 'group' }}</th>
-                            <th class="text-xs text-right">total</th>
-                            <th class="text-xs text-right">count</th>
-                            <th class="text-xs text-right">%</th>
+                            <th scope="col" class="text-xs">{{ sr.result.group_column || 'Group' }}</th>
+                            <th scope="col" class="text-xs text-right">Total</th>
+                            <th scope="col" class="text-xs text-right">Count</th>
+                            <th scope="col" class="text-xs text-right">Share</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -497,8 +498,8 @@
                     <div v-else-if="sr.tool === 'get_document_context' && sr.result" class="px-3 py-2 text-xs">
                       <div class="text-base-content/50">
                         {{ sr.result.filename }}
-                        <span v-if="sr.result.total_pages">· {{ sr.result.total_pages }} pages</span>
-                        · {{ sr.result.total_chars }} chars retrieved
+                        <span v-if="sr.result.total_pages">· {{ countOf(sr.result.total_pages, 'page') }}</span>
+                        · {{ countOf(sr.result.total_chars, 'character') }} read
                       </div>
                     </div>
 
@@ -523,9 +524,12 @@
                       <div v-if="sr.args?.sql" class="text-xs font-mono break-all text-base-content/60">
                         <span class="font-semibold">SQL:</span> {{ sr.args.sql }}
                       </div>
-                      <div v-else-if="sr.args" class="text-xs font-mono text-base-content/60">
-                        {{ JSON.stringify(sr.args) }}
-                      </div>
+                      <dl v-else-if="sr.args" class="text-xs text-base-content/60 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+                        <template v-for="(val, key) in sr.args" :key="key">
+                          <dt class="text-base-content/50">{{ String(key).replace(/_/g, ' ') }}</dt>
+                          <dd class="break-words">{{ formatCell(val) }}</dd>
+                        </template>
+                      </dl>
                     </div>
                   </div>
                   </template>
@@ -659,7 +663,7 @@
                 <!-- Related: what a reader of this answer asks next. One tap asks it. -->
                 <div
                   v-if="!msg.streaming && msg.relatedQuestions && msg.relatedQuestions.length"
-                  class="mt-3 pt-2 border-t border-base-300/70"
+                  class="mt-3 pt-2 border-t border-base-300/70 no-print"
                   data-testid="related-questions"
                 >
                   <div class="flex items-center gap-1 text-xs font-medium text-base-content/60 mb-0.5">
@@ -698,7 +702,7 @@
       </div>
 
       <!-- Input area -->
-      <div class="flex-shrink-0 pt-3">
+      <div class="flex-shrink-0 pt-3 no-print">
 
         <div
           class="relative rounded-2xl border border-base-300 bg-base-200/60 focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/20 transition-all"
@@ -829,6 +833,8 @@
         </p>
       </div>
 
+      <!-- Spoken, not shown: when an answer starts and when it has landed. -->
+      <div class="sr-only" role="status" aria-live="polite" data-testid="answer-announcement">{{ answerAnnouncement }}</div>
   </div>
 </template>
 
@@ -838,6 +844,7 @@ import http from '../utils/http'
 import AnswerEvidence from './AnswerEvidence.vue'
 import { answerWithReferences } from '../utils/answerEvidence'
 import { answerWithCitations, citeSources, copyRich, styleLabel, useCitationStyle } from '../utils/citations.js'
+import { countOf } from '../utils/format'
 import { researchApi } from '../utils/researchApi.js'
 import { depthLabel, normalizeDepth } from '../utils/answerDepth.js'
 import { ThumbsUp, ThumbsDown, CornerDownRight, Feather, MessageSquare, ScrollText, FileText, ArrowUp, Trash2, Layers, Database, Plus, History, ChevronDown, SlidersHorizontal, Table2, Search, BookOpen, ListTree, Wrench, Copy, Check, RefreshCw, Zap, Download, Square, Info, CircleAlert, X, Bot, Sparkles, Quote } from 'lucide-vue-next'
@@ -899,6 +906,19 @@ const indexingActive = computed(() =>
 // UI state. The answer in flight and its error live in the chat store, so
 // they outlive this view when another tab opens (C2).
 const loading = toRef(chatStore.ask, 'loading')
+
+// A screen reader hears when an answer starts and when it has landed. The
+// streamed text is not a live region: it would be read a word at a time.
+const answerAnnouncement = ref('')
+watch(loading, (busy, was) => {
+  if (busy) answerAnnouncement.value = 'Working on your question'
+  else if (was) {
+    const last = messages.value[messages.value.length - 1]
+    answerAnnouncement.value = chatStore.ask.error
+      ? 'The answer could not be completed'
+      : last?.interrupted ? 'The answer was interrupted' : 'Answer ready'
+  }
+})
 
 // A one-second clock while an answer is in flight, so the status line can
 // say how long the current step has taken ("Waiting for Anthropic… · 42 s").

@@ -105,6 +105,8 @@
       class="menu fixed z-[90] w-56 rounded-box border border-base-300 bg-base-100 p-1.5 text-sm shadow-lg"
       :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       role="menu"
+      aria-label="Source actions"
+      @keydown="onMenuKeydown"
     >
       <template v-if="menu.row.kind === 'file'">
         <li><button role="menuitem" @click="act('open')"><ExternalLink :size="14" />Open</button></li>
@@ -124,7 +126,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CheckSquare, ChevronRight, ChevronsDownUp, ExternalLink, FileSearch, Flag, Focus, Folder, FolderGit2, FolderOpen,
   Globe, Lock, MoreHorizontal, Replace, ShieldAlert, StickyNote, Trash2,
@@ -198,6 +200,10 @@ function onKeydown(event) {
     focusIndex.value = Math.max(0, Math.min(r.length - 1, i))
     requestAnimationFrame(() => document.querySelector(`.sources-tree [data-row="${focusIndex.value}"]`)?.focus())
   }
+  // Enter or Space on a control inside a row (its checkbox, "More actions",
+  // a flag) belongs to that control, not to the row behind it.
+  const control = event.target.closest?.('button, input, select, a, [role="menu"]')
+  if (control && !control.hasAttribute('data-row') && (event.key === ' ' || event.key === 'Enter')) return
   switch (event.key) {
     case 'ArrowDown': return move(focusIndex.value + 1)
     case 'ArrowUp': return move(focusIndex.value - 1)
@@ -222,10 +228,38 @@ function onKeydown(event) {
 // ── context menu ──
 const menu = ref(null)
 const menuEl = ref(null)
+let menuOpener = null
 function openMenu(event, row) {
-  menu.value = { x: Math.min(event.clientX, window.innerWidth - 240), y: Math.min(event.clientY, window.innerHeight - 260), row }
+  // Opened from the keyboard there is no pointer position: hang the menu
+  // from the control that opened it.
+  let { clientX: x, clientY: y } = event
+  menuOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  if (!x && !y && menuOpener) {
+    const box = menuOpener.getBoundingClientRect()
+    x = box.left
+    y = box.bottom + 2
+  }
+  menu.value = { x: Math.max(4, Math.min(x, window.innerWidth - 240)), y: Math.max(4, Math.min(y, window.innerHeight - 260)), row }
+  nextTick(() => menuEl.value?.querySelector('[role="menuitem"]')?.focus())
 }
-function closeMenu() { menu.value = null }
+function closeMenu() {
+  const hadFocus = menuEl.value?.contains(document.activeElement)
+  menu.value = null
+  // Focus goes back to where the menu was opened from, not to the page.
+  if (hadFocus && menuOpener?.isConnected) menuOpener.focus()
+  menuOpener = null
+}
+// Up and Down walk the menu, as in any menu.
+function onMenuKeydown(event) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const items = [...(menuEl.value?.querySelectorAll('[role="menuitem"]') || [])]
+  if (!items.length) return
+  event.preventDefault()
+  event.stopPropagation()
+  const at = items.indexOf(document.activeElement)
+  const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length
+  items[next].focus()
+}
 function act(what) {
   const row = menu.value?.row
   closeMenu()

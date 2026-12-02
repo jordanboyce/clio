@@ -109,6 +109,20 @@ was found and deliberately left for later.
   restore.
 - **Every field has a name**: a visible `<label>` or an `aria-label`, never a
   placeholder alone.
+- **Every view has one `h1`**, through `PageHeader.vue` (title, one quiet line
+  under it, actions on the right). It carries `data-main-focus`, which is
+  where the "Skip to content" link lands. The tab title and the spoken route
+  change come from `utils/pageTitle.js`.
+- **Counts, dates and errors are written one way.** `countOf(n, 'source')`
+  for a count, `formatDate` / `formatDateTime` / `formatAgo` for time (all in
+  `utils/format.js`). A message a person reads is a sentence of ours or the
+  server's `detail`, never the HTTP client's wording or a bare status text.
+- **Something that fails says so to a screen reader**: an inline error block
+  is `role="alert"`, a wait is `role="status"`, a `<progress>` has an
+  `aria-label`.
+- **Print is a supported output.** The `@media print` block in `style.css`
+  drops the shell and the controls; mark anything else that is screen-only
+  with `no-print`.
 - **Strict equality and block scoping** are enforced by ESLint (`eqeqeq`
   with the `== null` idiom allowed, `no-var`).
 - Props are read-only, listeners are removed on unmount, static layout is

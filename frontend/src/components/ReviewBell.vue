@@ -11,8 +11,8 @@
       <Bell :size="16" aria-hidden="true" />
       <span
         v-if="review.total > 0"
-        class="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[10px] leading-4 font-semibold text-center tabular-nums text-white"
-        :class="review.urgent ? 'bg-error' : 'bg-warning text-warning-content'"
+        class="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[10px] leading-4 font-semibold text-center tabular-nums"
+        :class="review.urgent ? 'bg-error text-error-content' : 'bg-warning text-warning-content'"
         data-testid="review-badge"
       >{{ review.total > 99 ? '99+' : review.total }}</span>
     </button>

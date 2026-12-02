@@ -86,7 +86,8 @@ describe('model lists come from the server', () => {
     post.mockRejectedValue(new Error('Network Error'))
     const { models, error } = await fetchProviderModels('openai')
     expect(models).toEqual([])
-    expect(error).toBe('Network Error')
+    // A sentence of ours, never the HTTP client's wording.
+    expect(error).toBe('Cannot reach the server. It may be restarting.')
   })
 
   it('names no Ollama model when none was chosen, so the server picks', () => {

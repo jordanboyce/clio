@@ -90,7 +90,7 @@ export const useCollectionStore = defineStore('collection', () => {
         currentCollectionId.value = 'default'
       }
     } catch (err) {
-      useUiStore().toastError(err, 'Failed to load collections')
+      useUiStore().toastError(err, 'Could not load your collections')
     } finally {
       loading.value = false
     }

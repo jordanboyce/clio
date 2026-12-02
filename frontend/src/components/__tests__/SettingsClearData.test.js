@@ -134,7 +134,7 @@ describe('Clear collection data', () => {
   it('starts one job and closes the dialog, without deleting source by source', async () => {
     const { w, dialog } = await settingsOnDataSection()
 
-    await button(w, 'Delete Everything').trigger('click')
+    await button(w, 'Clear all data').trigger('click')
     await flushPromises()
 
     expect(http.post).toHaveBeenCalledWith('/documents/bulk-delete', { collection_id: 'lab', everything: true })
@@ -145,7 +145,7 @@ describe('Clear collection data', () => {
 
   it('shows real progress while it runs and keeps the button from starting another', async () => {
     const { w } = await settingsOnDataSection()
-    await button(w, 'Delete Everything').trigger('click')
+    await button(w, 'Clear all data').trigger('click')
     await flushPromises()
 
     const jobs = useBackgroundJobsStore()
@@ -171,7 +171,7 @@ describe('Clear collection data', () => {
 
   it('says it worked once the job has finished, and tells the app to refresh', async () => {
     const { w } = await settingsOnDataSection()
-    await button(w, 'Delete Everything').trigger('click')
+    await button(w, 'Clear all data').trigger('click')
     await flushPromises()
 
     useBackgroundJobsStore().updateUploadJob(clearJob({ status: 'completed', processed_files: 40 }))
@@ -184,7 +184,7 @@ describe('Clear collection data', () => {
 
   it('shows what went wrong when the job fails', async () => {
     const { w } = await settingsOnDataSection()
-    await button(w, 'Delete Everything').trigger('click')
+    await button(w, 'Clear all data').trigger('click')
     await flushPromises()
 
     useBackgroundJobsStore().updateUploadJob(clearJob({ status: 'failed', error: 'disk full' }))
@@ -198,7 +198,7 @@ describe('Clear collection data', () => {
     http.post.mockRejectedValue({ message: 'This collection is being re-indexed.' })
     const { w, dialog } = await settingsOnDataSection()
 
-    await button(w, 'Delete Everything').trigger('click')
+    await button(w, 'Clear all data').trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('This collection is being re-indexed.')
@@ -210,7 +210,7 @@ describe('Clear collection data', () => {
     http.post.mockResolvedValue({ data: { job_id: null, status: 'completed' } })
     const { w } = await settingsOnDataSection()
 
-    await button(w, 'Delete Everything').trigger('click')
+    await button(w, 'Clear all data').trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('All data cleared')

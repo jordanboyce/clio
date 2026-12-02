@@ -116,7 +116,7 @@ export function renderEvidenceMarkdown(text, sources = [], checks = []) {
           if (i) fragment.append(' ')
           const button = document.createElement('button')
           button.type = 'button'
-          button.className = 'link link-primary font-medium px-1 rounded-sm'
+          button.className = 'cite-ref'
           button.dataset.sourceNumber = String(number)
           button.setAttribute('aria-label', `Review source ${number}: ${sources[number - 1].filename}`)
           if (numbers.length === 1 && match[0] !== `[Source ${number}]`) button.title = match[0]

@@ -31,7 +31,7 @@ function runAction(toast) {
         v-for="toast in ui.toasts"
         :key="toast.id"
         class="relative flex items-start gap-2.5 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl bg-base-100 px-3.5 py-3 shadow-lg ring-1 ring-base-content/10"
-        role="status"
+        :role="toast.type === 'error' ? 'alert' : 'status'"
       >
         <component :is="icons[toast.type] || Info" :size="16" class="mt-0.5 flex-shrink-0" :class="iconClass[toast.type] || 'text-info'" aria-hidden="true" />
         <span class="flex-1 min-w-0 text-[13px] leading-snug whitespace-pre-line break-words">{{ toast.message }}</span>

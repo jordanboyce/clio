@@ -126,10 +126,10 @@
             <span class="truncate">{{ status.status === 'downloading' ? (status.provider === 'ollama' ? 'Pulling the model into Ollama' : 'Downloading the search model') : 'Loading the search model' }}<span v-if="status.model" class="text-base-content/50"> · {{ status.model }}</span></span>
             <span v-if="status.progress?.percent != null" class="tabular-nums text-base-content/60">{{ status.progress.percent }}%</span>
           </div>
-          <progress class="progress progress-primary w-full h-1 mt-1" :value="status.progress?.percent ?? undefined" max="100"></progress>
+          <progress class="progress progress-primary w-full h-1 mt-1" :value="status.progress?.percent ?? undefined" max="100" aria-label="Preparing the search model"></progress>
         </div>
       </div>
-      <div v-else-if="status?.status === 'error'" class="notice notice-error">
+      <div role="alert" v-else-if="status?.status === 'error'" class="notice notice-error">
         <CircleAlert :size="14" class="text-error" aria-hidden="true" />
         <span class="flex-1">{{ status.error || 'The search model could not be prepared.' }}</span>
       </div>

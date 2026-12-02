@@ -179,7 +179,7 @@ describe('adding picked files', () => {
     const w = await mountPanel()
     await openAdd(w)
     await pick(w, [new File(['1'], 'one.txt'), new File(['2'], 'two.txt')])
-    await w.findAll('button').find(b => b.text().includes('Add to Collection')).trigger('click')
+    await w.findAll('button').find(b => b.text().includes('Add to collection')).trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('could not be sent')

@@ -362,7 +362,7 @@ describe('Pasted text', () => {
     })
     expect(useBackgroundJobsStore().addUploadJob).toHaveBeenCalledWith(expect.objectContaining({ job_id: 9 }))
     expect(w.find('[data-testid="text-panel"]').exists()).toBe(false)
-    expect(w.text()).toContain('1 note(s) queued')
+    expect(w.text()).toContain('1 note queued')
   })
 
   it('keeps the text when the post fails', async () => {

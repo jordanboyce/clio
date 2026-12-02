@@ -7,36 +7,41 @@
         <h3 class="card-title text-base">
           {{ isNew ? 'New instructions' : 'Edit instructions' }}
         </h3>
-        <button class="btn btn-ghost btn-sm" @click="$emit('cancel')">
-          <X :size="16" />
+        <button class="btn btn-ghost btn-sm" aria-label="Close editor" title="Close" @click="$emit('cancel')">
+          <X :size="16" aria-hidden="true" />
         </button>
       </div>
 
       <!-- Name -->
       <div class="form-control">
-        <label class="label pb-1">
-          <span class="label-text font-medium">Name <span class="text-error">*</span></span>
+        <label class="label pb-1" for="pack-name">
+          <span class="label-text font-medium">Name <span class="text-error" aria-hidden="true">*</span></span>
         </label>
         <input
+          id="pack-name"
           v-model="form.name"
           type="text"
-          placeholder="e.g. Conservative Income Policy"
+          required
+          placeholder="e.g. Conservative income policy"
           class="input input-bordered w-full"
           :class="{ 'input-error': errors.name }"
+          :aria-invalid="errors.name ? 'true' : undefined"
+          :aria-describedby="errors.name ? 'pack-name-error' : undefined"
           @input="errors.name = ''"
         />
-        <label v-if="errors.name" class="label pt-1">
+        <p v-if="errors.name" id="pack-name-error" class="label pt-1" role="alert">
           <span class="label-text-alt text-error">{{ errors.name }}</span>
-        </label>
+        </p>
       </div>
 
       <!-- Description -->
       <div class="form-control">
-        <label class="label pb-1">
+        <label class="label pb-1" for="pack-description">
           <span class="label-text font-medium">Description</span>
           <span class="label-text-alt text-base-content/50">optional — shown in the library list</span>
         </label>
         <input
+          id="pack-description"
           v-model="form.description"
           type="text"
           placeholder="One line on when to use these instructions"
@@ -46,14 +51,18 @@
 
       <!-- Body -->
       <div class="form-control">
-        <label class="label pb-1">
-          <span class="label-text font-medium">Guidance body <span class="text-error">*</span></span>
+        <label class="label pb-1" for="pack-body">
+          <span class="label-text font-medium">Guidance <span class="text-error" aria-hidden="true">*</span></span>
           <span class="label-text-alt text-base-content/50">Markdown — given to the AI as background, labelled as written by an admin</span>
         </label>
         <textarea
+          id="pack-body"
           v-model="form.body"
+          required
           class="textarea textarea-bordered font-mono text-sm leading-relaxed w-full resize-y"
           :class="{ 'textarea-error': errors.body }"
+          :aria-invalid="errors.body ? 'true' : undefined"
+          :aria-describedby="errors.body ? 'pack-body-error' : undefined"
           rows="14"
           placeholder="Write domain guidance, terminology, or analysis frameworks here.
 
@@ -65,9 +74,9 @@ Example:
 - Always distinguish correlation from causation in conclusions"
           @input="errors.body = ''"
         />
-        <label v-if="errors.body" class="label pt-1">
+        <p v-if="errors.body" id="pack-body-error" class="label pt-1" role="alert">
           <span class="label-text-alt text-error">{{ errors.body }}</span>
-        </label>
+        </p>
       </div>
 
       <!-- Character count hint -->
@@ -104,7 +113,7 @@ Example:
       </div>
 
       <!-- Inline error -->
-      <div v-if="saveError" class="alert alert-error py-2 text-sm">
+      <div role="alert" v-if="saveError" class="alert alert-error py-2 text-sm">
         {{ saveError }}
       </div>
 

@@ -17,7 +17,7 @@
             <label class="label py-1" for="share-permission"><span class="label-text text-xs">Permission</span></label>
             <select id="share-permission" v-model="newPermission" class="select select-bordered select-sm w-full">
               <option value="read">Read only</option>
-              <option value="readwrite">Read + Write</option>
+              <option value="readwrite">Read and write</option>
             </select>
           </div>
           <div class="form-control w-24">
@@ -52,13 +52,13 @@
             aria-label="Share link — copy manually"
             @focus="$event.target.select()"
           />
-          <button class="btn btn-ghost btn-xs" @click="manualCopyUrl = ''" aria-label="Dismiss">✕</button>
+          <button class="btn btn-ghost btn-xs" @click="manualCopyUrl = ''" aria-label="Dismiss"><X :size="13" aria-hidden="true" /></button>
         </div>
 
         <!-- Inline error for share operations in this modal -->
         <div v-if="shareError" class="alert alert-error py-2 text-sm" role="alert">
           <span class="flex-1">{{ shareError }}</span>
-          <button class="btn btn-xs btn-ghost" @click="shareError = ''" aria-label="Dismiss error">✕</button>
+          <button class="btn btn-xs btn-ghost" @click="shareError = ''" aria-label="Dismiss error"><X :size="13" aria-hidden="true" /></button>
         </div>
 
         <!-- Email invitations (uses the permission/expiry selected above).
@@ -96,13 +96,13 @@
             </span>
           </li>
         </ul>
-        <div v-if="inviteError" class="alert alert-error py-2 text-sm">{{ inviteError }}</div>
+        <div role="alert" v-if="inviteError" class="alert alert-error py-2 text-sm">{{ inviteError }}</div>
 
       </div>
 
       <!-- Active shares list -->
       <div v-if="collectionId" class="mt-4">
-        <div class="text-xs font-semibold text-base-content/60 mb-2">Active Share Links</div>
+        <div class="text-xs font-semibold text-base-content/60 mb-2">Active share links</div>
         <div v-if="loadingShares" class="flex justify-center py-4">
           <span class="loading loading-spinner loading-sm"></span>
         </div>
@@ -118,7 +118,7 @@
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="badge badge-xs" :class="share.permission === 'readwrite' ? 'badge-warning' : 'badge-info'">
-                  {{ share.permission === 'readwrite' ? 'R/W' : 'Read' }}
+                  {{ share.permission === 'readwrite' ? 'Read and write' : 'Read only' }}
                 </span>
                 <span class="font-medium truncate max-w-[18ch]" :title="share.invited_email || 'Link share'">
                   {{ share.invited_email || 'Link share' }}
@@ -189,7 +189,7 @@
               <label class="label py-1" for="share-group-permission"><span class="label-text text-xs">Permission</span></label>
               <select id="share-group-permission" v-model="groupPermission" class="select select-bordered select-sm w-full">
                 <option value="read">Read only</option>
-                <option value="readwrite">Read + Write</option>
+                <option value="readwrite">Read and write</option>
               </select>
             </div>
             <button type="submit" class="btn btn-sm btn-outline gap-1" :disabled="!groupName.trim() || savingGroup">
@@ -201,7 +201,7 @@
         </template>
         <div v-if="groupError" class="alert alert-error py-2 text-sm mt-2" role="alert">
           <span class="flex-1">{{ groupError }}</span>
-          <button class="btn btn-xs btn-ghost" @click="groupError = ''" aria-label="Dismiss error">✕</button>
+          <button class="btn btn-xs btn-ghost" @click="groupError = ''" aria-label="Dismiss error"><X :size="13" aria-hidden="true" /></button>
         </div>
         <ul v-if="groupShares.length" class="space-y-2 mt-2" aria-label="Groups this collection is shared with">
           <li v-for="g in groupShares" :key="g.group_name" class="flex items-center gap-2 p-2 rounded bg-base-200 text-xs">
@@ -214,7 +214,7 @@
               @change="changeGroupPermission(g, $event.target.value)"
             >
               <option value="read">Read only</option>
-              <option value="readwrite">Read + Write</option>
+              <option value="readwrite">Read and write</option>
             </select>
             <button
               class="btn btn-xs"
@@ -232,13 +232,13 @@
 
       <!-- Accept share section -->
       <div class="mt-4" :class="collectionId ? 'border-t border-base-300 pt-4' : ''">
-        <label for="accept-share-token" class="text-xs font-semibold text-base-content/60 mb-2 block">Accept a Share Link</label>
+        <label for="accept-share-token" class="text-xs font-semibold text-base-content/60 mb-2 block">Accept a share link</label>
         <div class="flex gap-2">
           <input
             id="accept-share-token"
             v-model="acceptToken"
             type="text"
-            placeholder="Paste share token here..."
+            placeholder="Paste the share token"
             class="input input-bordered input-sm flex-1"
             @keyup.enter="acceptShareLink"
           />
@@ -248,9 +248,9 @@
           </button>
         </div>
         <div v-if="acceptResult" class="alert alert-success py-2 text-sm mt-2">
-          Joined "{{ acceptResult.collection_name }}" ({{ acceptResult.permission }})
+          Joined “{{ acceptResult.collection_name }}” ({{ acceptResult.permission === 'readwrite' ? 'read and write' : 'read only' }})
         </div>
-        <div v-if="acceptError" class="alert alert-error py-2 text-sm mt-2">{{ acceptError }}</div>
+        <div role="alert" v-if="acceptError" class="alert alert-error py-2 text-sm mt-2">{{ acceptError }}</div>
       </div>
 
       <div class="modal-action">
@@ -263,13 +263,14 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Share2, Plus, Copy, Trash2, CheckCircle, Mail, AlertTriangle, Users } from 'lucide-vue-next'
+import { Share2, Plus, Copy, Trash2, CheckCircle, Mail, AlertTriangle, Users, X } from 'lucide-vue-next'
 import {
   createShare, createSharesBulk, listShares, revokeShare, acceptShare,
   listGroupShares, shareWithGroup, unshareGroup,
 } from '../utils/sharingApi'
 import { useUserStore } from '../stores/userStore'
 import { useModal } from '../composables/useModal'
+import { formatDate as formatDay } from '../utils/format'
 
 const userStore = useUserStore()
 
@@ -441,7 +442,7 @@ async function emailInvite() {
     await loadShareList()
     emit('shared')
   } catch (err) {
-    inviteError.value = err.message || 'Failed to send invitations'
+    inviteError.value = err.message || 'Could not send the invitations'
   } finally {
     sendingInvite.value = false
   }
@@ -467,7 +468,7 @@ async function createNewShare() {
     await loadShareList()
     emit('shared')
   } catch (err) {
-    shareError.value = err.message || 'Failed to create the share'
+    shareError.value = err.message || 'Could not create the share'
   } finally {
     creating.value = false
   }
@@ -501,7 +502,7 @@ async function revokeShareLink(shareId) {
     await revokeShare(shareId)
     await loadShareList()
   } catch (err) {
-    shareError.value = err.message || 'Failed to revoke the share'
+    shareError.value = err.message || 'Could not revoke the share'
   }
 }
 
@@ -514,19 +515,13 @@ async function acceptShareLink() {
     acceptToken.value = ''
     emit('shared')
   } catch (err) {
-    acceptError.value = err.message || 'Failed to accept share'
+    acceptError.value = err.message || 'Could not accept the share'
   } finally {
     accepting.value = false
   }
 }
 
-function formatDate(iso) {
-  try {
-    return new Date(iso).toLocaleDateString()
-  } catch {
-    return iso
-  }
-}
+const formatDate = (iso) => formatDay(iso, '')
 
 function close() {
   modal.close()

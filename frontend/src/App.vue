@@ -1,5 +1,10 @@
 <template>
-  <div class="h-dvh flex flex-col overflow-hidden bg-base-200" :class="{ 'select-none cursor-col-resize': isResizing || isResizingAnalysis }">
+  <div class="app-shell h-dvh flex flex-col overflow-hidden bg-base-200" :class="{ 'select-none cursor-col-resize': isResizing || isResizingAnalysis }">
+
+    <!-- First Tab stop: past the header, ribbon and sources panel to the view. -->
+    <a href="#main-content" class="skip-link" @click.prevent="skipToContent">Skip to content</a>
+    <!-- Where a change of view landed, for screen readers (see titleState). -->
+    <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ routeAnnouncement }}</div>
 
     <!-- ── Header ── -->
     <header class="flex items-center gap-2 px-3 h-11 bg-base-100 border-b border-base-300 flex-shrink-0 z-50">
@@ -192,6 +197,8 @@
            selection matters: Ask, Find, Library and Reports. -->
       <aside
         v-show="hasSourcesPanel"
+        aria-label="Sources"
+        :inert="!sourcesSidebarOpen"
         class="bg-base-100 overflow-hidden flex flex-col"
         :class="[
           isResizing ? '' : 'transition-all duration-200 ease-in-out',
@@ -229,7 +236,7 @@
       </aside>
 
       <!-- Main panel -->
-      <main class="flex-1 flex flex-col overflow-hidden min-w-0">
+      <main id="main-content" ref="mainPanel" class="flex-1 flex flex-col overflow-hidden min-w-0">
 
         <!-- A PRA model opened as a source: its viewer takes the main panel
              until closed; the tab underneath keeps its state (v-show). -->
@@ -260,26 +267,17 @@
           <div v-else class="px-4 py-4 md:px-6 md:py-6">
 
             <!-- Collections overview -->
-            <div v-if="activeTab === 'collections'" class="pt-2 md:pt-4">
-              <header class="flex items-end justify-between gap-6 flex-wrap pb-5 mb-4 border-b border-base-300/60">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2 mb-3">
-                    <span class="brand-art brand-art-mark h-6 w-6 flex-shrink-0" aria-hidden="true"></span>
-                    <span class="text-[11px] font-semibold uppercase tracking-[0.16em] text-base-content/45">Clio</span>
-                  </div>
-                  <h1 class="text-[22px] leading-none font-semibold tracking-tight">Collections</h1>
-                  <p class="mt-2 text-xs text-base-content/50">
-                    <span class="tabular-nums font-medium text-base-content/70">{{ collectionStore.sortedCollections.length }}</span>
-                    {{ collectionStore.sortedCollections.length === 1 ? 'collection' : 'collections' }}
-                    <span class="mx-1.5 text-base-content/25">·</span>
-                    <span class="text-base-content/45">workspace for your sources</span>
-                  </p>
-                </div>
-
-                <div class="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+            <div v-if="activeTab === 'collections'">
+              <PageHeader
+                title="Collections"
+                :subtitle="`${countOf(collectionStore.sortedCollections.length, 'collection')}. Each one is searched, shared and exported on its own.`"
+                divider
+                class="mb-4!"
+              >
+                <template #actions>
                   <!-- Search -->
                   <div class="relative w-full sm:w-auto">
-                    <Search :size="13" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-base-content/40 pointer-events-none" />
+                    <Search :size="13" class="absolute z-10 left-2.5 top-1/2 -translate-y-1/2 text-base-content/50 pointer-events-none" aria-hidden="true" />
                     <input
                       v-model="collectionsSearch"
                       type="text"
@@ -290,10 +288,10 @@
                     <button
                       v-if="collectionsSearch"
                       @click="collectionsSearch = ''"
-                      class="absolute right-2 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content transition-colors"
+                      class="absolute z-10 right-2 top-1/2 -translate-y-1/2 text-base-content/50 hover:text-base-content transition-colors"
                       aria-label="Clear search"
                     >
-                      <X :size="13" />
+                      <X :size="13" aria-hidden="true" />
                     </button>
                   </div>
 
@@ -323,21 +321,24 @@
 
                   <!-- Sort -->
                   <div class="dropdown dropdown-end">
-                    <label
+                    <button
+                      type="button"
                       tabindex="0"
                       class="btn btn-sm btn-ghost gap-1.5 normal-case font-normal"
-                      aria-label="Sort collections"
+                      :aria-label="`Sort collections: ${collectionsSortLabel}`"
                     >
                       {{ collectionsSortLabel }}
-                      <ChevronDown :size="12" />
-                    </label>
+                      <ChevronDown :size="12" aria-hidden="true" />
+                    </button>
                     <ul tabindex="0" class="dropdown-content z-[50] menu p-1 shadow-lg bg-base-100 border border-base-300 rounded-box w-44">
                       <li v-for="opt in collectionsSortOptions" :key="opt.id">
-                        <a
-                          @click="collectionsSort = opt.id"
+                        <button
+                          type="button"
+                          @click="collectionsSort = opt.id; closeMenus()"
                           :class="{ 'font-semibold bg-base-200': collectionsSort === opt.id }"
+                          :aria-pressed="collectionsSort === opt.id"
                           class="text-sm"
-                        >{{ opt.label }}</a>
+                        >{{ opt.label }}</button>
                       </li>
                     </ul>
                   </div>
@@ -369,8 +370,8 @@
                     <Share2 :size="14" />
                     Join shared
                   </button>
-                </div>
-              </header>
+                </template>
+              </PageHeader>
 
               <!-- Empty search result -->
               <div
@@ -395,13 +396,13 @@
                   <span class="text-[10px] uppercase tracking-[0.14em] font-semibold text-base-content/40">Shared with me</span>
                 </li>
                 <li
-                  class="group flex items-start gap-3 py-4 sm:gap-5 sm:py-5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+                  class="group flex flex-wrap items-start gap-x-3 gap-y-1 py-4 sm:flex-nowrap sm:gap-5 sm:py-5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
                   @click="selectCollectionAndNavigate(collection.id)"
                   :aria-current="collection.id === collectionStore.currentCollectionId ? 'true' : undefined"
                   role="button"
                   tabindex="0"
-                  @keydown.enter="selectCollectionAndNavigate(collection.id)"
-                  @keydown.space.prevent="selectCollectionAndNavigate(collection.id)"
+                  @keydown.enter.self="selectCollectionAndNavigate(collection.id)"
+                  @keydown.space.self.prevent="selectCollectionAndNavigate(collection.id)"
                 >
                   <span
                     class="mt-[0.55rem] w-2 h-2 rounded-full flex-shrink-0 ring-4 ring-transparent transition-all"
@@ -412,10 +413,10 @@
 
                   <div class="flex-1 min-w-0">
                     <div class="flex items-baseline flex-wrap gap-x-3 gap-y-1">
-                      <h3
+                      <h2
                         class="text-[15px] truncate group-hover:text-primary transition-colors"
                         :class="collection.id === collectionStore.currentCollectionId ? 'font-semibold' : 'font-medium'"
-                      >{{ collection.name }}</h3>
+                      >{{ collection.name }}</h2>
                       <span
                         v-if="collection.id === collectionStore.currentCollectionId"
                         class="text-[10px] uppercase tracking-[0.14em] font-semibold text-base-content/55"
@@ -444,10 +445,10 @@
                       >{{ collection.sensitivity }}</span>
                       <ClassificationBadge v-if="collection.classification" :marking="collection.classification" />
                     </div>
-                    <p v-if="collection.description" class="mt-1.5 text-[13px] leading-relaxed text-base-content/55 truncate">{{ collection.description }}</p>
+                    <p v-if="collection.description" class="mt-1.5 text-[13px] leading-relaxed text-base-content/65 line-clamp-2 sm:line-clamp-1">{{ collection.description }}</p>
                   </div>
 
-                  <div class="flex items-center gap-4 flex-shrink-0 mt-[0.125rem]">
+                  <div class="flex items-center justify-between gap-4 flex-shrink-0 w-full pl-5 sm:w-auto sm:pl-0 sm:justify-start sm:mt-[0.125rem]">
                     <span class="tabular-nums flex items-baseline gap-1">
                       <span class="text-[15px] font-medium text-base-content/75">{{ collection.document_count || 0 }}</span>
                       <span class="text-[10px] uppercase tracking-wider text-base-content/35">{{ (collection.document_count || 0) === 1 ? 'doc' : 'docs' }}</span>
@@ -511,8 +512,8 @@
                   :aria-current="collection.id === collectionStore.currentCollectionId ? 'true' : undefined"
                   role="button"
                   tabindex="0"
-                  @keydown.enter="selectCollectionAndNavigate(collection.id)"
-                  @keydown.space.prevent="selectCollectionAndNavigate(collection.id)"
+                  @keydown.enter.self="selectCollectionAndNavigate(collection.id)"
+                  @keydown.space.self.prevent="selectCollectionAndNavigate(collection.id)"
                 >
                   <div class="flex items-start gap-2.5">
                     <span
@@ -522,10 +523,10 @@
                       aria-hidden="true"
                     ></span>
                     <div class="min-w-0 flex-1">
-                      <h3
+                      <h2
                         class="text-[15px] truncate group-hover:text-primary transition-colors"
                         :class="collection.id === collectionStore.currentCollectionId ? 'font-semibold' : 'font-medium'"
-                      >{{ collection.name }}</h3>
+                      >{{ collection.name }}</h2>
                       <div class="flex gap-2 mt-0.5 min-h-[12px]">
                         <span
                           v-if="collection.id === collectionStore.currentCollectionId"
@@ -626,6 +627,8 @@
       <!-- Right sidebar: Studio (resizable, hidden on collections overview) -->
       <aside
         v-show="isWorkspaceView"
+        aria-label="Notes and tools"
+        :inert="!analysisSidebarOpen"
         class="bg-base-100 overflow-hidden flex flex-col border-l border-base-300"
         :class="[
           isResizingAnalysis ? '' : 'transition-all duration-200 ease-in-out',
@@ -666,10 +669,17 @@
       role="contentinfo"
       aria-label="Status"
     >
-      <span class="flex items-center gap-1.5 text-base-content/45 flex-shrink-0">
+      <button
+        type="button"
+        class="flex items-center gap-1.5 text-base-content/45 hover:text-base-content transition-colors flex-shrink-0"
+        title="About Clio: version, mode and deployment check"
+        aria-label="About Clio"
+        data-testid="footer-about"
+        @click="showAbout = true"
+      >
         <span class="brand-art brand-art-mark h-3.5 w-3.5" aria-hidden="true"></span>
         <span class="font-medium tracking-tight">Clio</span>
-      </span>
+      </button>
       <span class="w-px h-3 bg-base-300" aria-hidden="true"></span>
 
       <button
@@ -801,6 +811,7 @@
               class="progress progress-primary w-full h-1 mt-1.5"
               :value="embeddingBanner.percent ?? undefined"
               max="100"
+              aria-label="Preparing the search model"
             ></progress>
             <div v-else class="flex items-center gap-1.5 mt-1.5">
               <button
@@ -839,17 +850,17 @@
     <!-- Create Collection Modal (native showModal: focus trap, Escape, inert background) -->
     <dialog :ref="createModal.dialogRef" class="modal" @close="createModal.onClosed" aria-labelledby="create-collection-title">
       <div class="modal-box">
-        <h3 id="create-collection-title" class="font-bold text-lg mb-4">Create New Collection</h3>
+        <h3 id="create-collection-title" class="font-bold text-lg mb-4">New collection</h3>
 
         <div class="form-control w-full mb-4">
           <label class="label" for="new-collection-name">
-            <span class="label-text">Collection Name</span>
+            <span class="label-text">Collection name</span>
           </label>
           <input
             id="new-collection-name"
             v-model="newCollectionName"
             type="text"
-            placeholder="e.g., Research Papers"
+            placeholder="e.g. Research papers"
             class="input input-bordered w-full"
             @keyup.enter="createCollection"
           />
@@ -930,7 +941,7 @@
             :disabled="!newCollectionName.trim() || creatingCollection"
           >
             <span v-if="creatingCollection" class="loading loading-spinner loading-sm"></span>
-            Create Collection
+            Create collection
           </button>
         </div>
       </div>
@@ -942,17 +953,17 @@
     <!-- Edit Collection Modal -->
     <dialog :ref="editModal.dialogRef" class="modal" @close="editModal.onClosed" @cancel.prevent="closeEditCollection" aria-labelledby="edit-collection-title">
       <div class="modal-box">
-        <h3 id="edit-collection-title" class="font-bold text-lg mb-4">Edit Collection</h3>
+        <h3 id="edit-collection-title" class="font-bold text-lg mb-4">Edit collection</h3>
 
         <div class="form-control w-full mb-4">
           <label class="label" for="edit-collection-name">
-            <span class="label-text">Collection Name</span>
+            <span class="label-text">Collection name</span>
           </label>
           <input
             id="edit-collection-name"
             v-model="editCollectionName"
             type="text"
-            placeholder="e.g., Research Papers"
+            placeholder="e.g. Research papers"
             class="input input-bordered w-full"
             :disabled="editingCollectionId === 'default'"
             :aria-describedby="editingCollectionId === 'default' ? 'edit-collection-name-help' : undefined"
@@ -1108,7 +1119,7 @@
               :disabled="!editCollectionName.trim() || updatingCollection"
             >
               <span v-if="updatingCollection" class="loading loading-spinner loading-sm"></span>
-              Save Changes
+              Save changes
             </button>
           </div>
         </div>
@@ -1134,8 +1145,8 @@
       aria-describedby="delete-collection-desc"
     >
       <div class="modal-box">
-        <h3 id="delete-collection-title" class="font-bold text-lg text-error mb-4">Delete Collection</h3>
-        <p id="delete-collection-desc" class="mb-2">Are you sure you want to delete <strong>{{ editCollectionName }}</strong>?</p>
+        <h3 id="delete-collection-title" class="font-bold text-lg text-error mb-4">Delete this collection?</h3>
+        <p id="delete-collection-desc" class="mb-2"><strong>{{ editCollectionName }}</strong> and everything in it will be deleted.</p>
 
         <div class="alert alert-warning my-4">
           <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
@@ -1145,15 +1156,15 @@
             <div class="font-bold">This will permanently delete:</div>
             <ul class="list-disc list-inside text-sm mt-1">
               <li>All uploaded sources and files</li>
-              <li>All vector indexes and embeddings</li>
+              <li>Its search index</li>
               <li>All search history for this collection</li>
             </ul>
-            <div class="text-sm font-semibold mt-2">This action cannot be undone.</div>
+            <div class="text-sm font-semibold mt-2">This cannot be undone.</div>
           </div>
         </div>
 
         <!-- Error display -->
-        <div v-if="deleteError" class="alert alert-error mb-4">
+        <div role="alert" v-if="deleteError" class="alert alert-error mb-4">
           <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
@@ -1170,7 +1181,7 @@
             :disabled="deletingCollection"
           >
             <span v-if="deletingCollection" class="loading loading-spinner loading-sm"></span>
-            Delete Collection
+            Delete collection
           </button>
         </div>
       </div>
@@ -1239,7 +1250,7 @@
       <div ref="jobsDrawerPanel" tabindex="-1" class="absolute right-0 top-0 h-full w-96 max-w-[90vw] bg-base-100 shadow-2xl flex flex-col outline-none">
         <!-- Header -->
         <div class="flex items-center justify-between p-4 border-b border-base-300">
-          <h3 id="jobs-drawer-title" class="text-lg font-bold">Background Jobs</h3>
+          <h3 id="jobs-drawer-title" class="text-lg font-bold">Background jobs</h3>
           <button
             class="btn btn-ghost btn-sm btn-circle"
             @click="showJobsDrawer = false"
@@ -1252,9 +1263,9 @@
         <!-- Content -->
         <div class="flex-1 overflow-y-auto p-4">
           <div v-if="backgroundJobsStore.allJobs.length === 0" class="text-center py-12 text-base-content/50">
-            <Bell :size="48" class="mx-auto mb-4 opacity-30" />
-            <p>No background jobs</p>
-            <p class="text-sm mt-1">Large file uploads will appear here</p>
+            <Bell :size="28" class="mx-auto mb-3 opacity-40" aria-hidden="true" />
+            <p>Nothing running</p>
+            <p class="text-sm mt-1">Uploads, re-indexing and deletions show here while they run.</p>
           </div>
 
           <div v-else class="space-y-4">
@@ -1339,6 +1350,7 @@
                     :class="job.cancelRequested ? 'progress-warning' : 'progress-primary'"
                     :value="job.queuePosition ? 0 : job.progress"
                     max="100"
+                    :aria-label="`Progress: ${Math.round(job.progress || 0)}%`"
                   ></progress>
                   <div class="flex justify-between gap-2 text-xs text-base-content/60">
                     <span>{{ Math.round(job.progress) }}%</span>
@@ -1419,6 +1431,8 @@ import AppRibbon from './components/AppRibbon.vue'
 import RibbonCustomizeDialog from './components/RibbonCustomizeDialog.vue'
 import { RIBBON_ITEMS, moreItems, resolveTab, ribbonItems, visibleItems } from './utils/ribbon.js'
 import { parseRoute, routeHash } from './utils/route.js'
+import { pageTitle, titleParts } from './utils/pageTitle.js'
+import PageHeader from './components/PageHeader.vue'
 import { fitPanel, panelBudget, readWidth } from './utils/panels.js'
 import { parsePraHref, praOn, setPraEnabled } from './utils/praFormat'
 import { useLayoutStore } from './stores/layoutStore'
@@ -1450,7 +1464,7 @@ const AcceptableUseModal = lazyView(() => import('./components/AcceptableUseModa
 const PraViewer = lazyView(() => import('./components/PraViewer.vue'), { name: 'the model' })
 import { SENSITIVITY_HELP, classificationInfo, classificationTitle, labelBadgeClass, showLabel } from './utils/governance'
 import ClassificationBadge from './components/ClassificationBadge.vue'
-import { formatBytes, describeStorage } from './utils/format'
+import { countOf, formatBytes, describeStorage } from './utils/format'
 import Toaster from './components/Toaster.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import ManualCopyDialog from './components/ManualCopyDialog.vue'
@@ -1867,8 +1881,10 @@ const onCollectionImported = async (data) => {
   const how = data.vectors === 'reused'
     ? 'its vectors match this server, so it is ready as soon as keyword search is rebuilt'
     : "re-embedding its text with this server's model in the background"
-  const blocked = data.documents_blocked ? ` ${data.documents_blocked} blocklisted source(s) were left out.` : ''
-  ui.notify(`Imported ${data.name}: ${data.documents_imported} source(s), ${how}.${blocked}`, 'success', { duration: 8000 })
+  const blocked = data.documents_blocked
+    ? ` ${countOf(data.documents_blocked, 'blocklisted source')} ${data.documents_blocked === 1 ? 'was' : 'were'} left out.`
+    : ''
+  ui.notify(`Imported ${data.name}: ${countOf(data.documents_imported, 'source')}, ${how}.${blocked}`, 'success', { duration: 8000 })
 }
 
 // Edit collection modal
@@ -2152,6 +2168,32 @@ const followUrl = () => {
 }
 window.addEventListener('popstate', followUrl)
 onBeforeUnmount(() => window.removeEventListener('popstate', followUrl))
+
+// The tab's title says which view and collection it is, so several Clio tabs
+// (and the history list, and a bookmark) can be told apart. The same words go
+// to a polite live region: a screen reader hears where a change of view landed.
+const routeAnnouncement = ref('')
+const titleState = computed(() => ({
+  tab: activeTab.value,
+  researchView: ui.researchView,
+  collectionName: collectionStore.currentCollection?.name || '',
+}))
+watch(titleState, (state, previous) => {
+  document.title = pageTitle(state)
+  // Announce a move, not the first paint (the page's own title covers that).
+  if (previous) routeAnnouncement.value = titleParts(state).join(', ')
+}, { immediate: true })
+
+// Skip link: the first Tab stop on the page. The view is the URL's hash, so
+// the link moves focus itself instead of navigating to an anchor.
+const mainPanel = ref(null)
+const skipToContent = () => {
+  const main = mainPanel.value
+  if (!main) return
+  const target = main.querySelector('h1, [data-main-focus]') || main
+  if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
+  target.focus({ preventScroll: false })
+}
 // What the viewer's back arrow returns to, in the ribbon's words.
 const activeTabLabel = computed(() => RIBBON_ITEMS.find(i => i.tab === activeTab.value)?.label
   || (activeTab.value === 'settings' ? 'Settings' : ''))
@@ -2374,7 +2416,7 @@ const createCollection = async () => {
     collectionStore.setCurrentCollection(collection.id)
     createModal.close()
   } catch (err) {
-    ui.toastError(err, 'Failed to create collection')
+    ui.toastError(err, 'Could not create the collection')
   } finally {
     creatingCollection.value = false
   }
@@ -2445,7 +2487,7 @@ const updateCollection = async () => {
       ui.notify(saved.guide_warning.message, 'warning', { duration: 12000 })
     }
   } catch (err) {
-    ui.toastError(err, 'Failed to update collection')
+    ui.toastError(err, 'Could not update the collection')
   } finally {
     updatingCollection.value = false
   }
@@ -2524,7 +2566,7 @@ const deleteCollection = async () => {
     // Reload stats for the new current collection
     await statsStore.fetchStats()
   } catch (err) {
-    deleteError.value = err.message || 'Failed to delete collection. Please try again.'
+    deleteError.value = err.message || 'Could not delete the collection. Try again.'
   } finally {
     deletingCollection.value = false
   }
@@ -2598,7 +2640,7 @@ const cancelJob = async (jobId) => {
   try {
     await backgroundJobsStore.cancelUploadJob(jobId)
   } catch (err) {
-    ui.toastError(err, 'Failed to cancel the job')
+    ui.toastError(err, 'Could not cancel the job')
   }
 }
 

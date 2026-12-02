@@ -134,6 +134,25 @@ watch(() => [props.content, props.sources, props.streaming, props.checks], () =>
 }, { immediate: true })
 onBeforeUnmount(() => clearTimeout(renderTimer))
 
+// Printed (or saved as a PDF), an answer carries its evidence: the passages
+// open for the print and go back to how the reader had them afterwards.
+let openBeforePrint = null
+const openForPrint = () => {
+  if (!evidencePanel.value) return
+  openBeforePrint = evidencePanel.value.open
+  evidencePanel.value.open = true
+}
+const restoreAfterPrint = () => {
+  if (evidencePanel.value && openBeforePrint !== null) evidencePanel.value.open = openBeforePrint
+  openBeforePrint = null
+}
+window.addEventListener('beforeprint', openForPrint)
+window.addEventListener('afterprint', restoreAfterPrint)
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeprint', openForPrint)
+  window.removeEventListener('afterprint', restoreAfterPrint)
+})
+
 // A PRA model opens in its viewer, here, at the tree the passage is from.
 function openModel(event, source) {
   if (!isPlainClick(event)) return
