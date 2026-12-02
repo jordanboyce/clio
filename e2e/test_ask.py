@@ -14,7 +14,7 @@ from e2e.ui import ask, new_chat
 
 def test_a_citation_opens_the_passage_it_cites(open_app, sample, stub):
     stub.script("when must shared equipment be returned",
-                "Shared equipment goes back within five working days of checkout {cite:01-equipment-policy}.")
+                "Shared equipment goes back within five working days of checkout {cite:five working days of checkout}.")
     page = open_app(sample)
     answer = ask(page, "Under EQ-17, when must shared equipment be returned?")
 

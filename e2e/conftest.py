@@ -106,10 +106,13 @@ def stub():
 
 
 def _model_cache() -> Path | None:
-    for candidate in (os.environ.get("CLIO_E2E_MODEL_CACHE"), REPO / "data" / "models"):
-        if candidate and (Path(candidate) / "fastembed").is_dir() and any((Path(candidate) / "fastembed").iterdir()):
-            return Path(candidate)
-    return None
+    """Where to copy the search model from: CLIO_E2E_MODEL_CACHE when set
+    (and nowhere else, so an empty one reproduces a first run), else the
+    checkout's data/models."""
+    chosen = os.environ.get("CLIO_E2E_MODEL_CACHE")
+    candidate = Path(chosen) if chosen else REPO / "data" / "models"
+    folder = candidate / "fastembed"
+    return candidate if folder.is_dir() and any(folder.iterdir()) else None
 
 
 @pytest.fixture(scope="session")
@@ -123,7 +126,11 @@ def clio(tmp_path_factory, stub):
     if cache:
         shutil.copytree(cache / "fastembed", data / "models" / "fastembed")
     port = _free_port()
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLIO_", "AI_", "OLLAMA_"))}
+    # Nothing of this run's own settings, and nothing of pytest's: Clio skips
+    # its startup warm-up of the search model when it sees PYTEST_CURRENT_TEST,
+    # and these tests want the server a person runs.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("CLIO_", "AI_", "OLLAMA_", "PYTEST_"))}
     env.update({
         "PORT": str(port), "HOST": "127.0.0.1", "DATA_DIR": str(data),
         # No .env: the checkout's own settings and keys stay out of the test.
@@ -152,6 +159,18 @@ def clio(tmp_path_factory, stub):
             proc.kill()
             pytest.exit(f"Clio did not start within 180 s:\n{server.tail()}", returncode=2)
         time.sleep(0.5)
+    # Up is not ready: a first run downloads the search model in the
+    # background, and until it lands search is keywords only and nothing is
+    # cached. Every test expects the app as a person normally meets it.
+    deadline = time.time() + 600
+    while True:
+        state = server.http.get("/api/embedding/status").json()
+        if state.get("status") == "ready":
+            break
+        if state.get("status") == "error" or proc.poll() is not None or time.time() > deadline:
+            proc.kill()
+            pytest.exit(f"The search model never became ready ({state}):\n{server.tail()}", returncode=2)
+        time.sleep(1)
     yield server
     server.http.close()
     proc.terminate()
