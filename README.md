@@ -472,6 +472,16 @@ providers and every model download. `CLIO_PROFILE=secure` refuses to start in
 a weaker shape, and `scripts/preflight.py` reports exactly where data can go.
 Full walkthrough: [docs/AIRGAP.md](docs/AIRGAP.md), [docs/SECURE_PROFILE.md](docs/SECURE_PROFILE.md).
 
+### Running inside an authorized environment (federal, CUI, enclave)
+
+Clio is software, not a service: it runs inside an already-authorized
+enclave and inherits that environment's controls — your network, your TLS,
+your identity provider, your SIEM. No FedRAMP is involved or claimed. An
+assessor's kit covers the rest: every egress path and the setting that gates
+it, illustrative NIST 800-53 control mappings, the container-hardening
+overlay, and the three deployment patterns worth authorizing:
+[docs/ASSESSMENT.md](docs/ASSESSMENT.md).
+
 ### Hosting on a PaaS (Railway, Render, Fly.io, Coolify, …)
 
 The image deploys anywhere that builds from a Dockerfile. Three things to configure:
