@@ -24,6 +24,10 @@ or collection lifecycle code. Run against throwaway data, never a deployment's
   unsearchable imported text, or discard the only persisted copy of a marking.
 - Validate an entire settings or governance request before changing fields or
   recording successful-change audit events. Omitted PATCH fields stay alone.
+- A collection's tasks and skills cite the sources that govern or teach them.
+  They ride the collection's own metadata, so a bundle or copy carries them;
+  one whose cited source stays behind is left behind, and deleting a skill
+  unlinks it from every task rather than leaving a dangling reference.
 - Preview and download must agree about readiness. Static passage and vector
   counts, ordering, dimensions, and checksums must agree. Generated pages and
   source filenames must not collide.
@@ -37,6 +41,7 @@ From the checkout root on Windows:
 ```bash
 venv/Scripts/python.exe -m pytest tests/test_collection_bundle.py tests/test_zz_audit_bundle.py tests/test_zz_audit_marking.py tests/test_zz_audit_static.py -q
 venv/Scripts/python.exe -m pytest tests/test_clone_safety.py tests/test_sync_governance_restart.py tests/test_collection_settings_hardening.py -q
+venv/Scripts/python.exe -m pytest tests/test_tasks_skills.py -q
 venv/Scripts/python.exe -m pytest tests/test_static_export_names.py tests/test_static_export_performance.py tests/test_static_book.py -q
 ```
 
