@@ -105,3 +105,15 @@ def test_reports_are_capped_shortened_and_garbage_is_harmless():
     long = "The figure is 987654 " + "and so on " * 60 + "."
     assert len(uncited_claims(long, [])[0]["sentence"]) <= 240
     assert uncited_claims(None, None) == []
+
+
+def test_digits_inside_an_identifier_do_not_back_a_figure():
+    """Found by the browser tests: the sample register's "FT-2026-047" let an
+    invented "47 spare tablets" pass, and a table full of identifiers let
+    almost any small number through."""
+    register = '{"assignment_id": "FT-2026-047", "checkout_id": "C-1013", "checkout_date": "2026-09-07"}'
+    assert uncited_claims("The desk holds 47 spare tablets.", [], register) == [
+        {"sentence": "The desk holds 47 spare tablets.", "missing": ["47"]}
+    ]
+    # A date's parts still count, and an identifier is still matched whole.
+    assert uncited_claims("C-1013 went out on 7 September 2026.", [], register) == []

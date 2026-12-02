@@ -125,7 +125,12 @@ def uncited_claims(answer: str, sources: Sequence[dict], context: str = "") -> L
 
 def _uncited(answer: str, sources: List[dict], context: str) -> List[dict]:
     evidence = " ".join([context, *(str(s.get("text_snippet") or "") for s in sources)])
-    have_figures = _figures_in_passage(evidence)
+    # The digits inside an identifier are not figures it states: a register
+    # holding "FT-2026-047" does not back "47 spare tablets". Over a whole
+    # inlined table that slip let nearly every small number pass. Dates
+    # ("2026-09-07") hold no letter, so their parts still count, and the
+    # identifiers themselves are still matched whole below.
+    have_figures = _figures_in_passage(_IDENTIFIER.sub(" ", evidence))
     compact = _compact(evidence)
     flagged: List[dict] = []
     for start, end in sentences(answer):
