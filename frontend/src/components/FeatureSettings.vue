@@ -109,7 +109,7 @@
             <p class="text-xs text-base-content/45 max-w-[60ch]">
               The model everyone on this server gets without setting anything up. People can still connect
               their own under
-              <button type="button" class="link link-primary" @click="$emit('open-section', 'providers')">AI Providers</button>.
+              <button type="button" class="link link-primary" @click="$emit('open-section', 'providers')">{{ aiText('AI Providers') }}</button>.
             </p>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="form-control">
@@ -202,13 +202,12 @@
             </div>
             <p class="text-xs text-base-content/45 mt-2 max-w-[60ch]" data-testid="trust-no-one-note">
               <template v-if="form.trust_no_one">
-                Every source is checked for instructions aimed at an AI model and for personal data.
+                {{ aiText('Every source is checked for instructions aimed at an AI model and for personal data.') }}
                 What happens to an injection finding, the personal data threshold and masking are under
                 Policy on the <button type="button" class="link link-primary" @click="$emit('switch-tab', 'admin')">Admin</button> page.
               </template>
               <template v-else>
-                The people adding sources are trusted, so sources are not checked for instructions aimed at
-                an AI model or for personal data. The content policy and blocklist still apply.
+                {{ aiText('The people adding sources are trusted, so sources are not checked for instructions aimed at an AI model or for personal data.') }} The content policy and blocklist still apply.
               </template>
             </p>
           </template>
@@ -226,6 +225,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { aiText } from '../utils/terminology'
 import { CheckCircle2, CircleAlert, MinusCircle, ShieldAlert, ShieldCheck, XCircle } from 'lucide-vue-next'
 import http from '../utils/http'
 import { useProviderStore } from '../stores/providerStore'

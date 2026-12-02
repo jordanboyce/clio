@@ -80,6 +80,7 @@ import { CheckCircle2, CircleAlert, MinusCircle, Settings, XCircle } from 'lucid
 import http from '../utils/http'
 import { useProviderStore } from '../stores/providerStore'
 import { useStatsStore } from '../stores/statsStore'
+import { aiText } from '../utils/terminology'
 
 // Each state has its own icon as well as its own colour, so it can be told
 // apart without colour.
@@ -108,7 +109,7 @@ const root = ref(null)
 // connected in this browser counts too, and only the browser can see it.
 const features = computed(() => server.value.map((f) => {
   const known = STATES[f.state] ? f : { ...f, state: 'unavailable' }
-  const withShort = { ...known, short: SHORT[f.id] || f.label }
+  const withShort = { ...known, short: f.id === 'ai' ? aiText('AI') : (SHORT[f.id] || f.label) }
   if (f.id !== 'ai' || f.state !== 'off' || !providerStore.activeProviderId) return withShort
   return {
     ...withShort,

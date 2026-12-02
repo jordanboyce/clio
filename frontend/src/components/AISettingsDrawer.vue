@@ -14,11 +14,11 @@
     <div ref="panelRef" tabindex="-1" class="absolute right-0 top-0 h-full w-80 max-w-[85vw] bg-base-100 shadow-2xl flex flex-col outline-none">
       <!-- Header -->
       <div class="flex items-center justify-between p-4 border-b border-base-300">
-        <h3 :id="titleId" class="text-sm font-bold">{{ title }}</h3>
+        <h3 :id="titleId" class="text-sm font-bold">{{ aiText(title) }}</h3>
         <button
           class="btn btn-ghost btn-sm btn-circle"
           @click="close"
-          :aria-label="`Close ${title.toLowerCase()}`"
+          :aria-label="`Close ${aiText(title).toLowerCase()}`"
         >
           <X :size="18" />
         </button>
@@ -30,7 +30,7 @@
         <!-- Section 1: which model answers. Read-only: it is chosen once, in
              the top bar, and every surface follows it. -->
         <div v-if="hasAnyProvider" class="space-y-1.5">
-          <span class="text-xs font-semibold text-base-content/60 uppercase tracking-wider">AI model</span>
+          <span class="text-xs font-semibold text-base-content/60 uppercase tracking-wider">{{ aiText('AI model') }}</span>
           <div class="flex items-center gap-2 px-3 py-2 rounded-lg border border-base-300 bg-base-200/60 text-sm">
             <Feather :size="13" class="text-primary flex-shrink-0" aria-hidden="true" />
             <span class="flex-1 truncate">
@@ -166,6 +166,7 @@ import { computed, ref } from 'vue'
 import { useOverlayFocus } from '../composables/useOverlayFocus'
 import { Feather, X } from 'lucide-vue-next'
 import { useProviderStore } from '../stores/providerStore'
+import { aiText } from '../utils/terminology'
 import { useUiStore } from '../stores/uiStore'
 import { getProviderDisplayName, isLocalProvider } from '../utils/aiProviders.js'
 

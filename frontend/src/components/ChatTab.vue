@@ -807,7 +807,7 @@
               :class="{ 'btn-disabled opacity-40': sendDisabled }"
               :disabled="sendDisabled"
               @click="sendMessage"
-              title="No AI model is connected: find the matching passages instead"
+              :title="aiText('No AI model is connected: find the matching passages instead')"
               data-testid="chat-send"
             >
               <Search :size="14" aria-hidden="true" />
@@ -840,6 +840,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, toRef } from 'vue'
+import { aiText } from '../utils/terminology'
 import http from '../utils/http'
 import AnswerEvidence from './AnswerEvidence.vue'
 import { answerWithReferences } from '../utils/answerEvidence'
@@ -1560,12 +1561,12 @@ const sendMessage = async (resend = null) => {
     // until then "none connected" is not known yet.
     if (!providerStore.serverLoaded) {
       inputMessage.value = userContent
-      error.value = 'Still checking which AI models are connected. Try again in a moment.'
+      error.value = aiText('Still checking which AI models are connected. Try again in a moment.')
       return
     }
     searchStore.setQuery(userContent)
     searchStore.runOnOpen = true
-    ui.notify('No AI model is connected, so here are the matching passages instead.', 'info')
+    ui.notify(aiText('No AI model is connected, so here are the matching passages instead.'), 'info')
     emit('switch-tab', 'search')
     return
   }

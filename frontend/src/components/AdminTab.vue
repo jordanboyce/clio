@@ -186,7 +186,7 @@
                     </template>
                   </div>
                   <p class="mt-1 text-base-content/50">
-                    Text like this can steer an AI that reads the source. Approving keeps the warning on the
+                    {{ aiText('Text like this can steer an AI that reads the source.') }} Approving keeps the warning on the
                     source but takes it off this list; it does not hide the source. Removing it counts as a
                     confirmed hit for the rules above; approving counts as a miss — rules that are usually
                     wrong are turned down automatically (see Scanner tuning below).
@@ -689,6 +689,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { aiText } from '../utils/terminology'
 import { RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import AdminFleetPanel from './AdminFleetPanel.vue'
 import AdminPeoplePanel from './AdminPeoplePanel.vue'

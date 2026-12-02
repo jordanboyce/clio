@@ -53,7 +53,7 @@
       <div class="form-control">
         <label class="label pb-1" for="pack-body">
           <span class="label-text font-medium">Guidance <span class="text-error" aria-hidden="true">*</span></span>
-          <span class="label-text-alt text-base-content/50">Markdown — given to the AI as background, labelled as written by an admin</span>
+          <span class="label-text-alt text-base-content/50">{{ aiText('Markdown — given to the AI as background, labelled as written by an admin') }}</span>
         </label>
         <textarea
           id="pack-body"
@@ -123,6 +123,7 @@ Example:
 
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { aiText } from '../utils/terminology'
 import { X, Save, Trash2 } from 'lucide-vue-next'
 import { useExpertiseStore } from '../stores/expertiseStore'
 import { useUiStore } from '../stores/uiStore'

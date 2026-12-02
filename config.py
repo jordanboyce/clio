@@ -998,6 +998,12 @@ class Settings(BaseSettings):
     # UI feature flags
     enable_chat_tab: bool = True  # Show/hide the Chat tab in the frontend
 
+    # Vocabulary the interface uses for the technology: "ai" (artificial
+    # intelligence, the default) or "si" (superintelligence, the spelling
+    # United States federal work moved to by executive order in 2025-11).
+    # Display only: API field names and HTTP headers keep the AI spelling.
+    ai_terminology: Literal["ai", "si"] = "ai"
+
     # v3.0: CSV indexing configuration
     csv_row_level_indexing: bool = True  # Index CSV rows individually
 

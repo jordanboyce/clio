@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <header>
-      <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>Connect your AI tools</h1>
+      <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>{{ aiText('Connect your AI tools') }}</h1>
       <p class="mt-1.5 text-[13px] leading-snug text-base-content/65 max-w-3xl">
         <template v-if="oauth.enabled">
           Search your sources from Claude Desktop, claude.ai, ChatGPT, Claude Code, Codex, AnythingLLM, or VS Code using MCP.
@@ -29,7 +29,7 @@
     </div>
 
     <div v-if="!mcpSettings.enable_mcp" class="alert">
-      <span class="text-sm">{{ userStore.adminConsole ? 'Enable MCP to connect your AI tools.' : 'Ask your administrator to enable MCP for this deployment.' }}</span>
+      <span class="text-sm">{{ userStore.adminConsole ? aiText('Enable MCP to connect your AI tools.') : 'Ask your administrator to enable MCP for this deployment.' }}</span>
     </div>
 
     <template v-else>
@@ -591,7 +591,7 @@
                 <span class="badge badge-ghost badge-sm font-normal">Experimental</span>
               </h2>
               <p class="mt-1 text-sm text-base-content/60">
-                Browsers are starting to carry their own AI agents. With WebMCP, this page offers them Clio's read-only
+                {{ aiText('Browsers are starting to carry their own AI agents.') }} With WebMCP, this page offers them Clio's read-only
                 tools directly: no server URL, no token, and your collections exactly as you see them here.
               </p>
             </div>
@@ -691,6 +691,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { aiText } from '../utils/terminology'
 import { ShieldAlert, Plug, Wrench, MessageSquareText, FileText } from 'lucide-vue-next'
 import http from '../utils/http'
 import { formatDateTime } from '../utils/format'

@@ -237,12 +237,12 @@
         <p v-else>This deployment runs air-gapped, so only local and self-hosted models are offered.</p>
         <!-- Skipping is a real path, not a footnote: search, citations and
              MCP all work without a model, so it gets a visible button. -->
-        <button class="btn btn-ghost btn-sm mt-3" @click="skipProvider">Skip for now and search without AI answers</button>
+        <button class="btn btn-ghost btn-sm mt-3" @click="skipProvider">{{ aiText('Skip for now and search without AI answers') }}</button>
       </div>
 
       <!-- Trust copy footer -->
       <div class="mt-8 text-center text-[11px] text-base-content/45 leading-relaxed">
-        Sources are stored on your Clio server. Hosted AI and embedding providers receive the text they process.
+        Sources are stored on your Clio server. {{ aiText('Hosted AI and embedding providers receive the text they process.') }}
       </div>
     </div>
   </div>
@@ -250,6 +250,7 @@
 
 <script setup>
 import { ref, computed, nextTick, watch, onMounted, toRef } from 'vue'
+import { aiText } from '../utils/terminology'
 import { useOverlayFocus } from '../composables/useOverlayFocus'
 import { Check, ScrollText } from 'lucide-vue-next'
 import http from '../utils/http'

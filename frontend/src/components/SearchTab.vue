@@ -34,9 +34,9 @@
       </div>
       <div class="search-toolbar flex flex-wrap items-center gap-x-2 gap-y-2 mt-3">
         <label class="option-chip" :class="{ 'is-on': localSynthesize && aiActive, 'is-unavailable': !configuredProviderIds.length }"
-          :title="configuredProviderIds.length ? 'Summarize the matching passages with source references' : 'Connect an AI provider in Settings to enable answers'">
+          :title="configuredProviderIds.length ? 'Summarize the matching passages with source references' : aiText('Connect an AI provider in Settings to enable answers')">
           <input v-model="localSynthesize" type="checkbox" class="toggle toggle-sm toggle-primary" :disabled="loading || !configuredProviderIds.length" />
-          <span>AI answer</span>
+          <span>{{ aiText('AI answer') }}</span>
         </label>
         <label class="option-chip">
           <span>Results</span>
@@ -69,7 +69,7 @@
         <span class="badge badge-sm badge-outline">{{ searchModeLabel }}</span>
         <span class="badge badge-sm badge-outline">Top {{ searchStore.topK }}</span>
         <span v-if="aiActive" class="badge badge-sm badge-outline badge-primary">
-          AI answer
+          {{ aiText('AI answer') }}
         </span>
       </div>
       <progress class="progress progress-primary w-full mt-2" aria-label="Searching"></progress>
@@ -204,7 +204,7 @@
                     &middot; {{ countOf(entry.results?.length || 0, 'result') }}
                     &middot; Top {{ entry.topK }}
                     <span v-if="entry.aiResponses && entry.aiResponses.length > 0">
-                      &middot; {{ countOf(entry.aiResponses.length, 'AI answer') }}
+                      &middot; {{ countOf(entry.aiResponses.length, aiText('AI answer')) }}
                     </span>
                   </div>
                 </div>
@@ -245,6 +245,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { aiText } from '../utils/terminology'
 import http from '../utils/http'
 import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon } from 'lucide-vue-next'
 import { countOf, formatAgo } from '../utils/format'
@@ -505,16 +506,16 @@ const aiActive = computed(() => {
 
 // Label for the settings button: which AI will answer, or why none will.
 const providerSummary = computed(() => {
-  if (!configuredProviderIds.value.length) return 'No AI connected'
+  if (!configuredProviderIds.value.length) return aiText('No AI connected')
   const count = selectedProviders.value.length
-  if (!count) return 'No AI available'
+  if (!count) return aiText('No AI available')
   const model = providerStore.activeModel || providerStore.deploymentDefault.model || ''
   return getProviderDisplayName(selectedProviders.value[0]) + (model ? ` · ${model}` : '')
 })
 
-const loadingHeadline = computed(() => aiActive.value ? 'Searching and preparing AI results' : 'Searching your sources')
+const loadingHeadline = computed(() => aiActive.value ? aiText('Searching and preparing AI results') : 'Searching your sources')
 const loadingPhaseMessage = computed(() => aiActive.value
-  ? 'AI answers and ranking can take a little longer. You can cancel at any time.'
+  ? aiText('AI answers and ranking can take a little longer. You can cancel at any time.')
   : 'Finding passages that match your query.')
 
 const cacheStats = computed(() => searchStore.getCacheStats())
@@ -699,12 +700,12 @@ const executeSearch = async () => {
       }))
       if (!isCurrent()) return
       const successful = providerResults.filter(result => !result.error)
-      if (!successful.length) throw new Error(providerResults[0]?.error || 'All AI searches failed')
+      if (!successful.length) throw new Error(providerResults[0]?.error || aiText('All AI searches failed'))
       const failed = providerResults.filter(result => result.error)
       const missingAnswers = options.synthesize ? successful.filter(result => !result.synthesis) : []
       providerWarnings.value = [
         ...failed.map(result => `${getProviderDisplayName(result.provider)} could not complete this search.`),
-        ...missingAnswers.map(result => `${getProviderDisplayName(result.provider)} returned passages without an AI answer.`),
+        ...missingAnswers.map(result => aiText(`${getProviderDisplayName(result.provider)} returned passages without an AI answer.`)),
       ].join(' ')
       searchStore.setSearchResults({
         query, topK, collectionId, options,

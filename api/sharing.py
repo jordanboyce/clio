@@ -88,6 +88,9 @@ async def get_current_user(
         # The per-collection storage cap, so the UI can show it without a
         # second round-trip (0 = unlimited).
         "collection_storage_limit_bytes": settings.collection_storage_limit_bytes,
+        # The vocabulary the interface uses for the technology ("ai" or
+        # "si"); the browser keeps a person's own choice beside it.
+        "ai_terminology": settings.ai_terminology,
     }
 
 

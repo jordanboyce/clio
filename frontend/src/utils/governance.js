@@ -2,6 +2,8 @@
 // search results, collection cards, and the admin console agree on what a
 // label or a policy status looks like. DaisyUI semantic tokens only.
 
+import { aiText } from './terminology'
+
 export const SENSITIVITY_LEVELS = ['public', 'internal', 'confidential', 'restricted']
 
 export const SENSITIVITY_HELP = {
@@ -43,7 +45,7 @@ export function classificationTitle(info, inherited = false) {
   if (!info) return ''
   const where = inherited ? ' (from the collection)' : ''
   const rule = info.local_only ? LOCAL_ONLY_HELP : 'A label only. It does not change where the data may go.'
-  return `${info.label}${where}. ${info.description ? info.description + ' ' : ''}${rule}`
+  return aiText(`${info.label}${where}. ${info.description ? info.description + ' ' : ''}${rule}`)
 }
 
 // Whether a label is worth a badge at all — "internal" is the default and
@@ -97,10 +99,10 @@ export function instructionTextNote(source) {
     cls: high ? 'badge-warning' : 'badge-warning badge-outline',
     categories: cats,
     excerpts: mark.excerpts || [],
-    title:
+    title: aiText(
       'This passage contains wording that addresses an AI assistant' +
       (cats.length ? ` (${cats.join(', ')})` : '') +
-      '. It is quoted from the source and shown as data; nothing here is an instruction to you or to Clio.',
+      '. It is quoted from the source and shown as data; nothing here is an instruction to you or to Clio.'),
   }
 }
 

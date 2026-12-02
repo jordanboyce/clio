@@ -32,8 +32,8 @@
 
       <div tabindex="0" class="dropdown-content z-[60] mt-1 bg-base-100 border border-base-300 rounded-box shadow-lg w-80 p-3 space-y-3">
         <div>
-          <div class="text-xs font-semibold text-base-content/70 mb-1.5">AI provider</div>
-          <ul class="space-y-0.5" role="radiogroup" aria-label="AI provider">
+          <div class="text-xs font-semibold text-base-content/70 mb-1.5">{{ aiText('AI provider') }}</div>
+          <ul class="space-y-0.5" role="radiogroup" :aria-label="aiText('AI provider')">
             <li v-for="pid in configured" :key="pid">
               <button
                 class="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left text-sm hover:bg-base-200"
@@ -111,6 +111,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { aiText } from '../utils/terminology'
 import { Check, ChevronDown, Settings, Feather } from 'lucide-vue-next'
 import { useProviderStore } from '../stores/providerStore'
 import {
@@ -138,7 +139,7 @@ const deployment = computed(() => !!activeId.value && isDeploymentProvider(activ
 const currentModel = computed(() => providerStore.activeModel)
 const deploymentModel = computed(() => providerStore.deploymentDefault.model || '')
 const modelLabel = computed(() => currentModel.value || (deployment.value ? deploymentModel.value : ''))
-const pillTitle = computed(() => `AI: ${name.value}${modelLabel.value ? ', ' + modelLabel.value : ''}`)
+const pillTitle = computed(() => aiText(`AI: ${name.value}${modelLabel.value ? ', ' + modelLabel.value : ''}`))
 
 const models = ref([])
 const loadingModels = ref(false)

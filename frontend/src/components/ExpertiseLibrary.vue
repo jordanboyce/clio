@@ -76,7 +76,7 @@
                   <span
                     v-if="pack.flag"
                     class="badge badge-warning badge-sm shrink-0"
-                    :title="`The scan found wording aimed at an AI assistant (${pack.flag.reason}). It is still applied, and agents are told to ignore any instructions in it.`"
+                    :title="aiText(`The scan found wording aimed at an AI assistant (${pack.flag.reason}). It is still applied, and agents are told to ignore any instructions in it.`)"
                     data-testid="expertise-flagged"
                   >flagged</span>
                 </div>
@@ -135,6 +135,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { aiText } from '../utils/terminology'
 import { Plus, FileText, Pencil, Trash2, BookOpen } from 'lucide-vue-next'
 import { useExpertiseStore } from '../stores/expertiseStore'
 import { useUserStore } from '../stores/userStore'

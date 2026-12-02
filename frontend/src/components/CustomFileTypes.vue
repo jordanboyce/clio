@@ -148,10 +148,10 @@
                     v-model="form.useAi"
                     :disabled="!store.aiAvailable"
                   />
-                  <span class="label-text font-medium">Use AI model to refine the suggestion</span>
+                  <span class="label-text font-medium">{{ aiText('Use AI model to refine the suggestion') }}</span>
                 </label>
                 <p v-if="!store.aiAvailable" class="text-xs text-warning mt-1" data-testid="cft-no-ai">
-                  No chat model is configured — AI suggestion is unavailable.
+                  {{ aiText('No chat model is configured — AI suggestion is unavailable.') }}
                 </p>
                 <p v-else class="text-xs text-base-content/50 mt-1">
                   An excerpt of the file (bounded, lists shortened to 3 items) will be sent to the configured
@@ -336,7 +336,7 @@
                 <div v-if="aiFellBack" class="alert alert-warning py-2 text-sm flex items-start gap-2" data-testid="cft-ai-fallback">
                   <AlertTriangle :size="14" class="flex-shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
-                    <p class="font-medium">AI suggestion fell back to rules</p>
+                    <p class="font-medium">{{ aiText('AI suggestion fell back to rules') }}</p>
                     <p class="text-xs mt-0.5">{{ aiError }}</p>
                   </div>
                 </div>
@@ -510,6 +510,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { aiText } from '../utils/terminology'
 import http from '../utils/http'
 import { useUserStore } from '../stores/userStore'
 import { useUiStore } from '../stores/uiStore'

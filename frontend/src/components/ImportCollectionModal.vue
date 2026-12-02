@@ -89,6 +89,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { aiText } from '../utils/terminology'
 import { CheckCircle, RefreshCw } from 'lucide-vue-next'
 import http from '../utils/http'
 import { useModal } from '../composables/useModal'
@@ -167,7 +168,7 @@ const markingLine = computed(() => {
   const sentence = what[0].toUpperCase() + what.slice(1)
   if (!m.local_only) return `${sentence} The markings are kept.`
   return `${sentence} The markings are kept, so the imported collection stays on this server: `
-    + 'no outside AI model, agent or app is given it'
+    + aiText('no outside AI model, agent or app is given it')
     + (m.unknown?.length ? `. ${m.unknown.join(', ')} ${m.unknown.length === 1 ? 'is' : 'are'} not on this server's list of markings, and so ${m.unknown.length === 1 ? 'is' : 'are'} treated as local only` : '')
     + (m.keyword_only ? '. This server\'s embedding provider is outside the network, so it will be searched by keyword only.' : '.')
 })

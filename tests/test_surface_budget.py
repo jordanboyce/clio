@@ -15,7 +15,7 @@ import services.mcp_server as mcp
 ROOT = Path(__file__).resolve().parent.parent
 
 # Raise only together with a reason in the commit message.
-SETTINGS_BUDGET = 198
+SETTINGS_BUDGET = 199
 MCP_TOOLS_BUDGET = 32
 # Characters of tools/list, about four to a token.
 FULL_TOOLS_CHARS_BUDGET = 70_000

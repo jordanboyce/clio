@@ -342,6 +342,15 @@ def test_marking_through_the_api(catalog, open_client, indexer, tmp_path):
     assert MARKING in {m["id"] for m in me["classifications"]} and me["embedding_external"] is False
 
 
+def test_the_interface_vocabulary_reaches_the_browser(open_client, monkeypatch):
+    """AI_TERMINOLOGY rides on /api/user/me, both spellings."""
+    import config
+
+    for value in ("si", "ai"):
+        monkeypatch.setattr(config.settings, "ai_terminology", value)
+        assert open_client.get("/api/user/me").json()["ai_terminology"] == value
+
+
 def test_marking_a_collection_through_the_api(catalog, open_client, fresh_db):
     cid = open_client.post("/api/collections", json={"name": "drawings"}).json()["id"]
 

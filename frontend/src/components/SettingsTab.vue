@@ -96,6 +96,26 @@
             </div>
           </div>
 
+          <!-- Terminology: what the interface calls the technology -->
+          <div class="pb-8">
+            <div class="text-sm font-medium">Terminology</div>
+            <p class="text-xs text-base-content/55 mt-1 mb-4">
+              Words shown for the technology. Super intelligence follows the United States executive
+              order's vocabulary for federal work.
+            </p>
+            <div role="radiogroup" aria-label="Terminology" class="flex flex-wrap gap-2 max-w-2xl">
+              <button
+                v-for="opt in TERMINOLOGY_OPTIONS"
+                :key="opt.id"
+                type="button"
+                class="btn btn-sm font-normal"
+                :class="terminologyId === opt.id ? 'btn-neutral' : 'btn-ghost border border-base-300 text-base-content/70'"
+                :aria-pressed="terminologyId === opt.id"
+                @click="setTerminology(opt.id)"
+              >{{ opt.label }}</button>
+            </div>
+          </div>
+
           <!-- Interface (advanced) -->
           <div v-if="advanced" class="pt-6 border-t border-base-300/60">
             <p class="text-xs uppercase tracking-[0.14em] font-semibold text-base-content/50 mb-4">Advanced</p>
@@ -165,7 +185,7 @@
 
         <!-- ═══ AI Providers ═══ -->
         <section v-show="activeSection === 'providers'" aria-labelledby="settings-providers">
-          <h2 id="settings-providers" class="sr-only">AI Providers</h2>
+          <h2 id="settings-providers" class="sr-only">{{ aiText('AI Providers') }}</h2>
 
           <p v-if="!systemInfo.offline_mode" class="text-sm text-base-content/60 leading-relaxed max-w-[60ch] mb-6">
             The model that writes answers in Ask, Find and Reports. Keys stay in this browser and,
@@ -676,7 +696,7 @@
                   </template>
                   <template v-else-if="selectedEmbeddingProvider.key_source === 'provider_card'">
                     Using the {{ selectedEmbeddingProvider.label }} key saved under
-                    <button class="link" @click="activeSection = 'providers'">AI Providers</button>.
+                    <button class="link" @click="activeSection = 'providers'">{{ aiText('AI Providers') }}</button>.
                     Enter a key here only to use a different one for search.
                   </template>
                   <template v-else-if="selectedEmbeddingProvider.key_source === 'embedding'">
@@ -729,9 +749,9 @@
             <div>
               <div class="text-sm font-medium">OCR engine</div>
               <p class="text-xs text-base-content/55 mt-1 leading-relaxed max-w-[56ch]">
-                Used when OCR is on. Vision AI reads each page with a multimodal model — most
+                Used when OCR is on. {{ aiText('Vision AI reads each page with a multimodal model') }} — most
                 accurate for complex layouts and degraded scans. Providers come from
-                <button class="link link-primary" @click="activeSection = 'providers'">AI Providers</button>;
+                <button class="link link-primary" @click="activeSection = 'providers'">{{ aiText('AI Providers') }}</button>;
                 keys and a vision-capable model are reused automatically.
               </p>
 
@@ -743,7 +763,7 @@
                   <select id="vision-provider" v-model="visionProvider" class="select select-bordered select-sm w-full" @change="onOcrProviderChange">
                     <option value="none">Local — Docling / Tesseract (free, offline)</option>
                     <option v-for="opt in ocrConfiguredProviders" :key="opt.value" :value="opt.value">
-                      Vision AI — {{ opt.label }}
+                      {{ aiText('Vision AI') }} — {{ opt.label }}
                     </option>
                   </select>
                 </div>
@@ -835,10 +855,10 @@
             <div class="pt-6 border-t border-base-300/50">
               <div class="flex items-start justify-between gap-8">
                 <div class="min-w-0">
-                  <div class="text-sm font-medium">AI column detection</div>
+                  <div class="text-sm font-medium">{{ aiText('AI column detection') }}</div>
                   <p class="text-xs text-base-content/55 mt-1 leading-relaxed max-w-[52ch]">
                     When importing CSV or Excel files, column names and sample values are sent to
-                    your AI provider to identify roles that heuristics can't determine.
+                    your {{ aiText("AI provider to identify roles that heuristics can't determine.") }}
                   </p>
                   <p v-if="inferenceSettingsSaved" class="text-success text-xs mt-1.5" role="status">Saved</p>
                 </div>
@@ -847,7 +867,7 @@
                   class="toggle toggle-primary toggle-sm flex-shrink-0 mt-0.5"
                   v-model="llmSchemaInferenceEnabled"
                   @change="saveInferenceSettings"
-                  aria-label="Enable AI column detection"
+                  :aria-label="aiText('Enable AI column detection')"
                 />
               </div>
             </div>
@@ -978,7 +998,7 @@
           </dl>
 
           <p v-if="systemInfo.offline_mode" class="text-xs text-base-content/50 mt-4 leading-relaxed max-w-[56ch]">
-            Cloud AI providers are disabled and models load from the local cache only.
+            {{ aiText('Cloud AI providers are disabled and models load from the local cache only.') }}
             This deployment makes no outbound connections beyond the endpoints configured on your network.
           </p>
 
@@ -1055,6 +1075,7 @@ import { researchApi } from '../utils/researchApi.js'
 import { ChevronDown, Check, Plus, RefreshCw, ShieldCheck, ShieldAlert, AlertTriangle, X } from 'lucide-vue-next'
 import { countOf } from '../utils/format'
 import PageHeader from './PageHeader.vue'
+import { terminologyId, setTerminology, aiText } from '../utils/terminology'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useLayoutStore } from '../stores/layoutStore'
@@ -1117,7 +1138,8 @@ const ALL_SECTIONS = [
   { id: 'data', label: 'Data' },
   { id: 'system', label: 'System' },
 ]
-const SECTIONS = computed(() => ALL_SECTIONS)
+const SECTIONS = computed(() =>
+  ALL_SECTIONS.map((s) => (s.id === 'providers' ? { ...s, label: aiText('AI Providers') } : s)))
 
 // "system" is the absence of a choice: no stored theme, light or dark
 // following the OS. Without it the picker had no way back once someone
@@ -1129,6 +1151,13 @@ const THEMES = [
   { id: 'cupcake', label: 'Cupcake' },
   { id: 'nord', label: 'Nord' },
   { id: 'dracula', label: 'Dracula' },
+]
+
+// What the interface calls the technology (utils/terminology.js). The labels
+// name both vocabularies, so they stay literal.
+const TERMINOLOGY_OPTIONS = [
+  { id: 'ai', label: 'Artificial intelligence (AI)' },
+  { id: 'si', label: 'Super intelligence (SI)' },
 ]
 
 // Under private collections, deployment-wide settings are ADMIN_EMAILS-only
@@ -1361,7 +1390,7 @@ const embeddingKeyOnFile = computed(() => {
 const embeddingKeyPlaceholder = computed(() => {
   const p = selectedEmbeddingProvider.value
   if (!p) return ''
-  if (p.key_source === 'provider_card') return `blank = use the ${p.label} key from AI Providers`
+  if (p.key_source === 'provider_card') return aiText(`blank = use the ${p.label} key from AI Providers`)
   if (embeddingKeyOnFile.value) return 'blank = keep the saved key'
   return p.needs_key ? 'paste your key' : 'blank if not required'
 })

@@ -5,7 +5,7 @@
       <div>
         <h3 class="font-semibold">Check a draft</h3>
         <p class="text-sm text-base-content/60 max-w-prose">
-          Paste a draft, a report section or an answer an AI wrote. Every quotation is looked for word for word in the
+          {{ aiText('Paste a draft, a report section or an answer an AI wrote.') }} Every quotation is looked for word for word in the
           source it cites, on the page it cites; every citation is matched to a source here, and the reference list is
           checked against the text. Nothing is saved{{ useModel ? '' : ', and nothing leaves this server' }}.
         </p>
@@ -199,6 +199,7 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { aiText } from '../utils/terminology'
 import { Check, CircleAlert, CircleCheck, Copy, Download, Info, TriangleAlert } from 'lucide-vue-next'
 import { researchApi, pageUrl } from '../utils/researchApi.js'
 import {

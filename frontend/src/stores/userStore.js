@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import http from '../utils/http'
+import { setDeploymentTerminology } from '../utils/terminology'
 
 export const useUserStore = defineStore('user', () => {
   const userId = ref('')
@@ -49,6 +50,9 @@ export const useUserStore = defineStore('user', () => {
       classifications.value = Array.isArray(response.data.classifications) ? response.data.classifications : []
       embeddingExternal.value = !!response.data.embedding_external
       collectionStorageLimitBytes.value = response.data.collection_storage_limit_bytes || 0
+      // The deployment's display vocabulary (AI_TERMINOLOGY); a person's own
+      // choice, when one was made, wins in utils/terminology.
+      setDeploymentTerminology(response.data.ai_terminology)
       loaded.value = true
     } catch (err) {
       console.error('Failed to load user info:', err)

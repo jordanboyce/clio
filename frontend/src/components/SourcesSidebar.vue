@@ -1149,7 +1149,7 @@
             Someone already looked at this. The note stays on the source so the decision is reviewable, and it is no longer in the admin queue.
           </template>
           <template v-else>
-            Some wording here resembles text that tries to steer an AI reading the source. The source stays searchable. A low-confidence match is usually ordinary prose or a quoted example.
+            {{ aiText('Some wording here resembles text that tries to steer an AI reading the source. The source stays searchable. A low-confidence match is usually ordinary prose or a quoted example.') }}
           </template>
         </p>
         <div v-if="injectionDoc" class="mt-4 space-y-3 max-h-[50vh] overflow-y-auto pr-1">
@@ -1323,6 +1323,7 @@
 
 <script setup>
 import { ref, shallowRef, computed, markRaw, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { aiText } from '../utils/terminology'
 import http from '../utils/http'
 import EmbeddingMismatchNotice from './EmbeddingMismatchNotice.vue'
 import FailedSources from './FailedSources.vue'
@@ -1883,7 +1884,7 @@ async function applyBulkClassification(event) {
   const sources = sourceCount(result.done)
   if (marking?.local_only) {
     ui.notify(
-      `Marked ${sources} ${marking.label}. This collection is now closed to outside AI models, agents and apps.` +
+      aiText(`Marked ${sources} ${marking.label}. This collection is now closed to outside AI models, agents and apps.`) +
       (userStore.embeddingExternal ? ' Text already indexed was sent to the embedding provider before the marking.' : ''),
       'success', { duration: 10000 },
     )

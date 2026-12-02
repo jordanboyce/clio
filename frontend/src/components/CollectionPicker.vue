@@ -45,7 +45,7 @@
             <span
               v-if="c.local_only"
               class="text-error"
-              title="Holds local-only data: no outside AI model, agent or app is given it"
+              :title="aiText('Holds local-only data: no outside AI model, agent or app is given it')"
               aria-label="Holds local-only data"
               data-testid="collection-local-only"
             ><ShieldBan :size="12" aria-hidden="true" /></span>
@@ -66,6 +66,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { aiText } from '../utils/terminology'
 import { AlertTriangle, Check, ChevronDown, Layers, Plus, ShieldBan } from 'lucide-vue-next'
 
 const props = defineProps({

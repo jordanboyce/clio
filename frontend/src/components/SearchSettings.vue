@@ -10,14 +10,14 @@
       </header>
       <div class="flex-1 overflow-y-auto p-5 space-y-7">
         <fieldset class="space-y-4">
-          <legend class="font-semibold px-0">AI assistance</legend>
-          <p v-if="!configuredProviders.length" class="text-sm text-base-content/75 leading-relaxed">Search works without AI. <button class="link link-primary" @click="openProviderSettings">Connect a provider</button> to add answers and AI ranking.</p>
+          <legend class="font-semibold px-0">{{ aiText('AI assistance') }}</legend>
+          <p v-if="!configuredProviders.length" class="text-sm text-base-content/75 leading-relaxed">{{ aiText('Search works without AI.') }} <button class="link link-primary" @click="openProviderSettings">Connect a provider</button> {{ aiText('to add answers and AI ranking.') }}</p>
           <label class="flex items-start justify-between gap-4 cursor-pointer">
             <span><span class="block text-sm font-medium">Write an answer</span><span class="block text-sm text-base-content/75 mt-1">Summarize the matching passages with source references.</span></span>
             <input v-model="synthesize" type="checkbox" class="toggle toggle-primary shrink-0" :disabled="!configuredProviders.length" />
           </label>
           <label class="flex items-start justify-between gap-4 cursor-pointer">
-            <span><span class="block text-sm font-medium">Improve result order</span><span class="block text-sm text-base-content/75 mt-1">Ask AI to put the most relevant passages first. Adds processing time.</span></span>
+            <span><span class="block text-sm font-medium">Improve result order</span><span class="block text-sm text-base-content/75 mt-1">{{ aiText('Ask AI to put the most relevant passages first. Adds processing time.') }}</span></span>
             <input v-model="rerank" type="checkbox" class="toggle toggle-primary shrink-0" :disabled="!configuredProviders.length" />
           </label>
 
@@ -27,7 +27,7 @@
               <span class="flex-1 min-w-0 truncate font-medium">{{ getProviderDisplayName(providerId) }}<span v-if="modelName" class="font-normal text-base-content/60"> · {{ modelName }}</span></span>
               <span class="text-xs text-base-content/75">{{ isLocalProvider(providerId) ? 'On your network' : 'Hosted' }}</span>
             </div>
-            <p class="text-base-content/75 mt-1.5">Find uses the AI model chosen in the top bar. Change it there and Ask and Reports follow.</p>
+            <p class="text-base-content/75 mt-1.5">{{ aiText('Find uses the AI model chosen in the top bar. Change it there and Ask and Reports follow.') }}</p>
             <p v-if="(synthesize || rerank) && !isLocalProvider(providerId)" class="text-base-content/75 mt-1.5">This hosted provider receives your query and the matching passages.</p>
           </div>
         </fieldset>
@@ -61,6 +61,7 @@
 
 <script setup>
 import { computed, watch } from 'vue'
+import { aiText } from '../utils/terminology'
 import { Feather, X } from 'lucide-vue-next'
 import { useModal } from '../composables/useModal'
 import { useProviderStore } from '../stores/providerStore'

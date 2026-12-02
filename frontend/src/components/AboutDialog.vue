@@ -6,7 +6,7 @@
           <span class="brand-art brand-art-mark h-9 w-9 flex-shrink-0" aria-hidden="true"></span>
           <div class="min-w-0">
             <h2 id="about-title" class="text-base font-semibold leading-tight">Clio</h2>
-            <p class="text-xs text-base-content/50">Ask your sources. Check the evidence. Connect your AI tools.</p>
+            <p class="text-xs text-base-content/50">{{ aiText('Ask your sources. Check the evidence. Connect your AI tools.') }}</p>
           </div>
           <button type="button" class="side-icon-btn text-base-content/60 hover:text-base-content ml-auto self-start" aria-label="Close" @click="close">
             <X :size="15" aria-hidden="true" />
@@ -95,6 +95,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
+import { aiText } from '../utils/terminology'
 import { X, ShieldCheck, ShieldAlert } from 'lucide-vue-next'
 import http from '../utils/http'
 import { MOD } from '../utils/shortcuts'
