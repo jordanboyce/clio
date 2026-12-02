@@ -49,6 +49,18 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   outline-offset: 2px;
 }
 
+/* A select inside a DaisyUI dropdown keeps the classic native picker.
+   DaisyUI 5.5 turns every .select into Chromium's customizable select
+   (appearance: base-select), whose picker tries to move focus to an option
+   and, inside a dropdown panel, leaves it on <body>. The panel is open only
+   while it holds focus (:focus-within), so it closed — taking the picker
+   with it — the moment the select was clicked. `none` keeps DaisyUI's own
+   field and chevron; only the open list becomes the system's. */
+.dropdown .select,
+.dropdown .select select {
+  appearance: none;
+}
+
 /* Skip link: off-screen until it takes focus, then a chip in the top corner.
    The first Tab stop on every view, so the keyboard reaches the content
    without walking the header, the ribbon and the sources panel. */
