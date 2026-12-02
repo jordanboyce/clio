@@ -17,7 +17,7 @@ default install needs no configuration at all.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/01-ask-cited-answer-dark.png">
-  <img src="docs/screenshots/01-ask-cited-answer.png" alt="Clio's Ask tab: a question about equipment checkouts answered with [Source N] citations, a strip of source chips, and the Review evidence panel showing each cited passage beside a thumbnail of the page it came from, with the chart embedded in that page under it." width="100%">
+  <img src="docs/screenshots/01-ask-cited-answer.png" alt="Clio's Ask view: a question about equipment checkouts answered in two sentences, each ending in a Source citation chip, a strip of the five sources under the answer, and the Review evidence panel showing a cited passage beside a thumbnail of the PDF page it came from, with the chart embedded in that page under it." width="100%">
 </picture>
 
 Clio is named for the Muse of history: daughter of Zeus and of Mnemosyne,
@@ -368,6 +368,8 @@ goes through the app's access checks.
 | **Keep a folder or repository in sync** | Add sources | Point Clio at a folder or a git repository once; every later sync hashes the tree, skips unchanged files, re-indexes changed ones, and can prune documents whose file was deleted. *Sync* on a remote repository fetches first. The Sources panel says when a source is out of date and why (new commits, edited files, the remote ahead, an indexing run that did not finish); *Watch* re-syncs on an interval and every real change lands in the Updates feed (and an optional signed webhook). |
 | **Share an indexed collection with another Clio** | Collections | *Export* writes one `.clio.zip` (extracted text, pages, tables, vectors, and which embedding model made them); *Import* previews it, embeds the text again with this server's model (never extraction or OCR) and re-runs this server's content policy over it. |
 | **Arrange it your way** | Everywhere | A ribbon down the left edge holds every destination and action, grouped by purpose; hide, show or reorder items, show names beside the icons, or drag them (Settings → Layout, or right-click it). The Sources panel is a folder tree that follows where sources came from — a synced folder or repository keeps its structure, with labels and review flags on every row — and ticking a folder selects everything in it. `⌘K` / `Ctrl+K` opens a command palette for every destination, collection, recent chat, theme and action; `?` shows the shortcuts. |
+| **Put an answer on paper** | Ask, Reports, Administration | Print, or save as a PDF, from the browser: the page is the content only (no panels, no buttons), dark ink on white whichever theme is on screen, with the citations, the source list and the evidence passages kept. |
+| **Work from the keyboard or with a screen reader** | Everywhere | A "Skip to content" link, one heading per view, and a browser tab that names the view and the collection ("Find · Agency records · Clio"). Errors, progress and the arrival of an answer are announced; menus and the command palette keep and return focus; Windows high-contrast mode is supported. |
 | **Keep a shared corpus accountable** | Administration | Attribution on every document, an append-only audit trail (including agent reads if enabled), content-policy scanning with flag/quarantine/reject, sensitivity labels, blocklists, an acceptable-use gate. |
 
 **Privacy.** Clio is self-hosted and open source (MIT). Documents and indexes
@@ -381,8 +383,9 @@ disables cloud providers and model downloads entirely.
 The pictures follow your system theme; every one has a light and a dark
 version in [docs/screenshots](docs/screenshots). The sources are the
 fictional sample set from the welcome screen plus a two-page PDF with a
-chart on each page, a DOCX and a diagram, indexed on a laptop with a local
-Ollama model.
+chart on each page, a DOCX and a diagram, indexed on a laptop by the
+published image, with the answer written by a model served through Ollama.
+`scripts/screenshots.py` takes the whole set again.
 
 **Find** returns the passages that match, without a model. A PDF page or an
 image file shows a thumbnail of the page the passage came from, and a chart
@@ -390,7 +393,7 @@ embedded in that page appears under the passage.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/02-find-results-dark.png">
-  <img src="docs/screenshots/02-find-results.png" alt="The Find tab: a query with its matched words highlighted in each passage, page thumbnails beside a PDF result and a PNG result, and the bar chart embedded in the PDF page shown under its passage." width="100%">
+  <img src="docs/screenshots/02-find-results.png" alt="The Find view: ten matching passages for a query, with the matched words highlighted, a thumbnail of the page beside the PDF result, the bar chart embedded in that page shown under its passage, and a DOCX result below." width="100%">
 </picture>
 
 **Connect** hands the same collections to Claude Code, Codex, Cursor and any
@@ -399,7 +402,7 @@ client wants.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/03-connect-agents-dark.png">
-  <img src="docs/screenshots/03-connect-agents.png" alt="The Connect tab: the MCP server toggle, the personal access token form with its write and collection-scope options, and the connection details for a client." width="100%">
+  <img src="docs/screenshots/03-connect-agents.png" alt="The Connect view: the agent access (MCP) switch, the personal access token form with its write, expiry and collection-scope options, and the connection details for a client." width="100%">
 </picture>
 
 <table>
@@ -407,14 +410,14 @@ client wants.
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/05-reports-dark.png">
-        <img src="docs/screenshots/05-reports.png" alt="The Reports tab: six report types (executive summary, FAQ, timeline, briefing doc, study guide, podcast script) with optional focus and instructions.">
+        <img src="docs/screenshots/05-reports.png" alt="The Reports view: six report types (executive summary, FAQ, timeline, briefing doc, study guide, podcast script) with optional focus and instructions, and the reports saved in this collection.">
       </picture>
       <p align="center"><b>Reports</b> turn a collection into a cited document.</p>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/06-settings-providers-dark.png">
-        <img src="docs/screenshots/06-settings-providers.png" alt="Settings, AI Providers: Anthropic, OpenAI, Grok, Google Gemini, GitHub Models, OpenRouter, a connected local Ollama, Ollama Cloud, and an option to add your own endpoint.">
+        <img src="docs/screenshots/06-settings-providers.png" alt="Settings, AI Providers: a connected Ollama under On your network; Anthropic, OpenAI, Google Gemini, Grok, OpenRouter and Ollama Cloud under Hosted; and an option to connect your own endpoint.">
       </picture>
       <p align="center"><b>AI providers</b>: a cloud key, a local model, or your own endpoint.</p>
     </td>

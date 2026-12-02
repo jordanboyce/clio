@@ -21,8 +21,15 @@ python-docx, which the project's venv has):
 
 The Ask shot needs a model: ``--model`` names an Ollama model reachable from
 the server (the provider is preset in the browser's local storage, nothing is
-saved on the server). ``--only ask,find`` limits the run; ``--theme light``
+saved on the server). ``--ollama-url`` is where the *server* finds Ollama:
+``http://host.docker.internal:11434`` when Clio runs in a container and
+Ollama on the host. ``--only ask,find`` limits the run; ``--theme light``
 skips the dark set.
+
+To capture from a throwaway Clio on another port and still show the address
+people will see (the Connect view prints it), map it in the browser:
+
+    python scripts/screenshots.py --base http://localhost:8473         --host-map "MAP localhost:8473 127.0.0.1:8486" --collection <id>
 """
 
 from __future__ import annotations
@@ -186,7 +193,7 @@ def make_sources(out: Path) -> None:
 # ── capture ───────────────────────────────────────────────────────────
 
 
-def _preset(theme: str, tab: str, collection: str, model: str) -> str:
+def _preset(theme: str, tab: str, collection: str, model: str, ollama_url: str) -> str:
     state = {
         "theme": theme,
         "onboarding_dismissed": "true",
@@ -195,14 +202,15 @@ def _preset(theme: str, tab: str, collection: str, model: str) -> str:
         "clio_storage_migrated": "true",
         "sources_sidebar_open": "true",
         "ai_providers_config": json.dumps([{"id": "ollama", "model": model,
-                                            "baseUrl": "http://localhost:11434", "available": True}]),
+                                            "baseUrl": ollama_url, "available": True}]),
         "ai_settings": json.dumps({"provider": "ollama", "rerank": False, "synthesize": False}),
     }
     return "".join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(v)});" for k, v in state.items())
 
 
 def capture(base: str, collection: str, out: Path, themes: list[str], only: set[str] | None,
-            model: str, channel: str) -> int:
+            model: str, channel: str, ollama_url: str = "http://localhost:11434",
+            host_map: str | None = None) -> int:
     from playwright.sync_api import sync_playwright
 
     out.mkdir(parents=True, exist_ok=True)
@@ -216,7 +224,7 @@ def capture(base: str, collection: str, out: Path, themes: list[str], only: set[
 
     def open_tab(context, theme, tab):
         page = context.new_page()
-        page.add_init_script(_preset(theme, tab, collection, model))
+        page.add_init_script(_preset(theme, tab, collection, model, ollama_url))
         page.goto(f"{base}/?tab={tab}", wait_until="load")
         page.wait_for_timeout(2000)
         return page
@@ -269,7 +277,8 @@ def capture(base: str, collection: str, out: Path, themes: list[str], only: set[
         "settings": settings,
     }
     with sync_playwright() as p:
-        browser = p.chromium.launch(channel=channel, headless=True)
+        browser = p.chromium.launch(channel=channel, headless=True,
+                                    args=[f"--host-resolver-rules={host_map}"] if host_map else [])
         for theme in themes:
             context = browser.new_context(viewport={"width": 1600, "height": 1000},
                                           device_scale_factor=2, color_scheme=theme)
@@ -295,6 +304,9 @@ def main() -> int:
     ap.add_argument("--theme", choices=["light", "dark", "both"], default="both")
     ap.add_argument("--only", help="comma-separated: ask,find,connect,collections,reports,settings")
     ap.add_argument("--model", default="gemma3:4b", help="Ollama model for the Ask shot")
+    ap.add_argument("--ollama-url", default="http://localhost:11434",
+                    help="where the server reaches Ollama (host.docker.internal from a container)")
+    ap.add_argument("--host-map", help='Chromium host-resolver rule, e.g. "MAP localhost:8473 127.0.0.1:8486"')
     ap.add_argument("--channel", default="msedge", help="Playwright browser channel (msedge, chrome)")
     a = ap.parse_args()
     if a.make_sources:
@@ -302,7 +314,8 @@ def main() -> int:
         return 0
     themes = ["light", "dark"] if a.theme == "both" else [a.theme]
     only = set(a.only.split(",")) if a.only else None
-    return 1 if capture(a.base, a.collection, Path(a.out), themes, only, a.model, a.channel) else 0
+    return 1 if capture(a.base, a.collection, Path(a.out), themes, only, a.model, a.channel, a.ollama_url,
+                        a.host_map) else 0
 
 
 if __name__ == "__main__":
