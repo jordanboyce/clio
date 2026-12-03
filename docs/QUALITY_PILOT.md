@@ -206,10 +206,15 @@ not value, try $5,000 with a smaller scope before changing anything else.
 - Revision safety is 75% with the real models and the marks honoured (above):
   find out why a quarter of revision questions still rank a stale passage
   above the current one.
-- Part numbers in keyword search: `7731-204` is split into `7731` and `204`
-  (`services/bm25_service.py`, `_TOKEN_RE`), so a sibling part such as
-  7731-240 can rank second for a 7731-204 question. Benchmark query `id-04`
-  measures it.
+- ~~Part numbers in keyword search~~ (closed 2026-12-03). Benchmark query
+  `id-04` had ranked first in every configuration since indexing recipe 2
+  (2026-11-19). The real gap was one-character parts: `QP-8.4` was searched
+  as `qp` alone, so every quality procedure matched it equally. Keyword
+  search now also indexes each identifier with a digit in it as one joined
+  word (`qp84`, `7731204`, `20260422`; tokenizer version 3, rebuilt once
+  when a collection is next opened). On a real 32,766-passage collection,
+  a passage containing the identifier verbatim now ranks first for 272 of
+  287 sampled identifiers, against 171 before.
 - The security and authorisation review in progress, handled privately per
   [SECURITY.md](../SECURITY.md); its outcome feeds the buyer's security
   questionnaire answers.

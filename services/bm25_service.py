@@ -5,7 +5,8 @@ Documents and queries are pre-tokenized with the same normalizer the previous
 hand-rolled implementation used (lowercase, alphanumeric tokens, stopword and
 short-token removal), so search semantics are unchanged while scoring and
 storage are handled natively by FTS5 — far faster and smaller than the old
-Python-side term-frequency tables.
+Python-side term-frequency tables. Identifiers such as "QP-8.4" are also
+stored and searched as one joined word (tokenizer version 3).
 
 Legacy databases (bm25_term_freq / bm25_doc_freq tables) are migrated in place
 on first open: BM25 is bag-of-words, so each chunk is reconstructed by
@@ -41,10 +42,22 @@ _STOPWORDS = {
 # ERR_4021 from the index altogether, along with all non-ASCII text.
 _TOKEN_RE = re.compile(r'[^\W_]+')
 
+# An identifier: runs of letters and digits joined by single - _ . / or :
+# ("QP-8.4", "7731-204", "2026-04-22", "ERR_4021"). Split into pieces, its
+# one-character parts are dropped and its siblings share its pieces, so it is
+# also indexed as one joined word ("qp84"). Only runs with a digit count, so
+# ordinary hyphenated words ("first-article") are indexed as before.
+# Found in the tokenizer's own pass (adjacent tokens one joiner apart): a
+# regex for the whole run rescans each word from every letter, and more than
+# doubled the time to tokenize a 33,000-passage collection.
+_JOINERS = frozenset("-_./:")
+_DIGIT_RE = re.compile(r'\d')
+
 # Bump when tokenization changes: an index built by an older tokenizer is
 # rebuilt from the stored chunk text the next time its collection opens
 # (see VectorStore._rebuild_bm25).
-TOKENIZER_VERSION = 2
+# 3: identifiers are also indexed as one joined word.
+TOKENIZER_VERSION = 3
 
 # SQLite's default host-parameter limit is 999; stay under it for IN (...).
 _IN_CLAUSE_BATCH = 900
@@ -209,6 +222,39 @@ class BM25Index:
         tokens = _TOKEN_RE.findall(text.lower())
         return [t for t in tokens if len(t) >= 2 and t not in _STOPWORDS]
 
+    @staticmethod
+    def _index_terms(text: str) -> List[str]:
+        """The terms the keyword index stores and searches for ``text``.
+
+        Every token of ``_tokenize``, in order, with one joined word after
+        each identifier's pieces ("QP-8.4" adds "qp84"). Only this index uses
+        the joined words: spreadsheet row search matches its terms against
+        cells, where a joined word never appears, so it takes ``_tokenize``.
+        """
+        lowered = text.lower()
+        terms: List[str] = []
+        run: List[str] = []
+        prev_end = -1
+
+        def close_run():
+            if len(run) > 1:
+                joined = "".join(run)
+                if _DIGIT_RE.search(joined):
+                    terms.append(joined)
+
+        for match in _TOKEN_RE.finditer(lowered):
+            token = match.group(0)
+            if run and match.start() == prev_end + 1 and lowered[prev_end] in _JOINERS:
+                run.append(token)
+            else:
+                close_run()
+                run = [token]
+            prev_end = match.end()
+            if len(token) >= 2 and token not in _STOPWORDS:
+                terms.append(token)
+        close_run()
+        return terms
+
     def mark_tokenizer_current(self):
         """Record that every stored document uses the current tokenizer."""
         with self._connect() as conn:
@@ -241,7 +287,7 @@ class BM25Index:
         chunk_ids = [chunk_id for chunk_id, _ in documents]
         self._delete_chunks(conn, chunk_ids)
         for chunk_id, text in documents:
-            tokens = self._tokenize(text)
+            tokens = self._index_terms(text)
             if not tokens:
                 continue
             cursor = conn.execute(
@@ -318,7 +364,7 @@ class BM25Index:
             List of (chunk_id, score) tuples, sorted by score descending.
             Scores are positive (negated FTS5 rank; higher = better).
         """
-        query_terms = self._tokenize(query)
+        query_terms = self._index_terms(query)
         if not query_terms:
             return []
 
