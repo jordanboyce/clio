@@ -218,8 +218,12 @@ def _weighted(G):
 def test_structural_holes_match_networkx(make):
     G = make()
     constraint, effective = network.structural_holes(network.undirected_view(G))
-    nx_constraint = nx.constraint(G, weight="weight")
-    nx_effective = nx.effective_size(G, weight="weight")
+    # Naming the nodes keeps NetworkX on its plain-Python path. With SciPy
+    # installed (the default image has it) and no nodes given, NetworkX 3.7
+    # takes a sparse-matrix path whose weighted effective sizes differ from
+    # Burt's formula worked by hand, which is what network.py computes.
+    nx_constraint = nx.constraint(G, nodes=list(G), weight="weight")
+    nx_effective = nx.effective_size(G, nodes=list(G), weight="weight")
     for node in G:
         if constraint[node] is None:
             assert isnan(nx_constraint[node]) and isnan(nx_effective[node])
