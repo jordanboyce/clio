@@ -31,6 +31,13 @@ was found and deliberately left for later.
   `LOCAL_SOURCE_ROOTS` is unset, naming a server path to index needs
   `require_admin` (a no-op on a one-person install); the collection's own
   staging folder, where browser uploads land, is open to every writer.
+- **A model's own code runs only for a model an operator chose.** Loading a
+  sentence-transformers model with `trust_remote_code` runs Python from its
+  repository with the server's privileges, so it is passed only for the
+  catalog models that need it and for `EMBEDDING_MODEL`
+  (`services/embedder.py: trusts_remote_code`). A collection may name its own
+  model on create, update, re-index or clone; a name outside the local catalog
+  needs `require_admin` there, as the server-wide model does.
 - **Authorisation runs before any check that could reveal server state.**
   Path existence checks come after the write and acceptable-use checks.
 - **GET does not write.** The remaining exceptions are audit entries on

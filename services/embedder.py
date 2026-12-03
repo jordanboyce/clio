@@ -39,6 +39,24 @@ EMBED_BATCH_SIZE = 32
 
 FASTEMBED_BACKEND = "fastembed"
 ST_BACKEND = "sentence-transformers"
+
+# Models whose repositories ship Python that sentence-transformers must run to
+# load them (trust_remote_code). Loading such a model runs that code with the
+# server's privileges, so it is allowed only for the catalog models below,
+# which need it, and for EMBEDDING_MODEL, which only an operator sets. A model
+# a caller names for one collection never gets it.
+REMOTE_CODE_MODELS = frozenset({
+    "nomic-ai/nomic-embed-text-v1.5",
+    "jinaai/jina-embeddings-v2-base-code",
+})
+
+
+def trusts_remote_code(model_name: str) -> bool:
+    """Whether loading ``model_name`` may run code from its repository."""
+    from config import settings
+
+    name = (model_name or "").strip()
+    return name in REMOTE_CODE_MODELS or (bool(name) and name == (settings.embedding_model or "").strip())
 LOCAL_BACKENDS = (FASTEMBED_BACKEND, ST_BACKEND)
 
 INSTALL_FASTEMBED = "pip install fastembed"
@@ -702,16 +720,17 @@ class EmbeddingService:
         self.model_name = model_name
         logger.info(f"Loading embedding model: {model_name}")
 
-        # Try to load the model, with helpful error messages for SSL issues.
-        # trust_remote_code=True is needed for models like nomic-ai/nomic-embed-text-v1.5
-        # and newer instruction-aware embedding models.
-        #
+        # Some models (nomic-ai/nomic-embed-text-v1.5) ship code that must run
+        # to load them. That code runs with the server's privileges, so it is
+        # trusted only for the models trusts_remote_code names.
+        trust = trusts_remote_code(model_name)
+
         # Prefer the local cache first: SentenceTransformer otherwise issues a HEAD
         # request to huggingface.co on every startup to check for updates, which
         # adds 10+ seconds of retry noise on flaky or offline networks.
         try:
             self.model = SentenceTransformer(
-                model_name, trust_remote_code=True, local_files_only=True
+                model_name, trust_remote_code=trust, local_files_only=True
             )
             logger.info(f"Loaded '{model_name}' from local cache (offline).")
         except Exception:
@@ -729,9 +748,16 @@ class EmbeddingService:
                 )
             logger.info(f"Model '{model_name}' not in cache; downloading from HuggingFace…")
             try:
-                self.model = SentenceTransformer(model_name, trust_remote_code=True)
+                self.model = SentenceTransformer(model_name, trust_remote_code=trust)
             except Exception as e:
                 error_msg = str(e).lower()
+                if not trust and "trust_remote_code" in error_msg:
+                    raise RuntimeError(
+                        f"Embedding model '{model_name}' needs to run code from its own "
+                        f"repository to load, which Clio allows only for the catalog models "
+                        f"that need it and for this server's EMBEDDING_MODEL. An operator "
+                        f"who trusts this model can set it as EMBEDDING_MODEL."
+                    ) from e
                 if 'ssl' in error_msg or 'certificate' in error_msg:
                     logger.error(
                         f"SSL certificate error when downloading model '{model_name}'. "

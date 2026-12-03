@@ -23,6 +23,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _check_embedding_model_choice(model: Optional[str], action: str) -> None:
+    """A collection's own embedding model is a name from the local catalog or
+    this server's EMBEDDING_MODEL; any other name is an admin's call, as the
+    server-wide model is. Loading a model downloads it to the server, and a
+    name outside the catalog is a repository nobody here has vetted."""
+    name = (model or "").strip()
+    if not name or name == (settings.embedding_model or "").strip():
+        return
+    from services.embedding_providers import get_provider
+
+    if name in {m["id"] for m in (get_provider("local") or {}).get("models", [])}:
+        return
+    from api.deps import require_admin
+
+    require_admin(f"{action} with an embedding model that is not in the catalog ('{name[:80]}')")
+
+
 @router.post(
     "/api/reindex",
     summary="Start re-indexing all documents",
@@ -136,6 +153,8 @@ async def start_collection_reindex(collection_id: str, body: Optional[dict] = No
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 detail="embedding_model: the name is longer than 200 characters")
         relabel_to = new_model if new_model and new_model != collection["embedding_model"] else None
+        if relabel_to:
+            _check_embedding_model_choice(relabel_to, "re-index a collection")
 
         # Start re-indexing (the job resolves provider + dimension itself)
         job_id = await reindex_service.start_collection_reindex(
@@ -438,6 +457,7 @@ def create_collection(collection_data: dict, user_id: str = Depends(get_current_
     model = collection_data.get("embedding_model")
     if model is not None and (not isinstance(model, str) or not model.strip() or len(model) > 200):
         raise HTTPException(status_code=400, detail="embedding_model must be a nonempty model name of at most 200 characters")
+    _check_embedding_model_choice(model, "create a collection")
     collection = collection_service.create_collection(
         name=name.strip(),
         description=collection_data.get("description") or "",
@@ -645,6 +665,7 @@ def update_collection(collection_id: str, updates: dict, user_id: str = Depends(
     # relabels it once the new vectors are saved.
     new_model = updates.get("embedding_model")
     if new_model is not None and new_model != (prior.get("embedding_model") or None):
+        _check_embedding_model_choice(new_model, "change a collection's model")
         from services.embedder import index_dimension
         if index_dimension(indexer_manager.get_indexes_path(collection_id)) is not None:
             raise HTTPException(
@@ -840,12 +861,17 @@ def clone_collection(collection_id: str, body: dict = None, user_id: str = Depen
             detail="Sign in to clone a collection — a copy needs an owner.",
         )
 
+    clone_model = (body or {}).get("embedding_model")
+    if clone_model is not None and (not isinstance(clone_model, str) or len(clone_model) > 200):
+        raise HTTPException(status_code=400, detail="embedding_model must be a model name of at most 200 characters")
+    _check_embedding_model_choice(clone_model, "copy a collection")
+
     try:
         return collection_service.clone_collection(
             source_id=collection_id,
             owner_id=user_id or settings.default_user_id,
             name=(body or {}).get("name"),
-            embedding_model=(body or {}).get("embedding_model") or None,
+            embedding_model=clone_model or None,
         )
     except storage_quota.StorageLimitExceeded as e:
         raise HTTPException(status_code=e.status_code, detail=e.to_detail())
