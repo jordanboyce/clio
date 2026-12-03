@@ -1,0 +1,60 @@
+name: Catch Clio lying
+description: A made-up specific the answer check let through, or a faithful sentence it marked (docs/CHALLENGE.md).
+title: "Caught: "
+labels: ["answer-check", "challenge"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying to break it. The rules, and the limits that are by design and not entries, are in [docs/CHALLENGE.md](https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md).
+        Use made-up or public text only. A security problem goes to SECURITY.md, not here.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - A miss (a fabricated specific passed)
+        - A false alarm (a faithful sentence was marked)
+    validations:
+      required: true
+  - type: textarea
+    id: case
+    attributes:
+      label: The case
+      description: 'The JSON you ran through `python scripts/check_answer.py case.json`: "answer", "sources" ([Source 1] first) and optional "context".'
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What the script printed
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is wrong
+      description: Which specific is fabricated, or why the marked sentence is faithful to its passage.
+    validations:
+      required: true
+  - type: dropdown
+    id: origin
+    attributes:
+      label: Where the answer came from
+      options:
+        - Written by hand to beat the check
+        - Written by a model (say which below)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and tool, if a model wrote it
+      placeholder: "llama3.2:3b through Ollama, in Clio's Ask"
+  - type: input
+    id: credit
+    attributes:
+      label: Credit
+      description: The name or handle to list under "Caught so far" if it is confirmed. Leave empty to stay unlisted.

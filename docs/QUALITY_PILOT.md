@@ -42,7 +42,7 @@ team's AI tools over MCP, read-only.
 What exists in Clio today and backs this up:
 
 - `[Source N]` citations with a review panel showing each cited passage
-  (README, "A look around").
+  ([full guide](GUIDE.md#a-look-around)).
 - A check after every answer, with no model: a cited sentence whose figures,
   identifiers or quotes are not in its passage is marked, and so is a
   sentence that cites nothing yet states a specific no retrieved passage
