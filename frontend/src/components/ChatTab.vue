@@ -727,6 +727,7 @@
             placeholder="Ask about your sources…"
             :disabled="loading"
             @input="onInputChange"
+            @focus="warmModel"
             @keydown="onKeydown"
             @blur="onInputBlur"
           ></textarea>
@@ -873,6 +874,7 @@ import {
   getProviderDisplayName,
   resolveProvider,
 } from '../utils/aiProviders.js'
+import { warmAnswerModel } from '../utils/warmModel'
 
 const emit = defineEmits(['switch-tab', 'show-sources', 'add-sources'])
 
@@ -1426,8 +1428,13 @@ const autoGrow = () => {
 }
 watch(inputMessage, () => nextTick(autoGrow))
 
+// A local model unloads when idle: start loading it while the question is
+// typed, not after it is sent (utils/warmModel.js).
+const warmModel = () => warmAnswerModel(selectedProvider.value)
+
 const onInputChange = () => {
   autoGrow()
+  warmModel()
   // Open the picker as soon as the input starts with "/" so suggestions
   // appear while the user is typing; close it again if they erase the slash.
   slashPickerOpen.value = inputMessage.value.trimStart().startsWith('/')

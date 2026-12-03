@@ -45,6 +45,7 @@ from services.structured_chat import (
 )
 from models.schemas import (
     normalize_depth,
+    AIProviderName,
     AIUsage,
     AIUsageDetail,
     ChatMessage,
@@ -441,6 +442,11 @@ def _source_sensitivity(collection_id: str, result, _cache: dict) -> str:
     if collection_id not in _cache:
         _cache[collection_id] = collection_service.get_collection(collection_id)
     return effective_sensitivity(_cache[collection_id], getattr(result, "sensitivity", None))
+
+
+def _reranked_locally(results) -> bool:
+    """True when every passage carries the local cross-encoder's score."""
+    return bool(results) and all(getattr(r, "rerank_score", None) is not None for r in results)
 
 
 def _rerank_context(ai_service, query, results, collection_ids, top_k):
@@ -1024,7 +1030,11 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         context_results = [r for r, _ in hits]
         result_collection_ids = [cid for _, cid in hits]
         rerank_usage = None
-        if chat_request.rerank and context_results:
+        # The model's rerank is one more full model call before the answer
+        # can start (1-4 s on a local model). When the local cross-encoder
+        # already ordered these passages it only reorders the same few, so
+        # it is skipped, as Find skips it (services/indexing/indexer.py).
+        if chat_request.rerank and context_results and not _reranked_locally(context_results):
             context_results, result_collection_ids, rerank_usage = yield from _model_call(
                 provider, ai_service.fast_model, _rerank_context,
                 ai_service, latest_query, context_results, result_collection_ids, chat_request.top_k,
@@ -1733,6 +1743,66 @@ def starter_questions_endpoint(  # sync: provider round-trip runs in the threadp
             _STARTERS_CACHE.pop(oldest, None)
         _STARTERS_CACHE[key] = (time.time(), list(questions))
     return StarterQuestionsResponse(questions=questions, cached=False)
+
+
+# ---------------------------------------------------------------------------
+# Loading the answer model ahead of the question
+# ---------------------------------------------------------------------------
+# A local model is unloaded after a few idle minutes (Ollama's keep-alive),
+# and loading it again is 3 s from a warm disk and 40 s and more from a cold
+# one: the first question after a break paid all of that before reading a
+# word. The page asks for the load when the person starts typing, so it
+# happens while they type. Only the model's name goes to the model server;
+# nothing of a collection is read or sent. Providers with nothing to load
+# (hosted ones) do nothing.
+
+_WARMED: dict[tuple, float] = {}
+_WARM_AGAIN_SECONDS = 60.0
+_WARM_MAX_ENTRIES = 64
+
+
+class WarmModelRequest(BaseModel):
+    provider: AIProviderName
+
+
+def _load_model_quietly(provider) -> None:
+    started = time.perf_counter()
+    try:
+        provider.load()
+        logger.info("Answer model %s ready in %.1f s", getattr(provider, "model", "?"),
+                    time.perf_counter() - started)
+    except Exception as exc:  # noqa: BLE001 - the question itself reports any real trouble
+        logger.info("Answer model warm-up skipped: %s", exc)
+
+
+@router.post("/api/chat/warm", tags=["chat"], status_code=202,
+             summary="Load the answer model before the question is sent")
+def warm_answer_model(
+    body: WarmModelRequest,
+    x_ai_key: str = Header(None),
+    x_ollama_model: str = Header(None),
+    x_anthropic_model: str = Header(None),
+    x_openai_model: str = Header(None),
+    x_ai_model: str = Header(None),
+    x_ai_base_url: str = Header(None),
+) -> dict:
+    """Starts loading a local model in the background and answers at once:
+    ``{"loading": true}``, or false when there is nothing to load or the same
+    model was asked for within the last minute."""
+    provider = _build_provider(body.provider, x_ai_key, x_ollama_model, x_anthropic_model,
+                               x_openai_model, x_ai_model, x_ai_base_url)
+    if not callable(getattr(provider, "load", None)):
+        return {"loading": False}
+    key = (getattr(provider, "base_url", ""), getattr(provider, "model", ""), getattr(provider, "num_ctx", None))
+    now = time.monotonic()
+    if now - _WARMED.get(key, float("-inf")) < _WARM_AGAIN_SECONDS:
+        return {"loading": False}
+    if len(_WARMED) >= _WARM_MAX_ENTRIES:
+        _WARMED.clear()
+    _WARMED[key] = now
+    threading.Thread(target=_load_model_quietly, args=(provider,), name="answer-model-load",
+                     daemon=True).start()
+    return {"loading": True}
 
 
 class _ProviderHeaderError(ValueError):

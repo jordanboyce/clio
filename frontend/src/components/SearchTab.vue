@@ -27,7 +27,7 @@
           <input id="search-query" ref="searchInputRef" v-model="searchStore.query" type="text"
             class="min-w-0 flex-1 bg-transparent border-none outline-none text-base px-2 min-h-11 placeholder:text-base-content/60"
             placeholder="Ask a question or find a passage…" :disabled="loading"
-            @input="onInputChange" @keydown="onKeydown" @blur="onInputBlur" />
+            @input="onInputChange" @focus="warmModel" @keydown="onKeydown" @blur="onInputBlur" />
           <button v-if="!loading" class="btn btn-primary min-h-11" :disabled="searchButtonDisabled" @click="search"><SearchIcon :size="17" /><span>Search</span></button>
           <button v-else class="btn btn-outline min-h-11" @click="cancelSearch"><X :size="17" />Cancel</button>
         </div>
@@ -276,6 +276,7 @@ import {
   migrateLegacySettings,
   getProviderConfig,
 } from '../utils/aiProviders.js'
+import { warmAnswerModel } from '../utils/warmModel'
 
 const emit = defineEmits(['stats-updated', 'switch-tab', 'add-sources'])
 
@@ -331,8 +332,15 @@ const toggleSlashPicker = () => {
   }
 }
 
+// With the AI answer on, a local model that went idle starts loading while
+// the query is typed, not after it is sent (utils/warmModel.js).
+const warmModel = () => {
+  if (aiActive.value) warmAnswerModel(selectedProviders.value[0])
+}
+
 const onInputChange = () => {
   slashPickerOpen.value = (searchStore.query || '').trimStart().startsWith('/')
+  warmModel()
 }
 
 const onInputBlur = () => {
@@ -424,10 +432,12 @@ const resultLimits = computed(() => {
 
 // Which passages list is on screen: the first successful provider's order when
 // AI ranking ran, otherwise the plain retrieval order.
+// Only when the model did reorder them: with the local reranker on, the
+// server skips the model's ranking, and the passages shown before the
+// answer arrives were never ranked by it.
 const resultsRankedByAI = computed(() => {
-  const options = searchStore.lastOptions
-  if (!options?.rerank || !options.providers?.length) return null
-  return searchStore.aiResponses[0]?.provider || options.providers[0].id
+  const first = searchStore.aiResponses[0]
+  return first?.aiUsage?.features_used?.includes('reranking') ? first.provider : null
 })
 
 // AbortController for cancelling ongoing searches
@@ -513,10 +523,20 @@ const providerSummary = computed(() => {
   return getProviderDisplayName(selectedProviders.value[0]) + (model ? ` · ${model}` : '')
 })
 
-const loadingHeadline = computed(() => aiActive.value ? aiText('Searching and preparing AI results') : 'Searching your sources')
-const loadingPhaseMessage = computed(() => aiActive.value
-  ? aiText('AI answers and ranking can take a little longer. You can cancel at any time.')
-  : 'Finding passages that match your query.')
+// True while an AI search has put the plain passages on screen and the
+// model is still writing its answer.
+const passagesFirst = ref(false)
+
+const loadingHeadline = computed(() => {
+  if (passagesFirst.value) return aiText('Writing the AI answer')
+  return aiActive.value ? aiText('Searching and preparing AI results') : 'Searching your sources'
+})
+const loadingPhaseMessage = computed(() => {
+  if (passagesFirst.value) return 'The matching passages are below. The answer appears above them when it is ready. You can cancel at any time.'
+  return aiActive.value
+    ? aiText('AI answers and ranking can take a little longer. You can cancel at any time.')
+    : 'Finding passages that match your query.'
+})
 
 const cacheStats = computed(() => searchStore.getCacheStats())
 
@@ -648,6 +668,7 @@ const cancelSearch = () => {
   abortController?.abort()
   abortController = null
   loading.value = false
+  passagesFirst.value = false
   notice.value = 'Search cancelled. You can edit your query and try again.'
 }
 
@@ -685,6 +706,15 @@ const executeSearch = async () => {
 
   try {
     if ((options.rerank || options.synthesize) && options.providers.length) {
+      // The passages come back in under a second; the model's answer can
+      // take ten seconds or more on a local model. Ask for both at once and
+      // show the passages the moment they arrive.
+      passagesFirst.value = false
+      http.post(endpoint, body, { signal, timeout: 0 }).then((response) => {
+        if (!isCurrent() || !loading.value) return
+        searchStore.setSearchResults({ query, topK, collectionId, options, results: response.data.results }, { cache: false })
+        passagesFirst.value = true
+      }).catch(() => { /* the AI request below still brings the passages */ })
       const providerResults = await Promise.all(options.providers.map(async ({ id: provider, model }) => {
         try {
           const headers = buildProviderHeaders(provider, model || null)
@@ -700,6 +730,11 @@ const executeSearch = async () => {
       }))
       if (!isCurrent()) return
       const successful = providerResults.filter(result => !result.error)
+      if (!successful.length && passagesFirst.value) {
+        // The passages are on screen already: say the answer failed, keep them.
+        providerWarnings.value = aiText(`No AI answer: ${providerResults[0]?.error || 'the request failed'}.`)
+        return
+      }
       if (!successful.length) throw new Error(providerResults[0]?.error || aiText('All AI searches failed'))
       const failed = providerResults.filter(result => result.error)
       const missingAnswers = options.synthesize ? successful.filter(result => !result.synthesis) : []
@@ -726,6 +761,7 @@ const executeSearch = async () => {
   } finally {
     if (abortController === controller) {
       loading.value = false
+      passagesFirst.value = false
       abortController = null
     }
   }

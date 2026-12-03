@@ -129,6 +129,53 @@ def test_chat_routes_return_agent_evidence_and_honor_reranking(monkeypatch, stre
     assert "[Source 3]" in str(final_call)
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+def test_model_rerank_is_skipped_when_the_cross_encoder_already_ranked(monkeypatch, streaming):
+    """The model's rerank is a whole model call before the answer starts.
+    Passages the local cross-encoder already ordered skip it, as in Find."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api import chat
+
+    first, second = passage("First", "a"), passage("Second", "b")
+    first.rerank_score, second.rerank_score = 0.9, 0.4
+    provider = Mock()
+    provider.supports_native_tools.return_value = False
+    provider.streams = False
+    provider.complete.return_value = {"text": "First. [Source 1]", "usage": {}}
+    ai = SimpleNamespace(quality_model="fake", fast_model="fake", rerank_results=Mock())
+    monkeypatch.setattr(chat, "create_provider", lambda *a, **k: provider)
+    monkeypatch.setattr(chat, "AIService", lambda **k: ai)
+    monkeypatch.setattr(chat, "get_indexer", lambda *a: SimpleNamespace(search=lambda **k: {"results": [first, second]}))
+    monkeypatch.setattr(chat, "collect_structured_tables", lambda *a: ([], {}))
+    monkeypatch.setattr(chat, "_build_collection_overview", lambda *a: "Two documents")
+    monkeypatch.setattr(chat.expertise_store, "get_packs_for_collection", lambda *a: [])
+    monkeypatch.setattr(chat.collection_service, "get_collection", lambda *a: {"name": "Operations"})
+    monkeypatch.setattr(chat, "_cache_context", lambda *a: None)
+    monkeypatch.setattr(chat, "check_daily_budget", lambda *a: None)
+    monkeypatch.setattr(chat, "record_chat_usage", lambda *a, **k: None)
+    app = FastAPI()
+    app.include_router(chat.router)
+    with TestClient(app) as client:
+        response = client.post('/api/chat' + ('/stream' if streaming else ''), json={
+            "messages": [{"role": "user", "content": "Which first?"}],
+            "provider": "ollama", "rerank": True, "use_cache": False, "depth": "quick", "related": False,
+        })
+    assert response.status_code == 200, response.text
+    ai.rerank_results.assert_not_called()
+    assert provider.complete.call_count == 1  # the answer, and nothing before it
+
+
+def test_reranked_locally_needs_every_passage_scored():
+    from api.chat import _reranked_locally
+
+    scored, unscored = passage("a"), passage("b")
+    scored.rerank_score = 0.5
+    assert _reranked_locally([scored])
+    assert not _reranked_locally([scored, unscored])
+    assert not _reranked_locally([])
+
+
 def test_reranking_keeps_provenance_and_recovers_from_provider_failure():
     from api.chat import _rerank_context
 

@@ -863,6 +863,18 @@ class OllamaProvider(AIProvider):
     def list_model_records(self) -> Optional[List[dict]]:
         return ollama_model_records(self.base_url)
 
+    def load(self) -> None:
+        """Have Ollama load the model now, generating nothing, so the next
+        answer does not wait for it (3 s on a warm disk, 40 s and more from a
+        cold one). The context size must match the one complete() and
+        stream() send: Ollama loads a model again for a different num_ctx."""
+        import httpx
+        with httpx.Client(timeout=self.call_timeout) as client:
+            response = client.post(f"{self.base_url}/api/generate", json={
+                "model": self.model, "options": {"num_ctx": self.num_ctx},
+            })
+            response.raise_for_status()
+
     def _openai_client(self):
         """Return an OpenAI client pointed at Ollama's OpenAI-compatible /v1/ endpoint."""
         from openai import OpenAI
