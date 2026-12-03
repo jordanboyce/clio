@@ -1,0 +1,12 @@
+# The workflows pin every action to a commit SHA, so a moved or hijacked tag
+# cannot change what runs with this repository's tokens. Dependabot proposes
+# the SHA of each new release, with its version in the trailing comment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
