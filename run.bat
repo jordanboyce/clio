@@ -17,7 +17,7 @@ call venv\Scripts\activate.bat
 REM Install dependencies if needed
 if not exist "venv\.installed" (
     echo Installing dependencies...
-    pip install -r requirements.txt
+    pip install -r requirements.txt -c constraints.txt
     type nul > venv\.installed
 )
 

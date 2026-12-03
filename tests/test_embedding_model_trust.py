@@ -45,7 +45,7 @@ def fake_sentence_transformers(monkeypatch):
             if not kwargs.get("trust_remote_code") and name == "needs/custom-code":
                 raise ValueError("The repository needs trust_remote_code=True to load its configuration")
 
-        def get_sentence_embedding_dimension(self):
+        def get_embedding_dimension(self):
             return 384
 
     module = types.ModuleType("sentence_transformers")

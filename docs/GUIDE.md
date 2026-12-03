@@ -166,9 +166,12 @@ base needs), build with `SLIM=1 docker compose build`.
 **Python 3.12 or newer**
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 python main.py
 ```
+
+`-c constraints.txt` installs the exact versions the image and the tests use;
+leave it out and pip takes the newest release of each package instead.
 
 The search model (about 90 MB) and the reranker download in the background
 the first time, with progress shown in the app; search works as soon as they
@@ -181,10 +184,10 @@ allows; or copy the models in from a connected machine
 so install only what you use:
 
 ```bash
-pip install -r requirements-ocr.txt       # OCR for scanned PDFs (Tesseract)
-pip install -r requirements-audio.txt     # audio transcription (Whisper)
-pip install -r requirements-torch.txt     # PyTorch backend: wider local embedding model catalog
-pip install -r requirements-postgres.txt  # PostgreSQL for the app database
+pip install -r requirements-ocr.txt -c constraints.txt       # OCR for scanned PDFs (Tesseract)
+pip install -r requirements-audio.txt -c constraints.txt     # audio transcription (Whisper)
+pip install -r requirements-torch.txt -c constraints.txt     # PyTorch backend: wider local embedding model catalog
+pip install -r requirements-postgres.txt -c constraints.txt  # PostgreSQL for the app database
 ```
 
 **Then, in the browser**
@@ -948,8 +951,9 @@ a Docker volume.
 ## Development
 
 ```bash
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
 python -m pytest                              # backend tests
+scripts/update_constraints.sh                 # re-pin every dependency (needs uv); then test and review the diff
 cd frontend && npm install && npm run dev     # http://localhost:5173, proxies to the backend on :8473
 cd frontend && npm test && npm run lint       # frontend tests and lint
 cd frontend && npm run build                  # production build into frontend/dist (served by FastAPI)

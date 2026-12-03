@@ -768,7 +768,9 @@ class EmbeddingService:
                     )
                 raise
 
-        self.embedding_dim = self.model.get_sentence_embedding_dimension()
+        # sentence-transformers 6 renamed get_sentence_embedding_dimension.
+        dimension = getattr(self.model, "get_embedding_dimension", None) or self.model.get_sentence_embedding_dimension
+        self.embedding_dim = dimension()
         # encode() is reached from background indexing threads and live search
         # requests at once; PyTorch inference isn't guaranteed re-entrant on a
         # shared model, so serialize per batch (bounded wait for queries).

@@ -103,13 +103,16 @@ ENV PATH="/opt/venv/bin:$PATH"
 ARG WITH_DOCLING=0
 ARG WITH_PII=0
 ARG SLIM=0
-COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt ./
+# constraints.txt holds the exact version of every package the default image
+# installs (scripts/update_constraints.sh), so a rebuild gets what was tested.
+# The opt-in Docling and Presidio extras are not in it and resolve freely.
+COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt constraints.txt ./
 RUN pip install --no-cache-dir --upgrade pip \
     && if [ "$SLIM" = "1" ]; then \
-         pip install --no-cache-dir -r requirements.txt; \
+         pip install --no-cache-dir -r requirements.txt -c constraints.txt; \
        else \
          pip install --no-cache-dir "torch==2.11.0" --index-url https://download.pytorch.org/whl/cpu \
-         && pip install --no-cache-dir -r requirements.txt -r requirements-torch.txt -r requirements-ocr.txt -r requirements-audio.txt; \
+         && pip install --no-cache-dir -r requirements.txt -r requirements-torch.txt -r requirements-ocr.txt -r requirements-audio.txt -c constraints.txt; \
        fi \
     && if [ "$WITH_DOCLING" = "1" ] && [ "$SLIM" != "1" ]; then \
          pip install --no-cache-dir torchvision --index-url https://download.pytorch.org/whl/cpu \

@@ -10,6 +10,8 @@
 #   pip install -r requirements-torch.txt
 # Which backend serves the "local" provider is LOCAL_EMBEDDING_BACKEND
 # (auto | fastembed | sentence-transformers); both produce the same vectors.
-sentence-transformers>=3.0.0
-# transformers 5.x breaks sentence-transformers' PreTrainedModel import
-transformers>=4.41,<5
+# sentence-transformers 6 is the line that runs on transformers 5. transformers
+# below 5.10 has published advisories (remote code from a crafted config.json,
+# path traversal when saving a tokenizer); the 4.x line gets no fixes.
+sentence-transformers>=6.3,<7
+transformers>=5.10,<6

@@ -88,8 +88,8 @@ container and run the same line again. `:latest` (1.3 GB) adds OCR for scanned P
 to everything in `:slim` (0.45 GB). Each release is also tagged by version
 (`:1.15.0`, `:1.15.0-slim`).
 
-Prefer Python? `pip install -r requirements.txt && python main.py` (3.12 or
-newer). Building from source, the `bge` images, PaaS hosting and the offline
+Prefer Python? `pip install -r requirements.txt -c constraints.txt && python main.py`
+(3.12 or newer). Building from source, the `bge` images, PaaS hosting and the offline
 bundle are in [the full guide](docs/GUIDE.md#quick-start).
 
 ## Connect your AI tools

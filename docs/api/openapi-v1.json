@@ -249,6 +249,7 @@
             "description": "One or more files, as multipart form data",
             "items": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "type": "string"
             },
             "title": "Files",
