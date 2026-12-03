@@ -12,7 +12,7 @@ watching. It is plain prose on purpose, so it can be fed to a notebook tool
 
 Clio is a self-hosted knowledge base that answers questions from your own documents with citations, and then checks its own answers with code that has no AI model in it. That last part is the product's spine. Most retrieval tools ask you to trust the model; Clio marks any sentence whose numbers, dates, identifiers or quotes are not in the passage it cites.
 
-It has two front doors, and they are equal. People use the browser app, with three main views: Ask for cited answers, Find for the exact passage, and Library for papers and books. AI agents use MCP, the Model Context Protocol, at the path `/mcp`. Claude, ChatGPT, Claude Code, Codex and Cursor can all read from it, and with permission write notes back into it. A bug in the agent door is a core bug, not a bug in an add-on.
+It has two front doors, and they are equal. People use the browser app, with three main views: Ask for cited answers, Find for the exact passage, and Library for what each source is and how sources connect: papers and books, and also notes and pages linked by Markdown, wiki links and front matter. AI agents use MCP, the Model Context Protocol, at the path `/mcp`. Claude, ChatGPT, Claude Code, Codex and Cursor can all read from it, and with permission write notes back into it. A bug in the agent door is a core bug, not a bug in an add-on.
 
 The stack is deliberately ordinary. The backend is Python on FastAPI, and the frontend is Vue 3 with Vite, Pinia and Tailwind with DaisyUI. Everything is served from one port, 8473. Storage is per collection: a SQLite metadata database, a FAISS vector index and a SQLite full-text index for keywords, all in plain files on disk. Postgres is an opt-in alternative for the app's own database.
 
@@ -30,7 +30,7 @@ The single biggest quality win in the project lives here. Each passage is embedd
 
 Spreadsheets are the deliberate exception. A CSV or Excel sheet is never chunked or embedded; it becomes a typed SQL table. The reason is simple: a total or a ranking should be computed, not guessed from passages. The extractor even sniffs past messy preamble rows to find the real header.
 
-Anything with more than one file runs as a background job. Jobs wait in a first-in, first-out queue, at most one per collection, under a process-wide cap. Cancelling is cooperative and checked between files and before each embedding batch. Jobs do not survive a restart, so on startup any job still marked running is failed out; without that, a collection could stay locked forever.
+Anything with more than one file runs as a background job. Jobs wait in a first-in, first-out queue, at most one per collection, under a process-wide cap. Cancelling is cooperative and checked between files and before each embedding batch. An index job keeps what it needs to run again. At startup, a job that was still waiting is queued again as it was, and one that was running is marked interrupted and offered "Run again", with its staged uploads kept; without that step, a collection could stay locked forever. Library jobs still live in memory, and a report left generating is marked failed.
 
 ## 3. From a question to a checked, cited answer
 
@@ -66,7 +66,7 @@ Clio has no user accounts, and that is a design decision, not a gap. By default 
 
 The codebase is built around choke points: each sensitive decision is made in exactly one place. Identity has one. Collection authority has one, in `require_collection_access`, with three tiers. An owner can change how a collection is built, a read-write contributor can add and remove sources, and a reader consumes. Stored credentials have one, `secret_box.py`, which encrypts keys on the way into the database. Model providers have one, as section 3 said. When you add a feature, find its choke point and go through it.
 
-Administrator checks follow a deliberate rule. On a one-person, open install, `require_admin` is a no-op, because everyone is the admin. Once private collections are turned on, it fails closed, and private collections refuse to start without an identity provider. Admins are listed by email in `ADMIN_EMAILS`.
+Administrator checks follow a deliberate rule. On a one-person, open install, `require_admin` is a no-op, because everyone is the admin. Once private collections are turned on, it fails closed, and private collections refuse to start without an identity provider. Admins are listed by email in `ADMIN_EMAILS`, or named by a group from the identity provider in `ADMIN_GROUPS`, so joiners and leavers are handled in the directory.
 
 Governance travels with the data. Sources carry sensitivity labels and markings. Quarantined documents are filtered at retrieval, in the MCP document tools, and on the file-serving endpoints. Restricted collections cannot be shared and are hidden from agents unless a token is scoped to them. An append-only audit trail records uploads, decisions and, optionally, every agent tool call.
 
@@ -100,7 +100,7 @@ The common thread: Clio would rather refuse, mark or say "not found" than be sil
 
 ## 8. Tests, budgets and conventions
 
-The test suite is the real specification, and several tests exist to stop the project growing in the wrong direction. The backend has about 3,900 tests and takes around four minutes; the frontend has about 850 with Vitest, plus ESLint, plus an npm audit that currently reports zero vulnerabilities.
+The test suite is the real specification, and several tests exist to stop the project growing in the wrong direction. The backend has about 3,900 tests and takes around four minutes; the frontend has about 850 with Vitest, plus ESLint, plus an npm audit that fails the build on any critical advisory. None is open; five moderate ones remain, all through `@vue/test-utils`, which runs only in tests; fixing them would mean downgrading it.
 
 Three kinds of test deserve special mention. The surface-budget test caps configuration settings at 199, and that cap is reached today, so the next new setting has to replace an old one. It also caps MCP tools at 32. The API contract test compares the stable `/api/v1` surface with a published OpenAPI file and forbids removals and type changes, so registered applications never break silently. And the retrieval benchmark measures recall, ranking quality and latency against a versioned fixture corpus.
 
@@ -140,7 +140,7 @@ The system mostly runs itself, but a few duties are now yours on a schedule, and
 - setuptools is held at version 81 because PyTorch requires it, which leaves one advisory accepted until PyTorch moves.
 - The optional Docling and personal-data extras install without the pinned constraints, so images built with them are less reproducible.
 - The answer check catches invented specifics, not misreadings or wrong reasoning. Do not describe it as more than that.
-- Background jobs do not survive a restart; they are failed out and must be resubmitted.
+- A job that was running at a restart is not resumed: it is marked interrupted and must be run again. Library jobs and reports do not survive a restart at all (roadmap R8 waits on how a resumed job gets a model key).
 - Multi-user mode is unsupported on purpose. The app refuses to start with it, and private collections are the supported way to separate people.
 - The `fintech` branch is a superset of `master`. Every hardening change here needs merging into it, or the two will drift.
 
