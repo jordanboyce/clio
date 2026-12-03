@@ -1,5 +1,6 @@
 <template>
   <div>
+    <!-- eslint-disable-next-line vue/no-v-html -- renderEvidenceMarkdown sanitizes with DOMPurify, then adds controls from text nodes only -->
     <div class="chat-markdown" :class="{ 'is-answer': answer }" @click="reviewCitation" v-html="html"></div>
     <!-- Specifics the answer states that no evidence holds: sentences that
          cite nothing, checked against every passage, the question, the

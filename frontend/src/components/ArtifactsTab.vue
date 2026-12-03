@@ -105,10 +105,8 @@
         It may no longer match them.
       </div>
 
-      <div
-        class="prose prose-sm max-w-none p-4 text-sm artifact-markdown"
-        v-html="renderedContent"
-      ></div>
+      <!-- eslint-disable-next-line vue/no-v-html -- DOMPurify.sanitize in renderedContent -->
+      <div class="prose prose-sm max-w-none p-4 text-sm artifact-markdown" v-html="renderedContent"></div>
 
       <div v-if="opened.sources.length" class="border-t border-base-300 px-4 py-3">
         <div class="text-xs font-semibold text-base-content/60 mb-1">Sources</div>

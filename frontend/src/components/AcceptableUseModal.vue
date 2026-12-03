@@ -48,6 +48,7 @@
           <span>{{ error }}</span>
           <button class="btn btn-xs btn-ghost" @click="load">Retry</button>
         </div>
+        <!-- eslint-disable-next-line vue/no-v-html -- DOMPurify.sanitize in `rendered` -->
         <div v-else class="prose prose-sm max-w-none text-base-content" v-html="rendered"></div>
       </div>
 

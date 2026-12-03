@@ -13,8 +13,10 @@
         <SupersedeNote :source="result" />
         <InstructionTextNote :source="result" />
         <div v-if="result.csv_columns && result.csv_values" class="mt-3 overflow-x-auto">
+          <!-- eslint-disable-next-line vue/no-v-html -- highlightSnippet escapes the text and adds only <mark> -->
           <table class="table table-sm"><thead><tr><th v-for="col in result.csv_columns" :key="col">{{ col }}</th></tr></thead><tbody><tr><td v-for="col in result.csv_columns" :key="col"><span v-html="highlightSnippet(result.csv_values[col] ?? '', query)"></span></td></tr></tbody></table>
         </div>
+        <!-- eslint-disable-next-line vue/no-v-html -- highlightSnippet escapes the text and adds only <mark> -->
         <p v-else class="mt-3 text-sm leading-7 whitespace-pre-wrap break-words max-w-prose" :class="{ 'quoted-passage': result.instruction_text }" :data-quoted="result.instruction_text ? 'true' : null" v-html="highlightSnippet(result.text_snippet || 'No passage preview available.', query)"></p>
         <FigureStrip :source="result" />
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3">
