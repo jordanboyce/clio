@@ -1468,8 +1468,9 @@ class DocumentIndexer:
             results = [r for r in results if r.filename not in skip_filenames]
 
         # Documents an owner marked as replaced: label every passage with its
-        # replacement and demote it (services/supersede.py). Demoted, never
-        # removed — the older text still answers when it is the only match.
+        # replacement and demote it, never above the replacement's best passage
+        # (services/supersede.py). Demoted, never removed — the older text
+        # still answers when it is the only match.
         # `filters.include_superseded` skips the demotion, not the label.
         include_superseded = bool((filters or {}).get("include_superseded"))
         n_superseded = self._label_superseded(results, include_superseded)
@@ -1646,12 +1647,15 @@ class DocumentIndexer:
         from config import settings as _s
         from services import supersede
         penalty = float(getattr(_s, "superseded_penalty", 0.0) or 0.0) if demoted else 0.0
+        scores = {id(r): supersede.sigmoid(rerank_scores[id(r)]) for r in results if id(r) in rerank_scores}
+        # The same arithmetic that ordered them, so the scores keep describing
+        # the order (a search across collections merges on rerank_score).
+        effective = supersede.effective_scores(results, penalty, scores) if penalty > 0 else scores
         for r in results:
-            raw = rerank_scores.get(id(r))
-            if raw is None:
+            if id(r) not in scores:
                 continue
             try:
-                r.rerank_score = supersede.sigmoid(raw) - (penalty if getattr(r, "superseded_by", None) else 0.0)
+                r.rerank_score = effective[id(r)]
             except Exception:  # noqa: BLE001 - a result type without the field keeps none
                 pass
 

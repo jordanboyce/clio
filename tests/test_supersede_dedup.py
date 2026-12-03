@@ -203,6 +203,57 @@ def test_v3_outranks_v2_once_marked_and_not_before(ix, corpus):
     assert next(r for r in after if r.document_id == corpus["v3"]).superseded_by is None
 
 
+def test_v3_outranks_v2_even_when_v2_matches_by_more_than_the_penalty(ix, corpus):
+    """quality_bench rev-02: the replaced passage matched the question's
+    wording better than its replacement by more than SUPERSEDED_PENALTY, so a
+    flat penalty left it first. Once an owner records the replacement, search
+    never ranks the old text above the replacement's best passage."""
+    query = "legacy rates expense claims within 30 days"
+    before = {r.document_id: float(r.similarity_score) for r in _search(ix, query)}
+    assert before[corpus["v2"]] - before[corpus["v3"]] > config.settings.superseded_penalty
+
+    ix.vector_store.metadata_store.set_document_superseded(corpus["v2"], corpus["v3"])
+    after = _search(ix, query)
+    ids = [r.document_id for r in after]
+    assert ids.index(corpus["v3"]) < ids.index(corpus["v2"])
+    old, new = (next(r for r in after if r.document_id == corpus[k]) for k in ("v2", "v3"))
+    # The score still describes the order (a merge across collections sorts on it).
+    assert float(old.similarity_score) < float(new.similarity_score)
+
+
+def _r(doc, score, replaced_by=None):
+    from types import SimpleNamespace
+    return SimpleNamespace(document_id=doc, filename=f"{doc}.md", similarity_score=score,
+                           superseded_by=({"document_id": replaced_by, "filename": f"{replaced_by}.md"}
+                                          if replaced_by else None))
+
+
+def test_replaced_passage_ranks_below_its_replacements_best_passage():
+    old, other, new, new_weak = _r("c", 0.82, "d"), _r("x", 0.69), _r("d", 0.59), _r("d", 0.20)
+    out = supersede.demote_superseded([old, other, new, new_weak], 0.15)
+    assert [r.document_id for r in out] == ["x", "d", "c", "d"]
+    assert out[1].similarity_score > out[2].similarity_score > out[3].similarity_score
+
+
+def test_replacement_order_holds_on_the_rerankers_scale():
+    old, new = _r("c", 0.5, "d"), _r("d", 0.6)
+    scores = {id(old): 0.9998, id(new): 0.80}
+    out = supersede.demote_superseded([old, new], 0.15, scores)
+    assert [r.document_id for r in out] == ["d", "c"]
+    eff = supersede.effective_scores(out, 0.15, scores)
+    assert eff[id(new)] == 0.80 and eff[id(old)] < 0.80
+
+
+def test_replacement_chain_and_absent_replacement():
+    # A replaced by B replaced by C: each ranks below its own replacement.
+    a, b, c = _r("a", 0.9, "b"), _r("b", 0.8, "c"), _r("c", 0.3)
+    assert [r.document_id for r in supersede.demote_superseded([a, b, c], 0.15)] == ["c", "b", "a"]
+    # No passage of the replacement in the list: only the flat penalty applies.
+    old, other = _r("a", 0.9, "zzz"), _r("x", 0.5)
+    out = supersede.demote_superseded([old, other], 0.15)
+    assert [r.document_id for r in out] == ["a", "x"] and abs(out[0].similarity_score - 0.75) < 1e-9
+
+
 def test_include_superseded_disables_the_penalty_but_keeps_the_label(ix, corpus):
     ix.vector_store.metadata_store.set_document_superseded(corpus["v2"], corpus["v3"])
     res = _search(ix, "expense claims reimbursement finance department", include_superseded=True)

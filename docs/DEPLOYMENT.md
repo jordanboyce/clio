@@ -627,8 +627,10 @@ in the same collection (Sources → the *Replaced by…* button on a row, or
 `DELETE` on the same path clears it; `clio_cli.py supersede mark|clear`). Search
 then ranks the older document `SUPERSEDED_PENALTY` (default `0.15`, on the same
 0–1 scale as the reranker probability) below an equally relevant current
-passage. It still appears when it is the only match, and every result from it
-carries `superseded_by: {document_id, filename}`. Chat, deep search and MCP tell the
+passage, and never above the replacement's best passage in the same results,
+however much better the old wording matched the question. It still appears
+when it is the only match, and every result from it carries
+`superseded_by: {document_id, filename}`. Chat, deep search and MCP tell the
 model to prefer the current version and to say so when it cites the older one.
 For "what did v2 say" questions a search passes `filters.include_superseded: true`
 (MCP/chat tool argument, `/search` body, `clio_cli.py search --include-superseded`):

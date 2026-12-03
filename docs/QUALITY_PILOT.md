@@ -121,7 +121,7 @@ below.
 ### Retrieval with the models the images bake (2026-11-18)
 
 Synthetic fixture only (`tests/fixtures/quality_bench`, corpus v1, queries
-v1: 16 documents, 51 chunks, 41 queries, 24 of them revision questions).
+v1: 16 documents, 51 chunks, 41 queries, 8 of them revision questions).
 Commit `0543144`. One query at a time, `top_k=10`, each query run three times.
 Reranker: `cross-encoder/ms-marco-MiniLM-L-6-v2` (fastembed), pool `top_k x 3`.
 "Marks ignored" sets `SUPERSEDED_PENALTY=0`, as if nobody had recorded the
@@ -152,10 +152,9 @@ What this says, on this fixture:
 - Recording revisions is what makes answers revision-safe. With the marks
   ignored, a stale passage ranked first on 38-50% of revision questions; with
   them honoured, on 12%.
-- Marks honoured, both models are revision-safe on 75% of revision questions,
-  not the 100% the stand-in embedder showed. A quarter still has a superseded
-  or informal passage above the current one. That is the next thing to look
-  at before quoting revision safety to a pilot.
+- Marks honoured, both models were revision-safe on 75% of revision questions,
+  not the 100% the stand-in embedder showed. Why, and what changed since, is
+  in the next section.
 - The reranker brings recall@5 to 1.000 at roughly 15 times the latency. It
   does not improve revision safety, and with the marks ignored it makes it
   worse (38%), because it scores the old passage on its wording alone.
@@ -165,6 +164,71 @@ What this says, on this fixture:
 The corpus is 51 chunks, so absolute recall does not transfer to a real
 collection; the comparison between configurations does. These are retrieval
 numbers, not answer quality, and they make no conformance claim of any kind.
+
+### Why a quarter of revision questions were unsafe, and what changed (2026-12-03)
+
+Each unsafe revision question, traced stage by stage (keyword rank, vector
+rank, fused order, the "Replaced by" penalty, the reranker), had one of
+three causes:
+
+1. **The old revision matched the question's wording better than the new
+   one, by more than the penalty.** `rev-02` ("how many working days does
+   MRB have to disposition an NCR"): QP-8.7 rev C's passage scored 0.82
+   after fusion against 0.59 for rev D's, and the flat 0.15 penalty cannot
+   close that. Two `retrieval_hard` questions (`revision-12`, `revision-17`)
+   are the same thing on the reranker's scale (0.96 against 0.46). **Fixed:**
+   a passage from a replaced document now also never ranks above its
+   replacement's best passage in the same results (the penalty still applies
+   against other documents, and the old passage still answers when its
+   replacement is not in the results).
+2. **An informal note with no mark restates the old value.** `rev-06` and
+   `rev-08`: the Cell 4 shift note ("torque is 28 in-lb, stripe them red")
+   ranks first in keyword search, in vector search and with the reranker,
+   because it is the closest textual match to the question; nothing in the
+   index says it is out of date. **Not changed, on purpose:** text alone
+   cannot tell an out-of-date note from a sibling part whose current value
+   happens to be the same (this fixture's 7731-204 and 7731-240 brackets sit
+   side by side), and demoting on that guess would push correct controlled
+   text down. The remedy is the owner's: mark the note "Replaced by" the
+   current work instruction (or withdraw it, as the fixture's own audit
+   finding recommends). With that one extra mark, revision safety is 100%
+   with and without the reranker (measured on a scratch copy of the fixture;
+   the fixture itself keeps the note unmarked).
+3. **The current passage was never retrieved.** `retrieval_hard`
+   `revision-06`, `-08`, `-19` without the reranker: 30 divisions share one
+   policy template, the passage does not name the division, so keyword and
+   vector search cannot pick, say, Cedar's per-diem passage out of 30
+   near-identical ones. No old passage outranks it; it is simply not in the top 10. This is
+   a recall limit for near-identical sibling documents, not a revision
+   ordering problem; the reranker, which reads each source's header line,
+   retrieves all three.
+
+Measured before (`eb5b089`) and after, same machine, `PYTHONHASHSEED=0`,
+one run per query, `top_k=10`, reranker pool `top_k x 3`:
+
+```
+PYTHONHASHSEED=0 venv/Scripts/python scripts/retrieval_bench.py --fixture tests/fixtures/quality_bench \
+  --skip-concurrency --multipliers 3 [--embedding-model BAAI/bge-small-en-v1.5]
+PYTHONHASHSEED=0 venv/Scripts/python scripts/retrieval_bench.py --fixture tests/fixtures/retrieval_hard \
+  --skip-concurrency --multipliers 3
+```
+
+| Fixture, embedding | Reranker | Marks | Revision-safe before → after | Stale first | Recall@5 | MRR |
+|---|---|---|---|---|---|---|
+| quality_bench, MiniLM | off | honoured | 75% → 88% | 12% → 12% | 0.973 → 0.973 | 0.890 → 0.892 |
+| quality_bench, MiniLM | on | honoured | 75% → 75% | 12% → 12% | 1.000 → 1.000 | 0.913 → 0.913 |
+| quality_bench, bge-small | off | honoured | 75% → 88% | 12% → 12% | 1.000 → 1.000 | 0.896 → 0.901 |
+| quality_bench, bge-small | on | honoured | 75% → 75% | 12% → 12% | 1.000 → 1.000 | 0.913 → 0.913 |
+| quality_bench + shift note marked, MiniLM | off | honoured | 88% → 100% | 0% → 0% | 0.973 → 0.973 | 0.903 → 0.905 |
+| quality_bench + shift note marked, MiniLM | on | honoured | 100% → 100% | 0% → 0% | 1.000 → 1.000 | 0.931 → 0.931 |
+| retrieval_hard, MiniLM | off | honoured | 85% → 85% | 0% → 0% | 0.743 → 0.743 | 0.584 → 0.584 |
+| retrieval_hard, MiniLM | on | honoured | 90% → 100% | 5% → 0% | 0.967 → 0.971 | 0.898 → 0.901 |
+
+With the marks ignored nothing changes (the rule only acts on marked
+documents): quality_bench 62% / 38% (MiniLM, reranker off / on), 38% / 38%
+(bge-small); retrieval_hard 70% / 70%. No query outside the revision category
+moved in any configuration. Collections with no "Replaced by" marks rank
+exactly as before.
 
 ## The pilot offer
 
@@ -203,9 +267,18 @@ not value, try $5,000 with a smaller scope before changing anything else.
 
 ## Known gaps to close before the first pilot
 
-- Revision safety is 75% with the real models and the marks honoured (above):
-  find out why a quarter of revision questions still rank a stale passage
-  above the current one.
+- ~~Revision safety at 75%~~ (diagnosed 2026-12-03, above). A replaced
+  revision no longer outranks its replacement however well its wording
+  matches; the benchmark is now 88% without the reranker and 75% with it,
+  and the whole remainder is one unmarked shift note restating an old
+  torque. Still open: **informal copies of controlled values that nobody has
+  marked**. Search will not guess which notes are out of date; in week 1 the
+  document controller should look for notes, slides and emails that restate
+  controlled values and mark them "Replaced by" the controlled document
+  (100% on the benchmark when the note is marked). A tool that proposes such
+  marks for the owner to confirm is a candidate next step. "Every revision
+  question answered from the released revision" holds only for revisions
+  and copies that are marked.
 - ~~Part numbers in keyword search~~ (closed 2026-12-03). Benchmark query
   `id-04` had ranked first in every configuration since indexing recipe 2
   (2026-11-19). The real gap was one-character parts: `QP-8.4` was searched

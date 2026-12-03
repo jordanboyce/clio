@@ -481,7 +481,8 @@ class Settings(BaseSettings):
     # removed: it still answers when it is the only match, and a request can
     # turn the penalty off (filters.include_superseded) for "what did v2 say".
     # 0.15 flips an older passage below an equally relevant current one but
-    # not below a clearly better match.
+    # not below a clearly better match from another document; it never
+    # outranks its own replacement's best passage (supersede.effective_scores).
     superseded_penalty: float = 0.15
     # Collapse results whose text is a near-duplicate of a higher-ranked one
     # into that result (it gains `duplicates`), then backfill to top_k.

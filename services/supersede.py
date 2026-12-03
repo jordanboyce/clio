@@ -8,7 +8,8 @@ passage can fill the whole result list.
 * **Replaced by.** An owner marks a document as replaced by another. Search
   demotes the older document (it never disappears: it still answers when it
   is the only match, and a request can ask for it) and labels each of its
-  results with the replacement.
+  results with the replacement. An old passage never ranks above its
+  replacement's best passage in the same results.
 * **Near-duplicate collapse.** After ranking, a result whose text is a
   near-duplicate of a higher-ranked one is folded into it. The survivor lists
   where else the text appears, so a citation can say "also in …".
@@ -146,19 +147,55 @@ def demote_superseded(results: List[Any], penalty: float,
     """
     if penalty <= 0 or not any(getattr(r, "superseded_by", None) for r in results):
         return results
+    effective = effective_scores(results, penalty, scores)
     if scores is None:
         for r in results:
-            if getattr(r, "superseded_by", None):
-                r.similarity_score = max(0.0, float(r.similarity_score) - penalty)
-        return sorted(results, key=lambda r: float(r.similarity_score), reverse=True)
+            if effective[id(r)] != float(r.similarity_score):
+                r.similarity_score = max(0.0, effective[id(r)])
+    return sorted(results, key=lambda r: effective[id(r)], reverse=True)
 
-    def effective(r: Any) -> float:
-        base = scores.get(id(r))
-        if base is None:
-            base = float(r.similarity_score)
-        return base - (penalty if getattr(r, "superseded_by", None) else 0.0)
 
-    return sorted(results, key=effective, reverse=True)
+# A replaced passage is placed this far below its replacement's best one.
+_BELOW = 1e-6
+
+
+def effective_scores(results: Sequence[Any], penalty: float,
+                     scores: Optional[Dict[int, float]] = None) -> Dict[int, float]:
+    """``id(result)`` -> the score that orders it once replacements count.
+
+    Two rules. A passage from a replaced document loses ``penalty``. And it
+    never outranks the best passage of its replacement in the same list:
+    a flat penalty alone leaves the old text first whenever it matches the
+    question's wording by more than the penalty (an old revision often
+    repeats the question's words more closely than the rewritten one), and
+    "answered from the released revision" has to hold whenever search found
+    the released revision at all. Without its replacement in the list, the
+    old passage keeps its place less the penalty, so it still answers when
+    it is the only match. Chains (A replaced by B replaced by C) settle in
+    a few passes; the pass count is bounded, so a cycle cannot loop.
+    """
+    def base(r: Any) -> float:
+        value = scores.get(id(r)) if scores else None
+        return float(r.similarity_score) if value is None else float(value)
+
+    effective = {id(r): base(r) - (penalty if getattr(r, "superseded_by", None) else 0.0)
+                 for r in results}
+    by_document: Dict[str, List[Any]] = {}
+    for r in results:
+        by_document.setdefault(getattr(r, "document_id", None) or "", []).append(r)
+    replaced = [(r, by_document.get((r.superseded_by or {}).get("document_id") or ""))
+                for r in results if getattr(r, "superseded_by", None)]
+    replaced = [(r, [t for t in targets if t is not r]) for r, targets in replaced if targets]
+    for _ in range(len(replaced) + 1):
+        changed = False
+        for r, targets in replaced:
+            ceiling = max(effective[id(t)] for t in targets) - _BELOW
+            if effective[id(r)] > ceiling:
+                effective[id(r)] = ceiling
+                changed = True
+        if not changed:
+            break
+    return effective
 
 
 def sigmoid(x: float) -> float:
