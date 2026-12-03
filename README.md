@@ -624,6 +624,10 @@ whose figures, identifiers or quotes are not in the cited passage),
 retrieved passage, the question, the overview or table results), and
 `searched` (where the turn looked). `POST /api/chat/stream` streams the same
 turn as server-sent events, with these on the final `done` event.
+`POST /api/chat/warm` (body `{"provider": "ollama"}`, same headers) has a
+local Ollama model loaded before the question is sent; the app calls it when
+you start typing. It sends only the model's name and does nothing for hosted
+models.
 
 **Manage documents**
 
@@ -721,6 +725,25 @@ embedding; give the container more (`mem_limit: 4g` under the service in
 **`Permission denied` on the data folder.** The container runs as an
 unprivileged user (uid 10001). Give it the folder rather than opening it to
 everyone: `sudo chown -R 10001:10001 ./data`.
+
+**Answers take a long time.** Finding the passages takes well under a second;
+the rest is the model reading them and writing. A small local model on a
+laptop GPU (llama3.2:3b on a 6 GB card, measured) reads about 700 tokens of
+prompt a second (roughly 500 words) and writes 30-40 tokens a second, and
+Clio's prompts run to about 5,000 tokens, so a first answer takes 10-15 s, and a
+later one 3-6 s, because Ollama keeps the unchanging start of the prompt
+between questions. Ollama unloads an idle model after five minutes; Clio
+starts loading it again as soon as you type, but a cold disk can still add
+half a minute. To go faster: keep **Quick** answers (Deep search runs several
+model rounds, and on Ollama shows the answer only when it is finished), keep
+the model loaded longer with `OLLAMA_KEEP_ALIVE=1h` on the Ollama server, or
+use a hosted or Ollama Cloud model. Find with *AI answer* on shows the
+passages first and adds the answer when it is written.
+
+**Ollama: "connection refused" (Errno 111) from Docker.** Inside the container,
+`localhost` is the container itself. Leave `OLLAMA_BASE_URL` out of `.env`
+(compose then uses `http://host.docker.internal:11434`), or set it to that
+address, and run `docker compose up -d` again.
 
 **`Cannot connect to the Docker daemon`.** Start Docker Desktop (Windows,
 macOS) or the service (`sudo systemctl start docker`).
