@@ -6,6 +6,9 @@ Tables (all keyed by the collection's own ``document_id``):
   of every field (``provenance``) and the filename it had before a rename.
 * ``research_references``  — one row per reference-list entry or in-text
   link, with whatever identifier the entry carried and how it was resolved.
+* ``research_links``       — links between the collection's own documents:
+  Markdown and HTML links, ``[[wiki links]]`` and front-matter values, each
+  with the document it was matched to (``services/research/doclinks.py``).
 * ``research_assessments`` — "is this paper worth my time for question Q":
   the verdict and only the verified evidence behind it.
 * ``research_briefs``      — prepared reviews waiting to be read.
@@ -75,6 +78,19 @@ CREATE TABLE IF NOT EXISTS research_references (
     updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_research_refs_doc ON research_references(document_id);
+CREATE TABLE IF NOT EXISTS research_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id TEXT NOT NULL,  -- the source the link is written in
+    kind TEXT NOT NULL,         -- link (Markdown or HTML) | wiki ([[...]]) | property (front matter)
+    relation TEXT,              -- the front-matter key, for kind 'property'
+    target TEXT NOT NULL,       -- as written
+    label TEXT,                 -- the link text
+    page_number INTEGER,        -- the section it is in
+    matched_document_id TEXT,   -- the source of this collection it names, if any
+    match_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_research_links_doc ON research_links(document_id);
+CREATE INDEX IF NOT EXISTS idx_research_links_target ON research_links(matched_document_id);
 CREATE TABLE IF NOT EXISTS research_assessments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     document_id TEXT NOT NULL,
@@ -122,11 +138,14 @@ CREATE TABLE IF NOT EXISTS research_jobs (
 
 _PAPER_FIELDS = ("title", "authors", "year", "doi", "arxiv_id", "venue", "abstract",
                  "provenance", "original_filename", "renamed_at", "analyzed_at",
-                 "analysis_notes", "kind", "isbn", "details", "corrected_at")
+                 "analysis_notes", "kind", "isbn", "details", "corrected_at", "properties")
 # Columns added after the table first shipped; created on older databases.
-_ADDED_PAPER_COLUMNS = (("kind", "TEXT"), ("isbn", "TEXT"), ("details", "TEXT"), ("corrected_at", "TEXT"))
-_JSON_PAPER_FIELDS = {"authors", "provenance", "analysis_notes", "details"}
-_JSON_DICT_FIELDS = {"provenance", "details"}
+_ADDED_PAPER_COLUMNS = (("kind", "TEXT"), ("isbn", "TEXT"), ("details", "TEXT"), ("corrected_at", "TEXT"),
+                        ("properties", "TEXT"))
+_JSON_PAPER_FIELDS = {"authors", "provenance", "analysis_notes", "details", "properties"}
+_JSON_DICT_FIELDS = {"provenance", "details", "properties"}
+
+_LINK_FIELDS = ("kind", "relation", "target", "label", "page_number", "matched_document_id", "match_reason")
 
 _REFERENCE_FIELDS = ("kind", "ordinal", "raw_text", "page_number", "doi", "arxiv_id", "url",
                      "title", "year", "resolved_url", "resolved_kind", "resolved_via",
@@ -163,13 +182,21 @@ def prune_orphan_rows(conn: sqlite3.Connection) -> int:
     """
     have = _existing_tables(conn)
     removed = 0
-    for table in ("research_papers", "research_references",
+    for table in ("research_papers", "research_references", "research_links",
                   "research_assessments", "research_briefs"):
         if table in have:
             cur = conn.execute(
                 f"DELETE FROM {table} WHERE document_id NOT IN (SELECT document_id FROM documents)"
             )
             removed += cur.rowcount
+    if "research_links" in have:
+        # The link stays (it is the linking source's own text); only the
+        # pointer at a document that is gone goes.
+        conn.execute(
+            "UPDATE research_links SET matched_document_id = NULL, match_reason = NULL "
+            "WHERE matched_document_id IS NOT NULL "
+            "AND matched_document_id NOT IN (SELECT document_id FROM documents)"
+        )
     if "research_references" in have:
         conn.execute(
             "UPDATE research_references SET matched_document_id = NULL, match_reason = NULL, "
@@ -249,7 +276,12 @@ class ResearchStore:
                                   "COALESCE(MAX(corrected_at), '') FROM research_papers").fetchone()
             references = conn.execute("SELECT COUNT(*), COUNT(matched_document_id), COALESCE(MAX(updated_at), '') "
                                       "FROM research_references").fetchone()
-        return ":".join(str(value) for value in (*papers, *references))
+            # Links are rewritten whole on each analysis, so new ids say so;
+            # a re-match follows a change of documents, which the corpus
+            # version in every cache key already covers.
+            links = conn.execute("SELECT COUNT(*), COUNT(matched_document_id), COALESCE(MAX(id), 0) "
+                                 "FROM research_links").fetchone()
+        return ":".join(str(value) for value in (*papers, *references, *links))
 
     def get_paper(self, document_id: str) -> Optional[dict]:
         with self._connect() as conn:
@@ -359,6 +391,45 @@ class ResearchStore:
                 params,
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ── links between the collection's own documents ────────────────────
+
+    def replace_links(self, document_id: str, entries: List[dict]) -> None:
+        """Replace the links a document writes (Markdown, wiki, HTML, front
+        matter). Matching runs afterwards over the whole collection
+        (``doclinks.match_links``), so the pointers start empty."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM research_links WHERE document_id = ?", (document_id,))
+            conn.executemany(
+                f"INSERT INTO research_links (document_id, {', '.join(_LINK_FIELDS)}) "
+                f"VALUES (?, {', '.join('?' for _ in _LINK_FIELDS)})",
+                [(document_id, *(entry.get(field) for field in _LINK_FIELDS)) for entry in entries],
+            )
+            conn.commit()
+
+    def list_links(self, document_id: Optional[str] = None, matched: Optional[str] = None) -> List[dict]:
+        """Links written in ``document_id``, or pointing at ``matched``, or all."""
+        clauses, params = [], []
+        if document_id is not None:
+            clauses.append("document_id = ?")
+            params.append(document_id)
+        if matched is not None:
+            clauses.append("matched_document_id = ?")
+            params.append(matched)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(f"SELECT * FROM research_links {where} ORDER BY document_id, id", params).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_link_matches(self, matches: Dict[int, tuple]) -> None:
+        """``{link_id: (matched_document_id, match_reason)}``, in one transaction."""
+        if not matches:
+            return
+        with self._connect() as conn:
+            conn.executemany("UPDATE research_links SET matched_document_id = ?, match_reason = ? WHERE id = ?",
+                             [(target, reason, link_id) for link_id, (target, reason) in matches.items()])
+            conn.commit()
 
     def get_references(self, ids: Iterable[int]) -> List[dict]:
         ids = [int(i) for i in ids]

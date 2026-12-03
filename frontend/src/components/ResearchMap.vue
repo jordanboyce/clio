@@ -90,13 +90,17 @@
                   <span>Cited by at least <b class="tabular-nums">{{ settings.minCitations }}</b> of your sources</span>
                   <input v-model.number="settings.minCitations" type="range" class="range range-xs" v-bind="SLIDERS.minCitations" aria-label="Cited by at least" />
                 </div>
-                <label class="setting-row" title="Sources that cite nothing here and are cited by nothing here"><span>Unconnected sources</span><input v-model="settings.showOrphans" type="checkbox" class="toggle toggle-xs" /></label>
+                <label v-if="hasLinks" class="setting-row" title="Files your sources link to that are not in this collection, and names in front matter that no source has"><span>Missing files and named targets</span><input v-model="settings.showLinkTargets" type="checkbox" class="toggle toggle-xs" data-testid="toggle-link-targets" /></label>
+                <label class="setting-row" title="Sources with no citation or link either way"><span>Unconnected sources</span><input v-model="settings.showOrphans" type="checkbox" class="toggle toggle-xs" /></label>
               </template>
 
               <template v-else-if="section.id === 'groups'">
                 <div class="flex flex-wrap gap-1">
                   <button v-for="opt in colorOptions" :key="opt.id" class="btn btn-xs" :class="settings.colorBy === opt.id ? 'btn-active' : ''" :aria-pressed="settings.colorBy === opt.id" @click="settings.colorBy = opt.id">{{ opt.label }}</button>
                 </div>
+                <select v-if="settings.colorBy === 'property'" v-model="settings.colorProperty" class="select select-bordered select-xs w-full" aria-label="Front-matter detail to color by" data-testid="color-property">
+                  <option v-for="key in propertyKeys" :key="key" :value="key">{{ propertyLabel(key) }}</option>
+                </select>
                 <select v-if="settings.colorBy === 'relevance'" v-model="relevanceQuestion" class="select select-bordered select-xs w-full" aria-label="Question the sources were screened against">
                   <option v-if="!questions.length" value="">No screening yet — use Screen in the Library</option>
                   <option v-for="q in questions" :key="q" :value="q">{{ q }}</option>
@@ -134,7 +138,7 @@
           <button class="btn btn-xs btn-square join-item bg-base-100/95" aria-label="Zoom to fit" title="Zoom to fit" @click="fit"><Maximize :size="12" /></button>
         </div>
         <p class="absolute bottom-3 left-3 right-14 z-0 truncate text-xs text-base-content/50 pointer-events-none">
-          {{ shown.nodes.length }} works · {{ shown.edges.length }} links · click a dot to see why it matters, double-click to open it
+          {{ statusLine }} · click a dot to see why it matters, double-click to open it
         </p>
       </div>
 
@@ -200,26 +204,28 @@
             </section>
 
             <section v-if="selected.abstract">
-              <h4 class="panel-heading">{{ selected.abstract_source?.kind === 'opening' ? 'Opening' : 'Abstract' }}</h4>
+              <h4 class="panel-heading">{{ selected.form === 'document' ? 'Summary' : selected.abstract_source?.kind === 'opening' ? 'Opening' : 'Abstract' }}</h4>
               <p class="leading-relaxed whitespace-pre-line" :class="abstractOpen ? '' : 'line-clamp-6'">{{ selected.abstract }}</p>
               <button v-if="selected.abstract.length > 420" class="btn btn-ghost btn-xs text-xs px-0 mt-1" @click="abstractOpen = !abstractOpen">
                 {{ abstractOpen ? 'Show less' : 'Show more' }}
               </button>
-              <p class="text-xs text-base-content/55 mt-1">{{ abstractLabel(selected.abstract_source) }}</p>
+              <p v-if="selected.form !== 'document'" class="text-xs text-base-content/55 mt-1">{{ abstractLabel(selected.abstract_source) }}</p>
             </section>
             <section v-else-if="selected.as_cited">
               <h4 class="panel-heading">As your sources cite it</h4>
               <p class="leading-relaxed text-base-content/75 italic">{{ selected.as_cited }}</p>
             </section>
-            <p v-else class="text-xs text-base-content/60">No abstract found.</p>
+            <p v-else-if="selected.link_target" class="text-xs text-base-content/60 wrap-anywhere">Written as “{{ selected.as_written }}”.</p>
+            <p v-else-if="selected.form !== 'document'" class="text-xs text-base-content/60">No abstract found.</p>
 
             <section v-for="group in linkGroups" :key="group.key">
               <h4 class="panel-heading">{{ group.title }} <span class="font-normal tabular-nums text-base-content/55">{{ group.items.length }}</span></h4>
               <ul class="space-y-0.5">
                 <li v-for="item in group.items.slice(0, group.limit)" :key="item.node.id">
                   <button class="node-row" :title="nodeTitle(item.node)" @click="focusNode(item.node.id)">
-                    <span class="legend-dot mt-1" :class="`legend-${groupOf(item.node, settings.colorBy, verdicts, communityOf)}`" aria-hidden="true" />
+                    <span class="legend-dot mt-1" :class="`legend-${groupOf(item.node, settings.colorBy, verdicts, communityOf, propertyColors)}`" aria-hidden="true" />
                     <span class="min-w-0 flex-1 line-clamp-2" :class="isAsCited(item.node) ? 'italic text-base-content/70' : ''">{{ shortLabel(item.node, 120) }}</span>
+                    <span v-if="group.says && item.says && item.says !== 'links to'" class="shrink-0 text-xs text-base-content/55">{{ item.says }}</span>
                   </button>
                 </li>
               </ul>
@@ -237,7 +243,7 @@
             <div class="min-w-0 flex-1">
               <h3 class="font-semibold text-[0.9375rem]">Overview</h3>
               <p class="text-xs text-base-content/65 mt-0.5">
-                {{ insights.papers }} source{{ insights.papers === 1 ? '' : 's' }} · {{ insights.links }} citation link{{ insights.links === 1 ? '' : 's' }}<span v-if="settings.showCited"> · {{ insights.missingTotal }} cited work{{ insights.missingTotal === 1 ? '' : 's' }} you don't have</span>
+                {{ overviewLine }}
               </p>
             </div>
             <button class="btn btn-ghost btn-sm btn-square -mr-1" aria-label="Hide the overview" title="Hide the overview" @click="setOverview(false)"><PanelRightClose :size="15" /></button>
@@ -249,7 +255,12 @@
                 <h4 class="panel-heading mb-0">Color: {{ colorLabel }}</h4>
                 <button class="btn btn-ghost btn-xs text-xs" @click="openSettings('groups')">Change</button>
               </div>
-              <ul v-if="settings.colorBy === 'community' && communityRows.length" class="legend-row">
+              <ul v-if="settings.colorBy === 'property' && propertyColors.legend.length" class="legend-row" data-testid="property-legend">
+                <li v-for="item in propertyColors.legend" :key="item.group">
+                  <span class="legend-dot" :class="`legend-${item.group}`" aria-hidden="true" />{{ item.label }} <span class="tabular-nums text-base-content/55">{{ item.size }}</span>
+                </li>
+              </ul>
+              <ul v-else-if="settings.colorBy === 'community' && communityRows.length" class="legend-row">
                 <li v-for="item in communityRows" :key="item.group">
                   <span class="legend-dot" :class="`legend-${item.group}`" aria-hidden="true" />{{ item.label }} <span class="tabular-nums text-base-content/55">{{ item.size }}</span>
                 </li>
@@ -270,12 +281,39 @@
             </section>
 
             <div v-if="graph && !insights.links" class="space-y-2 border-l-2 border-base-300 pl-3 text-sm">
-              <p>None of these sources cite each other, and no cited work reaches the current threshold.</p>
+              <p v-if="hasLinks">None of the sources drawn here link to or cite each other.</p>
+              <p v-else>None of these sources cite or link to each other, and no cited work reaches the current threshold.</p>
               <button v-if="settings.showCited && settings.minCitations > 1" class="btn btn-sm" @click="settings.minCitations = 1">
                 Show works cited by just one source
               </button>
               <button v-else-if="!settings.showCited" class="btn btn-sm" @click="settings.showCited = true">Show cited works</button>
             </div>
+
+            <section v-if="insights.missingFiles.length" data-testid="map-missing-files">
+              <h4 class="panel-heading">Linked, but not in your collection</h4>
+              <p class="caption">Files your sources link to that this collection does not have: add them, or fix the link.</p>
+              <ul class="space-y-0.5">
+                <li v-for="item in insights.missingFiles" :key="item.node.id">
+                  <button class="node-row" :title="item.node.as_written" @click="focusNode(item.node.id)">
+                    <span class="count-pill" :title="`Linked from ${item.count} of your sources`">{{ item.count }}</span>
+                    <span class="min-w-0 flex-1 line-clamp-2">{{ item.node.as_written }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+
+            <section v-if="insights.linkHubs.length" data-testid="map-link-hubs">
+              <h4 class="panel-heading">Linked to most</h4>
+              <p class="caption">The sources the others point to: where to start reading.</p>
+              <ul class="space-y-0.5">
+                <li v-for="item in insights.linkHubs" :key="item.node.id">
+                  <button class="node-row" :title="nodeTitle(item.node)" @click="focusNode(item.node.id)">
+                    <span class="count-pill" :title="`Linked from ${item.count} of your sources`">{{ item.count }}</span>
+                    <span class="min-w-0 flex-1 line-clamp-2">{{ shortLabel(item.node, 120) }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
 
             <section v-if="insights.missing.length">
               <h4 class="panel-heading">Cited most, not in your collection</h4>
@@ -368,13 +406,13 @@ import {
   Search, Settings2, X,
 } from 'lucide-vue-next'
 import {
-  DEFAULT_SETTINGS, RELEVANCE_LEGEND, SIZE_OPTIONS, SLIDERS, TYPE_LEGEND, communityLegend, connections,
+  DEFAULT_SETTINGS, RELEVANCE_LEGEND, SIZE_OPTIONS, SLIDERS, TYPE_LEGEND, colorableProperties, communityLegend, connections,
   groupOf, isAsCited, labelAlpha, labelRank, loadSettings, mapInsights, matchesQuery, metricIndex, metricRadius,
-  neighborIds, nodeRadius, nodeRole, panelLayout, placeLabels, saveSettings, shortLabel, visibleGraph, wrapLabel, yearRange,
+  neighborIds, nodeRadius, nodeRole, panelLayout, placeLabels, propertySlots, saveSettings, shortLabel, visibleGraph, wrapLabel, yearRange,
   yearStrength,
 } from '../utils/citationGraph.js'
 import ResearchNetworkPanel from './ResearchNetworkPanel.vue'
-import { researchApi, authorsShort, abstractLabel, VERDICTS } from '../utils/researchApi.js'
+import { researchApi, authorsShort, abstractLabel, propertyLabel, VERDICTS } from '../utils/researchApi.js'
 import { useUiStore } from '../stores/uiStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 
@@ -402,10 +440,14 @@ const sections = [
   { id: 'forces', label: 'Layout' },
 ]
 const open = reactive({ filters: true, groups: true, display: false, forces: false })
-const colorOptions = [
-  { id: 'type', label: 'Type' }, { id: 'relevance', label: 'Relevance' }, { id: 'year', label: 'Year' },
+// Relevance and year describe papers; a front-matter detail ("department")
+// describes documents. Only the ones that mean something here are offered.
+const colorOptions = computed(() => [
+  { id: 'type', label: 'Type' },
+  ...(propertyKeys.value.length ? [{ id: 'property', label: 'Detail' }] : []),
+  ...(hasPapers.value ? [{ id: 'relevance', label: 'Relevance' }, { id: 'year', label: 'Year' }] : []),
   { id: 'community', label: 'Group' }, { id: 'none', label: 'None' },
-]
+])
 const sliderLabels = {
   textFade: 'Titles appear when zoomed in to', nodeSize: 'Dot size', linkThickness: 'Line thickness',
   centerForce: 'Center force', repelForce: 'Repel force', linkForce: 'Link force', linkDistance: 'Link distance',
@@ -461,11 +503,12 @@ async function loadNetworks(args) {
 }
 
 function load() {
-  const args = { includeExternal: settings.showCited, minCitations: settings.minCitations, documentIds: props.documentIds }
+  // Link targets come with the externals; the map filters each kind itself.
+  const args = { includeExternal: settings.showCited || settings.showLinkTargets !== false, minCitations: settings.minCitations, documentIds: props.documentIds }
   loadGraph(args)
   loadNetworks(args)
 }
-watch(() => [props.collectionId, props.refreshKey, settings.showCited, settings.minCitations,
+watch(() => [props.collectionId, props.refreshKey, settings.showCited, settings.showLinkTargets, settings.minCitations,
   (props.documentIds || []).join(',')], load, { immediate: true })
 
 // Screening verdicts for one question, from Library → Screen.
@@ -496,7 +539,9 @@ const communityRows = computed(() => communityLegend(networks.value.citation))
 const sizeDefinition = computed(() => networks.value.citation?.definitions?.[settings.sizeBy] || '')
 const sizeCaption = computed(() => settings.sizeBy === 'citations' || !sizeDefinition.value
   ? 'Bigger dots have more links.' : `Dot size shows ${sizeDefinition.value.charAt(0).toLowerCase()}${sizeDefinition.value.slice(1)}`)
-const colorLabel = computed(() => colorOptions.find(o => o.id === settings.colorBy)?.label || 'None')
+const colorLabel = computed(() => settings.colorBy === 'property' && settings.colorProperty
+  ? propertyLabel(settings.colorProperty)
+  : colorOptions.value.find(o => o.id === settings.colorBy)?.label || 'None')
 const reliable = computed(() => networks.value.citation?.reliability?.reliable !== false)
 const role = computed(() => nodeRole(selected.value, {
   links: selectedLinks.value, shown: shown.value, brokers: networks.value.citation?.brokers || [], reliable: reliable.value,
@@ -519,6 +564,41 @@ const selected = computed(() => nodeById.value[selectedId.value] || null)
 const shown = computed(() => visibleGraph(graph.value, settings, localOf.value))
 const years = computed(() => yearRange(shown.value.nodes))
 const insights = computed(() => mapInsights(shown.value))
+const sourceNodes = computed(() => (graph.value?.nodes || []).filter(n => n.type === 'paper'))
+const hasPapers = computed(() => !graph.value || sourceNodes.value.some(n => n.form !== 'document'))
+const hasLinks = computed(() => Boolean(graph.value?.stats?.link_edges)
+  || (graph.value?.edges || []).some(e => e.kind === 'link'))
+const propertyKeys = computed(() => colorableProperties(sourceNodes.value))
+// A colour choice that means nothing here falls back to type.
+watch([propertyKeys, hasPapers, graph], () => {
+  if (!graph.value) return
+  if (settings.colorBy === 'property' && !propertyKeys.value.length) settings.colorBy = 'type'
+  if (settings.colorBy === 'property' && !propertyKeys.value.includes(settings.colorProperty)) {
+    settings.colorProperty = propertyKeys.value[0] || ''
+  }
+  if (['relevance', 'year'].includes(settings.colorBy) && !hasPapers.value) settings.colorBy = 'type'
+})
+const propertyColors = computed(() => settings.colorBy === 'property'
+  ? propertySlots(shown.value.nodes, settings.colorProperty) : null)
+watch(propertyColors, () => redraw())
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+const statusLine = computed(() => {
+  const sources = shown.value.nodes.filter(n => n.type === 'paper').length
+  const others = shown.value.nodes.length - sources
+  return [plural(sources, 'source', 'sources'),
+    others ? plural(others, 'other', 'others') : '',
+    plural(shown.value.edges.length, 'connection', 'connections')].filter(Boolean).join(' · ')
+})
+const overviewLine = computed(() => {
+  const i = insights.value
+  return [
+    plural(i.papers, 'source', 'sources'),
+    i.documentLinks ? plural(i.documentLinks, 'link', 'links') : '',
+    i.citationLinks || !i.documentLinks ? plural(i.citationLinks, 'citation', 'citations') : '',
+    i.missingFilesTotal ? plural(i.missingFilesTotal, 'missing file', 'missing files') : '',
+    settings.showCited && i.missingTotal ? `${plural(i.missingTotal, 'cited work', 'cited works')} you don't have` : '',
+  ].filter(Boolean).join(' · ')
+})
 const matchList = computed(() => settings.search.trim()
   ? shown.value.nodes.filter(n => matchesQuery(n, settings.search))
     .sort((a, b) => (shown.value.degree[b.id] || 0) - (shown.value.degree[a.id] || 0))
@@ -572,13 +652,28 @@ watch(() => props.detailsId, (id) => {
   if (node) selectedId.value = node.id
 })
 
-const selectedLinks = computed(() => selected.value ? connections(selected.value.id, shown.value) : { cites: [], citedBy: [] })
+const selectedLinks = computed(() => selected.value
+  ? connections(selected.value.id, shown.value) : { cites: [], citedBy: [], linksTo: [], linkedFrom: [] })
+// A document's connections are its links; a paper's are its citations, and
+// its links too when it has any. Empty groups show only where they explain.
 const linkGroups = computed(() => {
-  if (!selected.value) return []
-  const groups = [{ key: 'citedBy', title: 'Cited by', items: selectedLinks.value.citedBy, empty: 'Nothing drawn here cites it.' }]
-  if (selected.value.type === 'paper') {
-    groups.unshift({ key: 'cites', title: 'Cites', items: selectedLinks.value.cites,
+  const node = selected.value
+  if (!node) return []
+  const l = selectedLinks.value
+  const document = node.form === 'document' || node.link_target
+  const groups = []
+  if (node.type === 'paper' && (document || l.linksTo.length)) {
+    groups.push({ key: 'linksTo', title: 'Links to', items: l.linksTo, says: true, empty: 'It links to nothing drawn here.' })
+  }
+  if (document || l.linkedFrom.length) {
+    groups.push({ key: 'linkedFrom', title: 'Linked from', items: l.linkedFrom, says: true, empty: 'Nothing drawn here links to it.' })
+  }
+  if (node.type === 'paper' && (!document || l.cites.length)) {
+    groups.push({ key: 'cites', title: 'Cites', items: l.cites,
       empty: settings.showCited ? 'None of its references are drawn here.' : 'Turn on cited works in Filters to see its references.' })
+  }
+  if (!node.link_target && (!document || l.citedBy.length)) {
+    groups.push({ key: 'citedBy', title: 'Cited by', items: l.citedBy, empty: 'Nothing drawn here cites it.' })
   }
   return groups.map(g => ({ ...g, limit: expanded[g.key] ? Infinity : 8 }))
 })
@@ -598,8 +693,13 @@ function nodeTitle(node) {
   return node.title || node.label || node.filename || ''
 }
 function kindLabel(node) {
-  if (node.type === 'paper') return node.kind === 'book' ? 'Book in your collection' : 'Source in your collection'
-  if (node.in_collection) return 'In your collection, outside the selection'
+  if (node.type === 'paper') {
+    if (node.kind === 'book') return 'Book in your collection'
+    return node.form === 'document' ? 'Note or page in your collection' : 'Source in your collection'
+  }
+  if (node.missing_file) return 'Linked file not in your collection'
+  if (node.named_only) return 'Named in front matter · no source here has this title'
+  if (node.in_collection) return node.link_target ? 'In your collection, not on this map' : 'In your collection, outside the selection'
   return isAsCited(node) ? 'Cited work you don\'t have · title as printed in the reference' : 'Cited work you don\'t have'
 }
 function metaLine(node) {
@@ -638,7 +738,8 @@ function withAlpha(color, alpha) {
 }
 
 function fillFor(node) {
-  const group = groupOf(node, settings.colorBy, verdicts.value, communityOf.value)
+  const group = groupOf(node, settings.colorBy, verdicts.value, communityOf.value, propertyColors.value)
+  if (group === 'missing-file') return colors.warning
   if (group === 'community-other') return withAlpha(colors.content, 0.25)
   if (group.startsWith('community-')) return colors[COMMUNITY_COLORS[Number(group.slice(10))]]
   if (group === 'relevant') return colors.success
@@ -703,7 +804,7 @@ function drawNode(node, ctx, scale) {
 
   ctx.beginPath()
   ctx.arc(node.x, node.y, r, 0, 2 * Math.PI)
-  if (node.type === 'external' && !node.in_collection && settings.colorBy !== 'community') {
+  if (node.type === 'external' && !node.in_collection && !node.missing_file && settings.colorBy !== 'community') {
     ctx.fillStyle = colors.base
     ctx.fill()
     ctx.lineWidth = 1.1 / scale + 0.4
@@ -816,7 +917,9 @@ function setData() {
     nodeCache.set(n.id, node)
     return node
   })
-  const links = shown.value.edges.map(e => ({ source: e.source, target: e.target, external: e.external, reason: e.reason }))
+  const links = shown.value.edges.map(e => ({
+    source: e.source, target: e.target, external: e.external, reason: e.reason, kind: e.kind || 'citation', says: e.says || '',
+  }))
   fg.graphData({ nodes, links })
 }
 
@@ -975,6 +1078,7 @@ async function downloadExternal(node) {
 .legend-book { background: var(--color-secondary); }
 .legend-outside { background: var(--color-info); }
 .legend-cited { border: 1.5px solid color-mix(in oklch, var(--color-base-content) 55%, transparent); }
+.legend-missing-file { background: var(--color-warning); }
 .legend-year { background: var(--color-primary); }
 .legend-relevant { background: var(--color-success); }
 .legend-partial { background: var(--color-info); }

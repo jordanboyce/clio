@@ -343,7 +343,7 @@ def test_analyze_from_chunks_matches_references_and_builds_graph(indexer):
     graph = build_graph(store, indexer.list_documents())
     internal = [e for e in graph["edges"] if not e["external"]]
     assert internal == [{"source": "doc-1", "target": "doc-2", "reason": "same DOI",
-                         "reference_id": refs[1]["id"], "external": False}]
+                         "reference_id": refs[1]["id"], "kind": "citation", "says": "cites", "external": False}]
     # Moreau 2019 is cited by both papers but held by neither: a "missing" node.
     external = [n for n in graph["nodes"] if n["type"] == "external"]
     assert len(external) == 1 and external[0]["cited_by"] == 2
@@ -801,7 +801,10 @@ def test_api_library_flow(client):
     listed = client.get("/api/research/papers?collection_id=c1").json()
     assert listed["stats"] == {"papers": 3, "analyzed": 0, "needs_checking": 0, "catalogue_unreachable": 0,
                               "renameable": 0,
-                              "unread_reviews": 0, "unread_briefs": 0}
+                              "unread_reviews": 0, "unread_briefs": 0,
+                              # Not read yet, and indexed as text here: notes until read.
+                              "forms": {"paper": 0, "book": 0, "document": 3},
+                              "links": 0, "missing_files": 0, "property_keys": [], "relation_keys": []}
     assert listed["can_write"] is True and listed["capabilities"]["registry_lookups"] is False
 
     detail = client.post("/api/research/papers/doc-2/analyze?collection_id=c1", json={}).json()

@@ -612,8 +612,16 @@ def _label_from_members(groups: Sequence[Sequence[Hashable]], U: nx.Graph, label
 # ── reliability ─────────────────────────────────────────────────────────
 
 # What the points of each graph are, for the note: "16 works and 17 links".
-_NOUNS = {"citation": ("work", "works"), "authors": ("person", "people"), "entities": ("concept", "concepts"),
-          "membership": ("member", "members")}
+_NOUNS = {"citation": ("work", "works"),
+          "authors": ("person", "people"), "entities": ("concept", "concepts"), "membership": ("member", "members")}
+
+# How a directed map's edges read: citations ("cited by", "cites"), links
+# between notes and pages ("linked from", "links to"), or both.
+_DIRECTED_WORDS = {
+    "citation": ("cited by", "paper", "cites", "work"),
+    "links": ("linked from", "source", "links to", "source"),
+    "connections": ("cited by or linked from", "source", "cites or links to", "source"),
+}
 
 
 def reliability_note(nodes: int, edges: int, largest_component: int, sources: Optional[int] = None,
@@ -666,6 +674,17 @@ DEFINITIONS = {
         "pagerank": "Influence: high for a work cited by works that are themselves much cited.",
         "betweenness": "Bridging: high for a work that sits on many of the citation paths between other works, "
                        "often because it links groups that otherwise cite different things.",
+    },
+    "links": {
+        "pagerank": "Influence: high for a source linked from sources that are themselves much linked to.",
+        "betweenness": "Bridging: high for a source on many of the link paths between other sources, often "
+                       "because it connects groups that otherwise do not link to each other.",
+    },
+    "connections": {
+        "pagerank": "Influence: high for a source cited by or linked from sources that are themselves much "
+                    "cited or linked to.",
+        "betweenness": "Bridging: high for a source on many of the paths between other sources, often because "
+                       "it connects groups that otherwise cite or link to different things.",
     },
     "authors": {
         "pagerank": "Influence: high for a person whose co-authors are themselves well connected.",
@@ -722,14 +741,15 @@ def _counts_phrase(verb: str, noun: str, counts: Sequence[Tuple[str, int]]) -> s
 def _broker_sentence(kind: str, groups: Sequence[dict]) -> str:
     """One plain sentence, built only from the counts in ``groups``."""
     connects = f"Connects {_join_names([g['label'] for g in groups])}"
-    if kind == "citation":
+    if kind in _DIRECTED_WORDS:
+        into, into_noun, out, out_noun = _DIRECTED_WORDS[kind]
         cited_by = [(g["label"], g["cited_by"]) for g in groups if g["cited_by"]]
         cites = [(g["label"], g["cites"]) for g in groups if g["cites"]]
         parts = []
         if cited_by:
-            parts.append(_counts_phrase("cited by", "paper", cited_by))
+            parts.append(_counts_phrase(into, into_noun, cited_by))
         if cites:
-            parts.append(_counts_phrase("cites", "work", cites))
+            parts.append(_counts_phrase(out, out_noun, cites))
         return f"{connects}: {'; '.join(parts)}"
     verb, noun = {"authors": ("co-authored with", "person"), "entities": ("mentioned alongside", "concept")}.get(
         kind, ("linked to", "member"))
@@ -781,8 +801,9 @@ def _neighbour_groups(G: nx.Graph, U: nx.Graph, node: Hashable, member_of: Mappi
 def _ties_sentence(kind: str, node: Hashable, G: nx.Graph, U: nx.Graph) -> str:
     """For a key node that bridges nothing: what it does have."""
     degree = U.degree(node)
-    if kind == "citation":
-        return f"Cited by {G.in_degree(node)} here; cites {G.out_degree(node)} here"
+    if kind in _DIRECTED_WORDS:
+        into, _, out, _ = _DIRECTED_WORDS[kind]
+        return f"{into[0].upper()}{into[1:]} {G.in_degree(node)} here; {out} {G.out_degree(node)} here"
     sources = G.nodes[node].get("sources") or []
     if kind == "authors":
         return f"Co-authored with {_plural(degree, 'person')} across {_plural(len(sources), 'paper')}"
@@ -943,7 +964,10 @@ def citation_network(graph_json: dict, seed: int = SEED) -> dict:
     G = citation_graph(graph_json)
     texts = {n: [G.nodes[n]["title"]] for n in G if G.nodes[n].get("title")}
     stats = graph_json.get("stats") or {}
-    return analyze(G, "citation", seed=seed, node_texts=texts, sources=stats.get("papers"))
+    # A map of notes and pages connects by links, not citations, and says so.
+    kinds = {e.get("kind") or "citation" for e in graph_json.get("edges") or []}
+    kind = "links" if kinds == {"link"} else "connections" if "link" in kinds else "citation"
+    return analyze(G, kind, seed=seed, node_texts=texts, sources=stats.get("papers"))
 
 
 def author_network(graph_json: dict, seed: int = SEED) -> dict:

@@ -66,7 +66,12 @@
         </div>
       </section>
 
+      <!-- A document (a note, a page, a job description) is described by its
+           front matter and its links; citing it is there, folded away. -->
+      <SourceLinks v-if="isDocument(paper)" :paper="paper" show-empty @open="(id) => $emit('open', id)" />
+
       <ResearchCitePanel
+        v-if="!isDocument(paper)"
         :paper="paper"
         :collection-id="collectionId"
         :can-write="paper.can_write"
@@ -74,10 +79,10 @@
       />
 
       <!-- Abstract -->
-      <section>
+      <section v-if="!isDocument(paper) || paper.abstract || !paper.analyzed">
         <div class="flex items-baseline justify-between gap-2 mb-1">
           <h4 class="text-xs font-semibold uppercase tracking-wide text-base-content/55">
-            {{ isOpening(paper.provenance?.abstract) ? 'Opening' : 'Abstract' }}
+            {{ isDocument(paper) ? 'Summary' : isOpening(paper.provenance?.abstract) ? 'Opening' : 'Abstract' }}
           </h4>
           <span v-if="paper.abstract" class="text-xs text-base-content/55 text-right">{{ abstractLabel(paper.provenance?.abstract) }}</span>
         </div>
@@ -95,10 +100,10 @@
           </button>
         </div>
         <p v-if="busy.analyze" class="text-xs text-base-content/50 mt-1">Reading it in the background — a long book can take a minute or two.</p>
-        <ul v-if="visibleNotes.length" class="mt-2 space-y-0.5">
+        <ul v-if="visibleNotes.length && !isDocument(paper)" class="mt-2 space-y-0.5">
           <li v-for="note in visibleNotes" :key="note" class="text-xs text-base-content/50">{{ note }}</li>
         </ul>
-        <details v-if="Object.keys(paper.provenance || {}).length" class="mt-1 text-xs text-base-content/50">
+        <details v-if="Object.keys(paper.provenance || {}).length && !isDocument(paper)" class="mt-1 text-xs text-base-content/50">
           <summary class="cursor-pointer">Where these details came from</summary>
           <button v-if="paper.can_write" class="btn btn-xs btn-ghost mt-1" :disabled="busy.analyze" @click="analyze">
             <span v-if="busy.analyze" class="loading loading-spinner loading-xs" />Read it again
@@ -112,7 +117,7 @@
       </section>
 
       <!-- Screening: is this source worth reading for a question? -->
-      <section class="space-y-2" data-testid="paper-assess">
+      <section v-if="!isDocument(paper)" class="space-y-2" data-testid="paper-assess">
         <h4 class="text-xs font-semibold uppercase tracking-wide text-base-content/55">Screening</h4>
         <form class="flex gap-2" @submit.prevent="assess">
           <input
@@ -162,7 +167,7 @@
       </section>
 
       <!-- Reviews -->
-      <section class="space-y-2" data-testid="paper-reviews">
+      <section v-if="!isDocument(paper) || paper.reviews?.length" class="space-y-2" data-testid="paper-reviews">
         <div class="flex items-center justify-between gap-2">
           <h4 class="text-xs font-semibold uppercase tracking-wide text-base-content/55">Review</h4>
           <div v-if="paper.can_write && providerId" class="join">
@@ -185,7 +190,7 @@
       </section>
 
       <!-- References -->
-      <section v-if="paper.analyzed" class="space-y-2" data-testid="paper-references">
+      <section v-if="paper.analyzed && (!isDocument(paper) || paper.reference_list.length)" class="space-y-2" data-testid="paper-references">
         <div class="flex items-center justify-between gap-2">
           <h4 class="text-xs font-semibold uppercase tracking-wide text-base-content/55">
             References <span class="font-normal tabular-nums">({{ paper.reference_list.length }})</span>
@@ -246,6 +251,17 @@
           </li>
         </ul>
       </section>
+
+      <!-- A paper's links to the collection's other documents (a Markdown paper, a page). -->
+      <SourceLinks v-if="!isDocument(paper)" :paper="paper" @open="(id) => $emit('open', id)" />
+
+      <!-- Citing a document is rare; it is here, folded. -->
+      <details v-if="isDocument(paper)" class="text-sm" data-testid="document-cite">
+        <summary class="cursor-pointer text-xs font-semibold uppercase tracking-wide text-base-content/55">Cite</summary>
+        <div class="mt-2">
+          <ResearchCitePanel :paper="paper" :collection-id="collectionId" :can-write="paper.can_write" @changed="onRecordChanged" />
+        </div>
+      </details>
     </div>
 
     <!-- Download dialog -->
@@ -285,7 +301,8 @@ import { FileText, X } from 'lucide-vue-next'
 import ResearchEvidence from './ResearchEvidence.vue'
 import ResearchBrief from './ResearchBrief.vue'
 import ResearchCitePanel from './ResearchCitePanel.vue'
-import { researchApi, VERDICTS, pageUrl, sourceLabel, abstractLabel, isOpening, checkReasons, displayTitle, doubtful } from '../utils/researchApi.js'
+import SourceLinks from './SourceLinks.vue'
+import { researchApi, VERDICTS, pageUrl, sourceLabel, abstractLabel, isOpening, isDocument, checkReasons, displayTitle, doubtful } from '../utils/researchApi.js'
 import { useUiStore } from '../stores/uiStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useModal } from '../composables/useModal'

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-from services.research import citations, lookup
+from services.research import citations, doclinks, lookup
 from services.research.extract import (
     FRONT_PAGES, _isbn_valid, clean_text, extract_paper, normalize_doi, title_guess,
 )
@@ -123,6 +123,27 @@ def _deterministic_resolution(entry: dict) -> dict:
     return entry
 
 
+MAX_HTML_LINK_BYTES = 20 * 1024 * 1024
+
+
+def _written_links(doc: dict, pages: Dict[int, str], path: Optional[Path], properties: dict) -> List[dict]:
+    """The links to other documents this one writes (``doclinks``). An HTML
+    file's anchors are read from the file, since its indexed text has none."""
+    fmt = (doc.get("source_format") or Path(doc.get("filename") or "").suffix.lstrip(".")).lower()
+    html = None
+    if fmt in doclinks.HTML_FORMATS and path is not None:
+        try:
+            if path.stat().st_size <= MAX_HTML_LINK_BYTES:
+                html = path.read_bytes()
+        except OSError as exc:
+            logger.info("Could not read %s for its links (%s)", doc.get("filename"), exc)
+    try:
+        return doclinks.document_links(pages, fmt, properties, html=html)
+    except Exception as exc:  # noqa: BLE001 - links are an extra; the record still stands
+        logger.warning("Reading the links of %s failed: %s", doc.get("filename"), exc)
+        return []
+
+
 def analyze_document(collection_id: str, indexer, document_id: str,
                      use_registry: bool = True, store: Optional[ResearchStore] = None) -> dict:
     """Read a paper's record and references; store them; return the record."""
@@ -136,10 +157,12 @@ def analyze_document(collection_id: str, indexer, document_id: str,
         store.upsert_paper(document_id, analyzed_at=now_iso(), provenance={},
                            analysis_notes=["The document has no readable text."])
         store.replace_references(document_id, [])
+        store.replace_links(document_id, [])
         return store.get_paper(document_id) or {}
 
-    found = extract_paper(pages, document_path(collection_id, doc), fmt=doc.get("source_format"),
-                          filename=doc.get("filename"))
+    path = document_path(collection_id, doc)
+    found = extract_paper(pages, path, fmt=doc.get("source_format"), filename=doc.get("filename"))
+    store.replace_links(document_id, _written_links(doc, pages, path, found.get("properties") or {}))
     notes = list(found["notes"])
     provenance = dict(found["provenance"])
     fields = {k: found[k] for k in ("title", "authors", "year", "doi", "arxiv_id", "isbn", "venue",
@@ -241,10 +264,40 @@ def analyze_document(collection_id: str, indexer, document_id: str,
                      + ", ".join(sorted(f.replace('_', ' ') for f in corrected)) + ".")
 
     store.upsert_paper(document_id, **fields, provenance=provenance, details=details,
-                       analysis_notes=notes, analyzed_at=now_iso())
+                       properties=found.get("properties") or {}, analysis_notes=notes, analyzed_at=now_iso())
     entries = [_deterministic_resolution(e) for e in found["references"] + found["links"]]
     store.replace_references(document_id, entries)
     return store.get_paper(document_id) or {}
+
+
+# ── what a source is ────────────────────────────────────────────────────
+
+# Notes, pages and plain text: read as documents unless they show the marks
+# of published work (an identifier, a journal, a reference list).
+DOCUMENT_FORMATS = {"md", "markdown", "mdx", "html", "htm", "xhtml", "txt"}
+# Types a person can set that are not papers in the Library's sense.
+_DOCUMENT_KINDS = {"web", "dataset", "other"}
+
+
+def source_form(doc: dict, paper: Optional[dict], references: int = 0) -> str:
+    """``paper``, ``book`` or ``document``.
+
+    The Library treats a paper as something to cite: it asks for authors and
+    a year, and offers names built from them. A job description or a wiki
+    page is a document: its record is its title and front matter, and
+    nothing is reported missing because it has no year."""
+    paper = paper or {}
+    kind = paper.get("kind")
+    kind_source = (paper.get("provenance") or {}).get("kind")
+    if isinstance(kind_source, dict) and kind_source.get("source") == "user" and kind:
+        return "document" if kind in _DOCUMENT_KINDS else ("book" if kind == "book" else "paper")
+    if kind == "book":
+        return "book"
+    fmt = (doc.get("source_format") or Path(doc.get("filename") or "").suffix.lstrip(".")).lower()
+    published = paper.get("doi") or paper.get("arxiv_id") or paper.get("isbn") or paper.get("venue")
+    if fmt in DOCUMENT_FORMATS and not published and not references:
+        return "document"
+    return "paper"
 
 
 # ── confidence (roadmap R3) ─────────────────────────────────────────────
@@ -505,13 +558,20 @@ def _title_key(title: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]+", "", clean_text(title or "").lower())
 
 
-def match_library(store: ResearchStore, documents: List[dict]) -> int:
-    """Point every reference at the library paper it cites, if any.
+def match_library(store: ResearchStore, documents: List[dict],
+                  linkable: Optional[List[dict]] = None) -> int:
+    """Point every reference at the library paper it cites, if any, and
+    every link between documents at the document it names.
 
     A match needs the same DOI or arXiv id, or the library paper's full
     title printed in the reference (titles shorter than
-    MIN_TITLE_KEY_CHARS are too generic to match on). Returns the number of
-    matched references."""
+    MIN_TITLE_KEY_CHARS are too generic to match on). ``linkable`` are the
+    documents a link may name (a note can link to a spreadsheet); by default
+    ``documents``. Returns the number of matched references."""
+    try:
+        doclinks.match_links(store, linkable if linkable is not None else documents)
+    except Exception as exc:  # noqa: BLE001 - a failed link match must not stop citation matching
+        logger.warning("Matching links between documents failed: %s", exc)
     papers = store.get_papers([d["document_id"] for d in documents])
     by_doi: Dict[str, str] = {}
     by_arxiv: Dict[str, str] = {}

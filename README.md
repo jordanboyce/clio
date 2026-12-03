@@ -196,9 +196,11 @@ pip install -r requirements-postgres.txt  # PostgreSQL for the app database
    passages and needs no model at all.
 3. **Connect** — give the same knowledge to the AI client you already use
    (next section).
-4. **Library** — for papers and books: screen them against a
-   question, rename downloads descriptively, follow their references, map who
-   cites whom, and prepare reviews overnight ([guide](docs/RESEARCH.md)).
+4. **Library** — what each source is and how your sources connect: a map of
+   who cites whom and of the links between notes and pages (Markdown and wiki
+   links, front matter such as `reports_to`); for papers and books, screen
+   them against a question, rename downloads descriptively, follow their
+   references, and prepare reviews overnight ([guide](docs/RESEARCH.md)).
 
 For a model that everyone on the deployment shares, set it once in `.env`
 (see [Configuration](#configuration)); otherwise each person picks a provider

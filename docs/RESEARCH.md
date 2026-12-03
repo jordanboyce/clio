@@ -1,8 +1,23 @@
-# Library: papers and books
+# Library: what each source is, and how your sources connect
 
-**Library** (in the ribbon, or `G` then `L`; under *More* on a phone) turns a collection of papers,
-books and reports into a library a lab can work from. It was built around
-requests from lab researchers:
+**Library** (in the ribbon, or `G` then `L`; under *More* on a phone) answers
+two questions about a collection, whatever it holds: **what is each source**
+(its title, authors, year, or the details its front matter gives), and **how
+do the sources connect** (what each cites, what each links to, and what links
+back). It has two views for that, and two more for papers:
+
+- **Sources** — one record per source, aware of what kind it is: a paper or a
+  book is cited, so its record asks for authors and a year; a note, a page or
+  a job description is described by its own front matter (department, level,
+  owner…) and its links.
+- **Map** — one graph of both kinds of connection: citations between papers,
+  and links between notes and pages (Markdown and wiki links, and front-matter
+  values that name another source, such as `reports_to`). See
+  [Links between sources](#links-between-sources).
+- **Reviews** and **Cite & check** — research tools, shown when the
+  collection has papers or books.
+
+For papers and books it was built around requests from lab researchers:
 
 | Request | What the Library does |
 |---|---|
@@ -41,7 +56,50 @@ or runs to 80 pages or more). For a book:
 - a thorough review of a long book reads parts spread evenly from beginning to
   end and says how much it read.
 
-A Markdown source takes its title from its first heading.
+A Markdown source takes its title from its front matter (`title:`), else its
+first heading; its authors, date and summary also come from its front matter
+when it has them.
+
+## Links between sources
+
+A folder of Markdown notes, a docs site or a set of job descriptions already
+says how its files relate. When the Library reads a source it keeps every link
+written in it, by fixed rules and never by a model:
+
+| Written as | Kind | Says |
+|---|---|---|
+| `[Engineering Manager](engineering-manager.md)`, `[x][ref]` | Markdown link | *links to* |
+| `[[Head of Security]]`, `[[Head of Security\|the CISO]]` | wiki link | *links to* |
+| `<a href="policy-4.html">` in an HTML file | HTML link | *links to* |
+| `reports_to: Engineering Manager` in front matter | relation | *reports to* (the key, as words) |
+
+Each link is matched to a source of the collection **by file name** (a folder
+upload flattens `security/head-of-security.md` to
+`security_head-of-security.md`, and a link to either finds it), **by title**,
+or **by an alias** (`aliases:` in its front matter). A front-matter value must
+name a source's title or file exactly, or be written as a wiki link
+(`reports_to: "[[Head of Security]]"`); `department: Security` never matches
+*head-of-security.md* by a word in its name. A front-matter key becomes a
+**relation** only once one of its values names a source; until then
+`department` and `location` are details, shown in the record and offered as
+filters and map colours.
+
+Links in code blocks, links to web addresses and links within the same page
+are not kept. A link that names a file the collection does not have is shown
+as a **missing file**, on the source and on the map, so a broken link is easy
+to fix; a front-matter value that names nothing here (*VP of Technology*) is
+drawn as a name only.
+
+On a source, **Details** lists its front matter (a value that names another
+source opens it), **Links to** groups its links by what they say, and
+**Linked from** lists the sources that link to it. In the Sources list each
+note shows its first details and *links to N · linked from M*; a filter picks
+sources by a detail (*Department: Platform*), and *links to missing files*
+lists the ones with broken links.
+
+The front matter is read by a small parser of its own (YAML `---` or TOML
+`+++` blocks: keys, strings and lists) rather than a YAML library, which would
+expand aliases in an uploaded file without limit.
 
 ## Why you can trust what it shows
 
@@ -159,15 +217,21 @@ passages it shows, or ask the model), and it checks only against sources in
 this collection. A citation of a work that is not here is reported as not
 checkable, never as wrong.
 
-## The citation map
+## The map
 
-Each source is a dot, sized by how many citations connect it, laid out by a
+Each source is a dot, sized by how many citations and links connect it, laid out by a
 live force simulation in the spirit of graph tools such as Obsidian — and
 built for a research library: it also shows the works your sources cite that
 you don't have, and it can color every source by its screening verdict, so
-the map shows what is worth reading next. A line means one cites the other
-(turn on *Arrows* to see which way); a dashed line leads to a cited work the
-collection lacks.
+the map shows what is worth reading next. A line means one cites or links
+to the other (turn on *Arrows* to see which way); a dashed line leads to a
+cited work or a linked file the collection lacks. A linked file that is not in
+the collection is drawn in the warning colour; a name from front matter that
+no source has is drawn hollow.
+
+For notes and pages the panel says what links to a source and what it links
+to, each with what the link says (*reports to*), and the overview lists the
+sources linked to most and the files linked but missing.
 
 - **Hover** a dot to light its citations and name its neighbours; everything
   else fades. **Click** it and the side panel says what it is and *why it
@@ -184,10 +248,11 @@ collection lacks.
   - *Filters* — search by title words, an author's surname or a year
     (`okafor 2021`; Enter jumps to the first match); *Cited works you don't
     have*, and how many of your sources must cite one before it is drawn;
-    *Unconnected sources*, the ones that cite nothing here and are cited by
-    nothing here.
+    *Missing files and named targets*, what links name that is not a source
+    here; *Unconnected sources*, the ones with no citation or link either way.
   - *Color* — by type (papers, books, sources outside the selection, works
-    not in the collection); by **relevance**, the verdicts from *Screen* for a
+    not in the collection, missing files); by a **detail** from the front
+    matter (*department*, *level*), when two or more sources share one; by **relevance**, the verdicts from *Screen* for a
     question you choose (worth reading, partly relevant, can't tell, not about
     this, not screened yet); by publication year; or none.
   - *Display* — arrows, the zoom at which titles appear, dot size, line
@@ -197,8 +262,10 @@ collection lacks.
 - With a selection, a source of the collection outside it appears as *in the
   collection, not selected*; a cited work with an open copy can be downloaded
   from its card.
-- The ribbon's *Citation map* item (off by default; switch it on in
-  *Customize the ribbon*) opens the Library straight on the map.
+- The ribbon's *Library map* item (off by default; switch it on in
+  *Customize the ribbon*) opens the Library straight on the map. On the
+  ribbon one item is lit at a time: the map's own item when it is shown,
+  otherwise the Library's.
 
 ### Key papers, people and concepts
 
@@ -339,15 +406,15 @@ and `screenings`) beside the old `briefs`, `unread_briefs`, `brief_list` and
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/research/papers` | Library with records, counts and suggested names |
-| GET | `/api/research/papers/{id}` | One source: provenance, references, links, cited-by, verdicts, reviews |
+| GET | `/api/research/papers` | Library with records, counts and suggested names; each source's `form` (`paper`, `book`, `document`), `properties` (front matter), `links_out`, `linked_from` and `missing_files`; `stats` adds `forms`, `links`, `missing_files`, `property_keys` and `relation_keys` |
+| GET | `/api/research/papers/{id}` | One source: provenance, references, links, cited-by, verdicts, reviews; `links_to` and `linked_from_list` for its links to and from other sources |
 | POST | `/api/research/papers/{id}/analyze` | Analyze one source now |
 | POST | `/api/research/analyze` | Analyze many in the background (`document_ids`, `only_new`) |
 | POST | `/api/research/papers/{id}/rename` · `/restore-name` | Rename (suggested or typed name) / undo |
 | POST | `/api/research/rename` | Rename many; `dry_run` previews |
 | POST | `/api/research/references/resolve` | Look for open copies (catalogues) |
 | POST | `/api/research/references/download` | Fetch references and links into the collection |
-| GET / POST | `/api/research/graph` | Citation map (`include_external`, `min_citations`; POST takes `document_ids`) |
+| GET / POST | `/api/research/graph` | The map: citation and link edges (`kind`, `says`), and with `include_external` the works cited and the files and names linked that are not sources here (`min_citations` applies to cited works; POST takes `document_ids`) |
 | POST | `/api/research/papers/{id}/screen` | Screen one source against a question (model optional); old path `/assess` |
 | GET | `/api/research/screening` | Saved screening verdicts for a question, ranked; old path `/assessments` |
 | POST | `/api/research/jobs` | Background screening (`kind: screen`) or reviews (`kind: review`), optional `not_before` |
@@ -359,9 +426,13 @@ and `screenings`) beside the old `briefs`, `unread_briefs`, `brief_list` and
 | POST | `/api/research/citations` | Citations for `document_ids` or `passages` (`[{document_id, page}]`) in a `style`; `export`: `bibtex`, `ris`, `csl-json` |
 | POST | `/api/research/check-draft` | Check a `text` against the sources (`document_ids`, `style`, `suggest_uncited`, optional `provider`); read access, nothing saved |
 
-MCP clients get the same as two read-only tools: `cite_sources` (citations for
-passages, with printed pages, in a style) and `check_citations` (the model-free
-draft check, for an agent to run on its own answer before giving it). Passage
+MCP clients get the same as read-only tools: `cite_sources` (citations for
+passages, with printed pages, in a style), `check_citations` (the model-free
+draft check, for an agent to run on its own answer before giving it).
+`get_document_metadata` also returns a source's `links`: its front matter,
+what it links to and what links to it, each with what the link says, so an
+agent can follow a set of notes or job descriptions the way they refer to one
+another. Passage
 text in `check_citations` follows the MCP profile's *source excerpts* setting.
 
 All take `collection_id` as a query parameter. Model-backed calls take the

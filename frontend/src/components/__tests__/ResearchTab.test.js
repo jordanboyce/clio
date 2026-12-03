@@ -16,6 +16,7 @@ const paper = (id, over = {}) => ({
 let wrapper
 let serverJobs
 let papers
+let stats
 
 function job(id, kind, status, over = {}) {
   return { job_id: id, kind, status, total: 2, done: 0, failed: 0, errors: [], finished: !['queued', 'running'].includes(status), ...over }
@@ -24,7 +25,7 @@ function job(id, kind, status, over = {}) {
 async function mountTab() {
   http.get.mockImplementation(async (url) => {
     if (url.startsWith('/api/research/papers')) {
-      return { data: { papers, stats: {}, capabilities: {}, can_write: true, naming: { default_pattern: '{title}', fields: ['title'] } } }
+      return { data: { papers, stats, capabilities: {}, can_write: true, naming: { default_pattern: '{title}', fields: ['title'] } } }
     }
     if (url.startsWith('/api/research/screening')) return { data: { items: [], questions: [] } }
     if (url.startsWith('/api/research/jobs')) return { data: { jobs: Object.values(serverJobs) } }
@@ -64,6 +65,7 @@ beforeEach(() => {
   http.post.mockReset()
   serverJobs = {}
   papers = [paper('d1'), paper('d2')]
+  stats = {}
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 })
@@ -339,5 +341,27 @@ describe('catalogues that could not be reached are said once, with Try again (A6
     store.$patch({ dataRefreshCollectionId: 'default', dataRefreshTick: store.dataRefreshTick + 1 })
     await flushPromises()
     expect(w.get('[data-testid="library-job-strip"]').text()).toContain('Analyzing new sources')
+  })
+})
+
+describe('a collection of notes and pages, not papers', () => {
+  const note = (id, over = {}) => paper(id, { filename: `${id}.md`, title: id, analyzed: true, form: 'document', ...over })
+
+  it('shows what the sources say about themselves and how they link, without the paper workflow', async () => {
+    papers = [
+      note('engineer', { properties: { department: 'Platform', level: 'IC3', reports_to: 'manager' }, links_out: 2, linked_from: 1 }),
+      note('manager', { properties: { department: 'Platform', level: 'M2' }, links_out: 0, linked_from: 1, missing_files: 1 }),
+    ]
+    stats = { forms: { document: 2 }, links: 2, missing_files: 1, property_keys: ['department', 'level', 'reports_to'], relation_keys: ['reports_to'] }
+    const w = await mountTab()
+    const summary = w.get('[data-testid="library-summary"]')
+    expect(summary.text()).toContain('2 sources')
+    expect(summary.text()).toContain('1 link to missing files')
+    // No screening question and no steps strip for notes.
+    expect(w.find('input[aria-label="Question to screen sources against"]').exists()).toBe(false)
+    const lines = w.findAll('[data-testid="document-line"]').map(l => l.text())
+    expect(lines[0]).toContain('Platform')
+    expect(lines[0]).not.toContain('manager')   // a relation is a link, not a detail
+    expect(w.findAll('[data-testid="row-links"]')[0].text()).toContain('links to 2')
   })
 })

@@ -1096,6 +1096,42 @@ def _mark(provenance: Dict[str, dict], field: str, confidence: str, reason: Opti
         entry["check"] = reason
 
 
+def _front_matter_text(properties: Dict[str, object], keys) -> Optional[str]:
+    """The first of ``keys`` the front matter has, as one line of text."""
+    for key in keys:
+        value = properties.get(key)
+        if isinstance(value, list):
+            value = value[0] if value else None
+        if value and str(value).strip():
+            return " ".join(str(value).split())
+    return None
+
+
+def _front_matter_list(properties: Dict[str, object], keys) -> List[str]:
+    """The names under the first of ``keys`` the front matter has: a list, or
+    one string with names joined by ``;``, `` and `` or ``,`` (a comma only
+    when every part is a full name, so "Doe, Jane" stays one person)."""
+    for key in keys:
+        value = properties.get(key)
+        if not value:
+            continue
+        if isinstance(value, list):
+            names = value
+        else:
+            text = str(value)
+            if ";" in text:
+                names = text.split(";")
+            elif re.search(r"\band\b|&", text):
+                names = re.split(r"\s*(?:\band\b|&|,)\s*", text)
+            else:
+                parts = text.split(",")
+                names = parts if len(parts) > 1 and all(len(p.split()) >= 2 for p in parts) else [text]
+        names = [" ".join(str(n).split()) for n in names if str(n).strip()]
+        if names:
+            return names[:50]
+    return []
+
+
 def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optional[str] = None,
                   filename: Optional[str] = None) -> dict:
     """Bibliographic record + references + links, each field with provenance.
@@ -1105,8 +1141,19 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
     the document looked like. Each found title, author list and year carries
     a ``confidence`` in its provenance, with ``check`` saying why a low one
     needs a person to look."""
+    from services.research import doclinks
+
     pages = {int(k): v or "" for k, v in (pages or {}).items()}
     ordered = sorted(pages)
+    fmt_key = (fmt or "").lower()
+    is_markdown = fmt_key in doclinks.MARKDOWN_FORMATS or fmt_key == "markdown"
+    # Front matter (a Markdown note's own record) is read first and taken off
+    # the first page, so its "---" lines are never read as a title.
+    properties: Dict[str, object] = {}
+    if is_markdown and ordered:
+        properties, body = doclinks.split_front_matter(pages[ordered[0]])
+        if properties:
+            pages[ordered[0]] = body
     front_numbers = [p for p in ordered[:FRONT_PAGES] if pages[p].strip()]
     first_number = front_numbers[0] if front_numbers else (ordered[0] if ordered else 1)
     first = pages.get(first_number, "")
@@ -1120,7 +1167,10 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
     # read here may already reach a first chapter and its citations.
     imprint_page = next((p for p in front_numbers
                          if find_isbns(pages[p]) or _COPYRIGHT_RE.search(pages[p])), None)
-    is_book = bool(isbn) or len(ordered) >= BOOK_MIN_PAGES
+    # Markdown and HTML "pages" are their sections: a long wiki page is not a
+    # book for having eighty headings.
+    sectioned = is_markdown or fmt_key in doclinks.HTML_FORMATS
+    is_book = bool(isbn) or (len(ordered) >= BOOK_MIN_PAGES and not sectioned)
     if isbn:
         provenance["isbn"] = {"source": "paper", "detail": "printed in the front matter"}
 
@@ -1130,12 +1180,18 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
     found = title_from_pdf(path, pages) if path else None
     title_page = found[2] if found else None
     title_confident = bool(found)
-    if not found and (fmt or "").lower() in ("md", "markdown"):
-        md_title = title_from_markdown(first)
-        if md_title:
-            found, title_page = (md_title, "first Markdown heading", first_number), first_number
-            title_confident = True
-    if not found and (fmt or "").lower() not in ("md", "markdown"):
+    fm_title = _front_matter_text(properties, doclinks.TITLE_KEYS)
+    if not found and fm_title:
+        found, title_page = (fm_title, "the title in its front matter", first_number), first_number
+        title_confident = True
+    if not found and is_markdown:
+        for number in front_numbers[:3]:
+            md_title = title_from_markdown(pages[number])
+            if md_title:
+                found, title_page = (md_title, "first Markdown heading", number), number
+                title_confident = True
+                break
+    if not found and not is_markdown:
         for number in front_numbers if is_book else front_numbers[:1]:
             if _is_contents_page(pages[number]):
                 continue
@@ -1183,10 +1239,17 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
             provenance["arxiv_id"] = {"source": "paper", "detail": "the file name is this arXiv id"}
 
     after_title = [p for p in front_numbers if p >= title_page][:2]
-    read = authors_from_text_checked(chr(10).join(pages[p] for p in after_title), title)
+    fm_authors = _front_matter_list(properties, doclinks.AUTHOR_KEYS)
+    if fm_authors:
+        read = {"names": fm_authors, "organization": None, "problems": [], "repaired": False}
+    else:
+        read = authors_from_text_checked(chr(10).join(pages[p] for p in after_title), title)
     authors = read["names"]
     organization = read["organization"]
-    if authors:
+    if fm_authors:
+        provenance["authors"] = {"source": "paper", "detail": "the authors in its front matter"}
+        _mark(provenance, "authors", HIGH)
+    elif authors:
         provenance["authors"] = {"source": "paper", "page": title_page,
                                  "detail": "author line under the title (heuristic)"}
         reason = None
@@ -1214,7 +1277,11 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
         notes.append("The line under the title was not used as the authors: " + "; ".join(read["problems"][:2]) + ".")
 
     found_year, year_page, year_reason = None, first_number, None
-    if arxiv_id:
+    fm_date = _front_matter_text(properties, doclinks.DATE_KEYS)
+    fm_year = re.search(r"\b(1[5-9]\d\d|20\d\d|2100)\b", fm_date or "")
+    if fm_year:
+        found_year = (int(fm_year.group(1)), "the date in its front matter")
+    if not found_year and arxiv_id:
         found_year = year_from_text(first, arxiv_id)
     if not found_year:
         # A book's copyright page is in its front matter; an article's own
@@ -1243,8 +1310,13 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
         provenance["venue"] = {"source": "paper", "page": first_number, "detail": "a journal or proceedings line on page 1"}
 
     found_abstract = abstract_from_text(pages)
+    fm_summary = _front_matter_text(properties, doclinks.SUMMARY_KEYS)
     abstract = found_abstract[0] if found_abstract else None
-    if found_abstract:
+    if fm_summary and not found_abstract:
+        abstract = fm_summary
+        provenance["abstract"] = {"source": "paper", "page": first_number, "kind": "abstract",
+                                  "detail": "the description in its front matter"}
+    elif found_abstract:
         provenance["abstract"] = {"source": "paper", "page": found_abstract[1], "kind": "abstract",
                                   "detail": "text under the Abstract heading"}
     else:
@@ -1275,4 +1347,5 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
         "notes": notes,
         "references": references,
         "links": links,
+        "properties": properties,
     }

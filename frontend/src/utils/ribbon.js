@@ -23,7 +23,7 @@ export const RIBBON_ITEMS = [
   { id: 'chat', label: 'Ask', tab: 'chat', group: 'ask' },
   { id: 'search', label: 'Find', tab: 'search', group: 'ask' },
   { id: 'research', label: 'Library', tab: 'research', view: 'library', group: 'work' },
-  { id: 'graph', label: 'Citation map', tab: 'research', view: 'map', group: 'work', hidden: true },
+  { id: 'graph', label: 'Library map', tab: 'research', view: 'map', group: 'work', hidden: true },
   { id: 'reviews', label: 'Reviews', tab: 'research', view: 'reviews', group: 'work', hidden: true },
   { id: 'cite', label: 'Cite & check', tab: 'research', view: 'write', group: 'work', hidden: true },
   { id: 'generate', label: 'Reports', tab: 'generate', group: 'work', hidden: true },
@@ -146,4 +146,15 @@ export function withDividers(items) {
 export function isActive(item, activeTab, researchView) {
   if (!item.tab || item.tab !== activeTab) return false
   return !item.view || item.view === researchView
+}
+
+/** Which shown item to light: the one for the exact place, else the Library
+ *  for any of its views (the map, reviews and Cite & check have items of
+ *  their own only when someone puts them on the ribbon). Null when none is
+ *  shown, so "More" can light instead. */
+export function activeItemId(shown, activeTab, researchView) {
+  const exact = shown.find(item => isActive(item, activeTab, researchView))
+  if (exact) return exact.id
+  const library = shown.find(item => item.tab === activeTab && item.view === 'library')
+  return library ? library.id : null
 }

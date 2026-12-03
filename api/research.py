@@ -26,7 +26,7 @@ from middleware.user_context import get_request_user
 from services import data_controls, governance
 from services.research import briefs as briefs_service
 from services.research import jobs as jobs_service
-from services.research import citations, draft_check, library, lookup, naming, network, relevance
+from services.research import citations, doclinks, draft_check, library, lookup, naming, network, relevance
 from services.research.graph import build_graph
 from services.usage_service import check_daily_budget, record_chat_usage
 
@@ -161,6 +161,15 @@ def _papers(indexer) -> List[dict]:
             if library.is_paper(d) and not governance.is_hidden(d)]
 
 
+def _linkable(indexer) -> List[dict]:
+    """Every servable document, papers or not: what a link between documents may name."""
+    return [d for d in indexer.list_documents() if not governance.is_hidden(d)]
+
+
+def _match(store, indexer) -> int:
+    return library.match_library(store, _papers(indexer), _linkable(indexer))
+
+
 def _hidden_ids(indexer) -> List[str]:
     """The quarantined documents, for dropping stale links that point at them."""
     return [d["document_id"] for d in indexer.list_documents() if governance.is_hidden(d)]
@@ -212,12 +221,19 @@ def _record_usage(user, collection_id: str, provider_name: str, usage: dict, sta
 def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
     paper = paper or {}
     did = doc["document_id"]
-    doubtful = library.needs_checking(paper)
+    form = library.source_form(doc, paper, counts.get("references", {}).get(did, 0))
+    # A document (a note, a page, a job description) is not cited: nothing
+    # is reported missing or doubtful for want of authors and a year, and
+    # no "{year} - {authors} - {title}" name is offered for it.
+    document = form == "document"
+    doubtful = {} if document else library.needs_checking(paper)
     unreachable = any(str(n).startswith("The catalogue could not be reached")
                       for n in (paper.get("analysis_notes") or []))
-    suggested = naming.suggest_filename(paper, doc.get("filename") or "") if paper else None
+    suggested = naming.suggest_filename(paper, doc.get("filename") or "") if paper and not document else None
     return {
         "document_id": did,
+        "form": form,
+        "properties": paper.get("properties") or {},
         "filename": doc.get("filename"),
         "source_format": doc.get("source_format"),
         "source_type": doc.get("source_type"),
@@ -228,7 +244,7 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
         "isbn": paper.get("isbn"),
         "details": paper.get("details") or {},
         "corrected_at": paper.get("corrected_at"),
-        "missing": citations.build_item(doc, paper)["missing"],
+        "missing": [] if document else citations.build_item(doc, paper)["missing"],
         "analyzed": bool(paper.get("analyzed_at")),
         "analyzed_at": paper.get("analyzed_at"),
         "title": paper.get("title"),
@@ -254,6 +270,10 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
         "references": counts.get("references", {}).get(did, 0),
         "links": counts.get("links", {}).get(did, 0),
         "cited_by": counts.get("cited_by", {}).get(did, 0),
+        # Links between the collection's own documents (doclinks).
+        "links_out": counts.get("links_out", {}).get(did, 0),
+        "linked_from": counts.get("linked_from", {}).get(did, 0),
+        "missing_files": counts.get("missing_files", {}).get(did, 0),
         "review_count": counts.get("briefs", {}).get(did, 0),
         "unread_reviews": counts.get("unread", {}).get(did, 0),
         # Pre-R9 names of the two counts above, kept for one release.
@@ -262,7 +282,9 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
     }
 
 
-def _counts(store) -> dict:
+def _counts(store, visible: Optional[set] = None) -> dict:
+    """Per-document counts. ``visible`` (the servable documents) is what the
+    links between documents are counted over; without it they are left out."""
     counts: Dict[str, Dict[str, int]] = {"references": {}, "links": {}, "cited_by": {}, "briefs": {}, "unread": {}}
     for ref in store.list_references():
         key = "references" if ref["kind"] == "reference" else "links"
@@ -273,7 +295,15 @@ def _counts(store) -> dict:
     for document_id, total, unread in store.brief_counts():
         counts["briefs"][document_id] = total
         counts["unread"][document_id] = unread
+    if visible is not None:
+        counts.update(doclinks.link_counts(doclinks.written_links(store.list_links(), visible)))
     return counts
+
+
+def _document_links(store, document_id: str, linkable: List[dict], visible: set) -> dict:
+    """One source's links to and from the collection's other documents (see doclinks.links_of)."""
+    out = doclinks.links_of(store, document_id, linkable, visible)
+    return {"links_to": out["links_to"], "linked_from_list": out["linked_from"]}
 
 
 def _capabilities() -> dict:
@@ -291,12 +321,27 @@ def list_papers(collection_id: str = "default") -> dict:
     store = library.research_store(indexer)
     docs = _papers(indexer)
     papers = store.get_papers([d["document_id"] for d in docs])
-    counts = _counts(store)
+    visible = {d["document_id"] for d in _linkable(indexer)}
+    counts = _counts(store, visible)
     items = [_paper_summary(d, papers.get(d["document_id"]), counts) for d in docs]
+    relation_keys = sorted(doclinks.relation_keys(doclinks.written_links(store.list_links(), visible)))
+    property_keys: Dict[str, int] = {}
+    for item in items:
+        for key in item["properties"]:
+            property_keys[key] = property_keys.get(key, 0) + 1
     return {
         "papers": items,
         "stats": {
             "papers": len(items),
+            # What the sources are: "document" for notes and pages, which the
+            # Library does not treat as something to cite.
+            "forms": {form: sum(1 for p in items if p["form"] == form) for form in ("paper", "book", "document")},
+            "links": sum(p["links_out"] for p in items),
+            "missing_files": sum(p["missing_files"] for p in items),
+            # Front-matter keys, most common first: what the list can show and filter by.
+            "property_keys": [k for k, _ in sorted(property_keys.items(), key=lambda kv: (-kv[1], kv[0]))][:30],
+            # Keys whose values name other documents (reports_to): links, not plain details.
+            "relation_keys": relation_keys,
             "analyzed": sum(1 for p in items if p["analyzed"]),
             "needs_checking": sum(1 for p in items if p["needs_checking"]),
             "catalogue_unreachable": sum(1 for p in items if p["catalogue_unreachable"]),
@@ -317,8 +362,11 @@ def get_paper(document_id: str, collection_id: str = "default") -> dict:
     doc = _paper_doc(indexer, document_id)
     store = library.research_store(indexer)
     paper = store.get_paper(document_id)
-    out = _paper_summary(doc, paper, _counts(store))
+    linkable = _linkable(indexer)
+    visible = {d["document_id"] for d in linkable}
+    out = _paper_summary(doc, paper, _counts(store, visible))
     out["analysis_notes"] = (paper or {}).get("analysis_notes") or []
+    out.update(_document_links(store, document_id, linkable, visible))
     refs = store.list_references(document_id)
     names = {d["document_id"]: d.get("filename") for d in _papers(indexer)}
     for ref in refs:
@@ -349,7 +397,7 @@ def analyze_paper(document_id: str, body: AnalyzeOneRequest = AnalyzeOneRequest(
     _paper_doc(indexer, document_id)
     store = library.research_store(indexer)
     library.analyze_document(collection_id, indexer, document_id, use_registry=body.use_registry, store=store)
-    library.match_library(store, _papers(indexer))
+    _match(store, indexer)
     return get_paper(document_id, collection_id)
 
 
@@ -384,7 +432,7 @@ def analyze_many(body: AnalyzeRequest, response: Response, collection_id: str = 
                 collection_id=collection_id, store=store, kind="analyze", documents=chunk,
                 work=lambda d, _job_id: library.analyze_document(collection_id, indexer, d["document_id"],
                                                                  use_registry=body.use_registry, store=store),
-                finish=lambda: library.match_library(store, _papers(indexer)),
+                finish=lambda: _match(store, indexer),
                 params=params, created_by=get_request_user(),
             ))
         except ValueError as e:
@@ -507,7 +555,7 @@ def retry_lookups(response: Response, collection_id: str = "default") -> dict:
         collection_id=collection_id, store=store, kind="analyze", documents=stale[:jobs_service.max_documents()],
         work=lambda d, _job_id: library.analyze_document(collection_id, indexer, d["document_id"],
                                                          use_registry=True, store=store),
-        finish=lambda: library.match_library(store, _papers(indexer)),
+        finish=lambda: _match(store, indexer),
         params={"use_registry": True, "retry": True}, created_by=get_request_user(),
     )
     return {"job": started}
@@ -548,7 +596,7 @@ def find_open_copies(document_id: str, response: Response, collection_id: str = 
 
     started = jobs_service.start_job(
         collection_id=collection_id, store=store, kind="resolve", documents=entries, work=work,
-        finish=lambda: library.match_library(store, _papers(indexer)),
+        finish=lambda: _match(store, indexer),
         params={"document_id": document_id, "filename": doc.get("filename")}, created_by=get_request_user(),
     )
     return {"job": started}
@@ -670,7 +718,7 @@ def citation_graph_for(body: GraphRequest, collection_id: str = "default") -> di
     indexer = _indexer(collection_id)
     store = library.research_store(indexer)
     docs = _select(indexer, body.document_ids) if body.document_ids else _papers(indexer)
-    return build_graph(store, docs, include_external=body.include_external,
+    return build_graph(store, docs, include_external=body.include_external, linkable=_linkable(indexer),
                        min_citations=body.min_citations, hidden_ids=_hidden_ids(indexer))
 
 
@@ -706,7 +754,7 @@ def network_analysis_for(body: NetworkRequest, collection_id: str = "default") -
            network.documents_digest((d["document_id"] for d in docs), hidden))
 
     def compute() -> dict:
-        built = build_graph(store, docs, include_external=citation and body.include_external,
+        built = build_graph(store, docs, include_external=citation and body.include_external, linkable=_linkable(indexer),
                             min_citations=body.min_citations, hidden_ids=hidden)
         if citation:
             return network.citation_network(built, seed=body.seed)
@@ -982,7 +1030,7 @@ def correct_record(document_id: str, body: RecordCorrection, collection_id: str 
     except library.CorrectionError as e:
         raise HTTPException(status_code=422, detail=str(e))
     # A corrected title or DOI can connect references that did not match before.
-    library.match_library(store, _papers(indexer))
+    _match(store, indexer)
     return get_paper(document_id, collection_id)
 
 

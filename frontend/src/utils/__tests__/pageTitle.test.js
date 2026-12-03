@@ -12,7 +12,7 @@ describe('the browser tab says which view and which collection', () => {
 
   it('names the Library view that is open', () => {
     expect(viewLabel('research')).toBe('Library')
-    expect(viewLabel('research', 'map')).toBe('Citation map')
+    expect(viewLabel('research', 'map')).toBe('Library map')
     expect(viewLabel('research', 'write')).toBe('Cite & check')
     expect(viewLabel('research', 'no-such-view')).toBe('Library')
   })

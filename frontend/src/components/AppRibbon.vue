@@ -26,11 +26,11 @@
       class="ribbon-btn"
       :class="{
         'has-label': labels,
-        'is-active': isActive(item, activeTab, researchView),
+        'is-active': item.id === current,
         'is-drop-target': dropTarget === item.id && dragging && dragging !== item.id,
       }"
       :aria-label="item.label"
-      :aria-current="isActive(item, activeTab, researchView) ? 'page' : undefined"
+      :aria-current="item.id === current ? 'page' : undefined"
       :data-tip="labels ? null : item.label"
       :data-ribbon-item="item.id"
       draggable="true"
@@ -53,7 +53,7 @@
       <button
         tabindex="0"
         class="ribbon-btn"
-        :class="{ 'has-label': labels, 'is-active': more.some(item => isActive(item, activeTab, researchView)) }"
+        :class="{ 'has-label': labels, 'is-active': !current && more.some(item => isActive(item, activeTab, researchView)) }"
         aria-label="More"
         :data-tip="labels ? null : 'More'"
         aria-haspopup="menu"
@@ -124,7 +124,7 @@ import {
   MessageSquare, MessageSquarePlus, MoreHorizontal, Network, NotebookPen, PanelLeft, PanelLeftClose, PanelRight, Plug, RotateCcw,
   Search, Settings, SlidersHorizontal, SquareTerminal, Type, Quote, Sparkles,
 } from 'lucide-vue-next'
-import { defaultLayout, isActive, placeBefore, toggleHidden, withDividers } from '../utils/ribbon.js'
+import { activeItemId, defaultLayout, isActive, placeBefore, toggleHidden, withDividers } from '../utils/ribbon.js'
 
 const ICONS = {
   chat: MessageSquare, search: Search, research: LibraryBig, graph: Network, reviews: NotebookPen, cite: Quote,
@@ -146,6 +146,8 @@ const emit = defineEmits(['action', 'customize', 'update:layout'])
 
 const labels = computed(() => Boolean(props.layout.labels))
 const grouped = computed(() => withDividers(props.items))
+// The one shown item to light (the Library stands for its own views).
+const current = computed(() => activeItemId(props.items, props.activeTab, props.researchView))
 const menu = ref(null)
 const menuEl = ref(null)
 const dragging = ref(null)

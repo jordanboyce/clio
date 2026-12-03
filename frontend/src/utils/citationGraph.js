@@ -13,9 +13,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   search: '',
   showCited: true,        // works the sources cite that the collection lacks
   minCitations: 2,
-  showOrphans: true,      // sources with no citation either way
+  showLinkTargets: true,  // what links name that is not on the map: missing files, names in front matter
+  showOrphans: true,      // sources with no citation or link either way
   // Groups
-  colorBy: 'type',        // type | year | relevance | community | none
+  colorBy: 'type',        // type | year | relevance | community | property | none
+  colorProperty: '',      // the front-matter key colorBy 'property' reads
   // Display
   arrows: false,
   textFade: 1.6,          // zoom level at which labels are fully visible
@@ -111,7 +113,9 @@ export function sanitize(settings) {
     } else if (typeof def === 'boolean') {
       out[key] = Boolean(value)
     } else if (key === 'colorBy') {
-      out[key] = ['type', 'year', 'relevance', 'community', 'none'].includes(value) ? value : def
+      out[key] = ['type', 'year', 'relevance', 'community', 'property', 'none'].includes(value) ? value : def
+    } else if (key === 'colorProperty') {
+      out[key] = String(value).slice(0, 100)
     } else if (key === 'sizeBy') {
       out[key] = SIZE_IDS.includes(value) ? value : def
     } else {
@@ -159,7 +163,10 @@ export function neighborIds(id, edges) {
 export function visibleGraph(graph, settings, localOf = null) {
   const allNodes = graph?.nodes || []
   const allEdges = graph?.edges || []
-  let nodes = settings.showCited ? allNodes : allNodes.filter(n => n.type !== 'external')
+  // Two kinds of node lie off the collection's map: works its sources cite,
+  // and what their links name (a missing file, a name in front matter).
+  let nodes = allNodes.filter(n => n.type !== 'external'
+    || (n.link_target ? settings.showLinkTargets !== false : settings.showCited))
   let ids = new Set(nodes.map(n => n.id))
   let edges = allEdges.filter(e => ids.has(e.source) && ids.has(e.target))
   if (localOf && ids.has(localOf)) {
@@ -221,8 +228,13 @@ export function matchesQuery(node, query) {
 
 // ── groups ──────────────────────────────────────────────────────────────
 
-export function groupOf(node, colorBy, verdicts = {}, communityOf = null) {
+export function groupOf(node, colorBy, verdicts = {}, communityOf = null, propertySlots = null) {
   if (colorBy === 'none') return 'node'
+  if (colorBy === 'property') {
+    if (node.type === 'external') return node.missing_file ? 'missing-file' : 'cited'
+    const slot = propertySlots?.slotOf?.(node)
+    return Number.isInteger(slot) ? `community-${slot}` : 'community-other'
+  }
   if (colorBy === 'community') {
     const c = communityOf?.[node.id]
     return Number.isInteger(c) && c >= 0 && c < COMMUNITY_SLOTS ? `community-${c}` : 'community-other'
@@ -232,8 +244,60 @@ export function groupOf(node, colorBy, verdicts = {}, communityOf = null) {
     if (node.type === 'external') return 'cited'
     return verdicts[node.id]?.verdict || 'unscreened'
   }
-  if (node.type === 'external') return node.in_collection ? 'outside' : 'cited'
+  if (node.type === 'external') {
+    if (node.in_collection) return 'outside'
+    return node.missing_file ? 'missing-file' : 'cited'
+  }
   return node.kind === 'book' ? 'book' : 'article'
+}
+
+/**
+ * Colour slots for one front-matter key ("department"): the most common
+ * values take the theme's slots, the rest share one. ``slotOf(node)`` reads
+ * a node's value (the first, for a list).
+ */
+export function propertySlots(nodes, key) {
+  const valueOf = (node) => {
+    const raw = node?.properties?.[key]
+    const value = Array.isArray(raw) ? raw[0] : raw
+    return value === undefined || value === null || value === '' ? null : String(value)
+  }
+  const counts = new Map()
+  for (const node of nodes || []) {
+    const value = valueOf(node)
+    if (value !== null) counts.set(value, (counts.get(value) || 0) + 1)
+  }
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const slots = new Map(ranked.slice(0, COMMUNITY_SLOTS).map(([value], i) => [value, i]))
+  const other = ranked.slice(COMMUNITY_SLOTS).reduce((n, [, c]) => n + c, 0)
+    + (nodes || []).filter(n => n.type !== 'external' && valueOf(n) === null).length
+  return {
+    slotOf: (node) => { const v = valueOf(node); return v === null ? null : slots.get(v) ?? null },
+    legend: [
+      ...ranked.slice(0, COMMUNITY_SLOTS).map(([value, size], i) => ({ group: `community-${i}`, label: value, size })),
+      ...(other ? [{ group: 'community-other', label: 'Other or none', size: other }] : []),
+    ],
+  }
+}
+
+/** Front-matter keys worth colouring by: shared by two or more sources, not too many values. */
+export function colorableProperties(nodes) {
+  const values = new Map()
+  for (const node of nodes || []) {
+    if (node.type === 'external') continue
+    for (const [key, raw] of Object.entries(node.properties || {})) {
+      if (['title', 'description', 'summary', 'abstract', 'date', 'aliases'].includes(key)) continue
+      const value = Array.isArray(raw) ? raw[0] : raw
+      if (value === null || value === undefined || value === '') continue
+      if (!values.has(key)) values.set(key, new Map())
+      const seen = values.get(key)
+      seen.set(String(value), (seen.get(String(value)) || 0) + 1)
+    }
+  }
+  return [...values.entries()]
+    .filter(([, seen]) => seen.size >= 2 && seen.size <= 24 && [...seen.values()].some(n => n >= 2))
+    .map(([key]) => key)
+    .sort()
 }
 
 // One legend row per community that has a colour slot, then the shared one.
@@ -257,10 +321,11 @@ export const RELEVANCE_LEGEND = [
 ]
 
 export const TYPE_LEGEND = [
-  { group: 'article', label: 'Papers and documents' },
+  { group: 'article', label: 'Your sources' },
   { group: 'book', label: 'Books' },
-  { group: 'outside', label: 'In the collection, not selected' },
-  { group: 'cited', label: 'Cited, not in the collection' },
+  { group: 'outside', label: 'In the collection, not on the map' },
+  { group: 'cited', label: 'Cited or named, not in the collection' },
+  { group: 'missing-file', label: 'Linked file not in the collection' },
 ]
 
 // Year groups run from faint (oldest) to full strength (newest) of one
@@ -283,7 +348,7 @@ export function shortLabel(node, max = 48) {
 // A cited work with no verified title is labelled with the reference as
 // printed; the view says so rather than presenting it as a title.
 export function isAsCited(node) {
-  return node?.type === 'external' && !node.title
+  return node?.type === 'external' && !node.title && !node.link_target
 }
 
 // ── labels ──────────────────────────────────────────────────────────────
@@ -357,16 +422,22 @@ export function placeLabels(items, bounds, pad = 4) {
 
 const byLabel = (a, b) => shortLabel(a.node, 200).localeCompare(shortLabel(b.node, 200))
 
-// What a node cites and what cites it, among the nodes drawn.
+// What a node cites and what cites it, and what it links to and what links
+// to it, among the nodes drawn. A link says what it is ("reports to").
 export function connections(id, shown) {
   const byId = Object.fromEntries((shown?.nodes || []).map(n => [n.id, n]))
-  const cites = []
-  const citedBy = []
+  const out = { cites: [], citedBy: [], linksTo: [], linkedFrom: [] }
   for (const e of shown?.edges || []) {
-    if (e.source === id && byId[e.target]) cites.push({ node: byId[e.target], reason: e.reason || '' })
-    if (e.target === id && byId[e.source]) citedBy.push({ node: byId[e.source], reason: e.reason || '' })
+    const link = e.kind === 'link'
+    if (e.source === id && byId[e.target]) {
+      out[link ? 'linksTo' : 'cites'].push({ node: byId[e.target], reason: e.reason || '', says: e.says || '' })
+    }
+    if (e.target === id && byId[e.source]) {
+      out[link ? 'linkedFrom' : 'citedBy'].push({ node: byId[e.source], reason: e.reason || '', says: e.says || '' })
+    }
   }
-  return { cites: cites.sort(byLabel), citedBy: citedBy.sort(byLabel) }
+  for (const key of Object.keys(out)) out[key].sort(byLabel)
+  return out
 }
 
 /**
@@ -377,26 +448,35 @@ export function connections(id, shown) {
 export function mapInsights(shown, limit = 5) {
   const nodes = shown?.nodes || []
   const edges = shown?.edges || []
-  const inDegree = {}
+  const cited = {}
+  const linkedTo = {}
   const linked = new Set()
   for (const e of edges) {
-    inDegree[e.target] = (inDegree[e.target] || 0) + 1
+    const counts = e.kind === 'link' ? linkedTo : cited
+    counts[e.target] = (counts[e.target] || 0) + 1
     linked.add(e.source)
     linked.add(e.target)
   }
-  const rank = (list) => list
-    .map(node => ({ node, count: inDegree[node.id] || 0 }))
+  const rank = (list, counts) => list
+    .map(node => ({ node, count: counts[node.id] || 0 }))
     .filter(r => r.count > 0)
     .sort((a, b) => b.count - a.count || byLabel(a, b))
     .slice(0, limit)
   const papers = nodes.filter(n => n.type === 'paper')
+  const citedWorks = nodes.filter(n => n.type === 'external' && !n.in_collection && !n.link_target)
   return {
     papers: papers.length,
     links: edges.length,
-    hubs: rank(papers),
-    missing: rank(nodes.filter(n => n.type === 'external' && !n.in_collection)),
-    outside: rank(nodes.filter(n => n.type === 'external' && n.in_collection)),
-    missingTotal: nodes.filter(n => n.type === 'external' && !n.in_collection).length,
+    citationLinks: edges.filter(e => e.kind !== 'link').length,
+    documentLinks: edges.filter(e => e.kind === 'link').length,
+    hubs: rank(papers, cited),
+    linkHubs: rank(papers, linkedTo),
+    missing: rank(citedWorks, cited),
+    missingFiles: rank(nodes.filter(n => n.missing_file), linkedTo),
+    named: rank(nodes.filter(n => n.named_only), linkedTo),
+    outside: rank(nodes.filter(n => n.type === 'external' && n.in_collection), { ...cited, ...linkedTo }),
+    missingTotal: citedWorks.length,
+    missingFilesTotal: nodes.filter(n => n.missing_file).length,
     orphans: papers.filter(n => !linked.has(n.id)).length,
   }
 }
@@ -418,7 +498,27 @@ export function nodeRole(node, { links = { cites: [], citedBy: [] }, shown = nul
   const out = []
   const citedBy = links.citedBy?.length || 0
   const cites = links.cites?.length || 0
+  const linkedFrom = links.linkedFrom?.length || 0
+  const linksTo = links.linksTo?.length || 0
   const external = node.type === 'external' && !node.in_collection
+
+  if (node.missing_file) {
+    out.push({ key: 'missing-file', text: `${plural(linkedFrom, 'of your sources links', 'of your sources link')} to “${node.as_written}”, and no file of that name is in this collection.`,
+      detail: 'Add the file, or correct the link where it is written.' })
+    return out
+  }
+  if (node.named_only) {
+    const says = [...new Set((links.linkedFrom || []).map(l => l.says).filter(Boolean))]
+    out.push({ key: 'named', text: `Named by ${plural(linkedFrom, 'of your sources', 'of your sources')}${says.length ? ` (${says.join(', ')})` : ''}; no source here has this title.` })
+    return out
+  }
+  if (node.link_target && node.in_collection) {
+    out.push({ key: 'linked-outside', text: `${plural(linkedFrom, 'source on the map links', 'sources on the map link')} to it. It is in your collection but not on this map.` })
+    return out
+  }
+  if (linkedFrom) {
+    out.push({ key: 'linked', text: `Linked from ${plural(linkedFrom, 'of your sources', 'of your sources')}.` })
+  }
 
   if (external) {
     out.push({ key: 'missing', text: citedBy >= 2
@@ -439,12 +539,14 @@ export function nodeRole(node, { links = { cites: [], citedBy: [] }, shown = nul
 
   const broker = brokers.find(b => b.id === node.id)
   if (broker) {
-    out.push({ key: 'bridge', text: `Bridges ${groupCount(broker)} groups that otherwise cite different work.`, detail: broker.sentence })
+    out.push({ key: 'bridge', text: `Bridges ${groupCount(broker)} groups that otherwise ${node.form === 'document' ? 'do not link to each other' : 'cite different work'}.`, detail: broker.sentence })
   }
 
-  if (node.type === 'paper' && !citedBy && !cites) {
-    out.push({ key: 'alone', text: 'Cites nothing drawn here and nothing here cites it.' })
-  } else if (node.type === 'paper' && !citedBy) {
+  if (node.type === 'paper' && !citedBy && !cites && !linkedFrom && !linksTo) {
+    out.push({ key: 'alone', text: node.form === 'document'
+      ? 'Links to nothing drawn here and nothing here links to it.'
+      : 'Cites nothing drawn here and nothing here cites it.' })
+  } else if (node.type === 'paper' && !citedBy && cites) {
     out.push({ key: 'uncited', text: `Cites ${plural(cites, 'work')} drawn here; none of your sources cites it.` })
   }
 

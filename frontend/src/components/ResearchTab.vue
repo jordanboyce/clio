@@ -4,7 +4,7 @@
       <div class="min-w-0">
         <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>Library</h1>
         <p class="hidden sm:block mt-1.5 text-[13px] leading-snug text-base-content/65">
-          Decide what to read, and follow what it cites. Details come from each source's own text<span v-if="capabilities.registry_lookups"> or its catalogue record</span>.
+          What each source is, and how your sources connect<span v-if="hasPapers">: what they cite, what to read next</span>. Details come from each source's own text<span v-if="capabilities.registry_lookups && hasPapers"> or its catalogue record</span>.
         </p>
       </div>
       <div class="segmented max-w-full overflow-x-auto" role="tablist" aria-label="Library view">
@@ -74,12 +74,33 @@
         <!-- Library -->
         <div v-if="view === 'library'" class="space-y-3">
           <div v-if="loaded && !papers.length" class="text-sm text-base-content/60 py-10 text-center">
-            No papers or books in this collection yet. Add PDFs from the Sources panel, then come back here.
+            Nothing here yet. Add papers, notes or pages from the Sources panel, then come back here.
           </div>
 
           <template v-else>
+            <!-- Notes and pages (no papers): what they hold and how they link,
+                 instead of a paper's order of work. -->
+            <div v-if="!hasPapers" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="library-summary">
+              <span><strong class="tabular-nums">{{ papers.length }}</strong> source{{ papers.length === 1 ? '' : 's' }}</span>
+              <span><strong class="tabular-nums">{{ stats.links || 0 }}</strong> link{{ stats.links === 1 ? '' : 's' }}</span>
+              <button v-if="stats.links" class="link link-hover text-sm" @click="view = 'map'">See the map</button>
+              <button
+                v-if="stats.missing_files"
+                class="badge badge-warning badge-outline badge-sm"
+                data-testid="library-missing-files"
+                :title="'Links that name files not in this collection'"
+                @click="missingOnly = !missingOnly"
+              >{{ stats.missing_files }} link{{ stats.missing_files === 1 ? '' : 's' }} to missing files</button>
+              <span v-if="unanalyzed.length" class="flex items-center gap-2">
+                <span class="text-base-content/60">{{ unanalyzed.length }} not read yet</span>
+                <button v-if="canWrite" class="btn btn-xs btn-primary" :disabled="analyzing" data-testid="research-analyze-banner" @click="analyzeNew()">
+                  <span v-if="analyzing" class="loading loading-spinner loading-xs" />Read them
+                </button>
+              </span>
+            </div>
+
             <!-- The order of work (R10): each step's state, what it needs and costs -->
-            <ol class="library-steps" aria-label="Steps" data-testid="library-steps">
+            <ol v-if="hasPapers" class="library-steps" aria-label="Steps" data-testid="library-steps">
               <li v-for="(step, i) in steps" :key="step.id" class="library-step" :data-state="step.state" :data-testid="`step-${step.id}`">
                 <span class="step-mark" aria-hidden="true">
                   <Check v-if="step.state === 'done'" :size="12" :stroke-width="3" /><template v-else>{{ i + 1 }}</template>
@@ -101,7 +122,7 @@
             </ol>
 
             <!-- Screen by question -->
-            <form class="flex flex-wrap gap-2" @submit.prevent="screen">
+            <form v-if="hasPapers" class="flex flex-wrap gap-2" @submit.prevent="screen">
               <input
                 v-model="question"
                 class="input input-bordered input-sm flex-1 min-w-[16rem]"
@@ -117,18 +138,24 @@
                 {{ screenLabel }}
               </button>
             </form>
-            <p v-if="screenHint && question.trim()" class="text-xs text-base-content/65 -mt-1 flex flex-wrap items-center gap-2">
+            <p v-if="hasPapers && screenHint && question.trim()" class="text-xs text-base-content/65 -mt-1 flex flex-wrap items-center gap-2">
               {{ screenHint }}
               <button v-if="!providerId" class="btn btn-xs btn-outline" data-testid="connect-model" @click="ui.connectModel()">Connect a model</button>
             </p>
 
             <div class="flex flex-wrap items-center gap-2 text-xs">
-              <input v-model="filter" class="input input-bordered input-xs w-48" placeholder="Filter by title, author, year" aria-label="Filter sources" />
+              <input v-model="filter" class="input input-bordered input-xs w-48" :placeholder="hasPapers ? 'Filter by title, author, year' : 'Filter by title or detail'" aria-label="Filter sources" />
+              <select v-if="propertyOptions.length" v-model="propertyFilter" class="select select-bordered select-xs max-w-[14rem]" aria-label="Show only sources with this detail" data-testid="property-filter">
+                <option value="">Any detail</option>
+                <optgroup v-for="group in propertyOptions" :key="group.key" :label="group.label">
+                  <option v-for="opt in group.values" :key="opt.id" :value="opt.id">{{ opt.value }} ({{ opt.count }})</option>
+                </optgroup>
+              </select>
               <select v-model="sort" class="select select-bordered select-xs" aria-label="Sort sources">
-                <option value="verdict" :disabled="!hasVerdicts">Most relevant first</option>
+                <option v-if="hasPapers" value="verdict" :disabled="!hasVerdicts">Most relevant first</option>
                 <option value="recent">Recently added</option>
-                <option value="year">Newest publication</option>
-                <option value="cited">Most cited in this collection</option>
+                <option v-if="hasPapers" value="year">Newest publication</option>
+                <option value="cited">{{ hasPapers ? 'Most cited or linked to' : 'Most linked to' }}</option>
                 <option value="title">Title</option>
               </select>
               <label v-if="selectionCount" class="flex items-center gap-1 cursor-pointer">
@@ -151,13 +178,15 @@
                   title="Read titles, authors, abstracts and references again (after an update, or a wrong result)"
                   @click="analyzeAgain"
                 ><span v-if="analyzing" class="loading loading-spinner loading-xs" />Read {{ selectionCount ? 'selected' : 'all' }} again</button>
-                <button
-                  v-if="renameCandidates.length || !unanalyzed.length"
-                  class="btn btn-xs btn-ghost"
-                  :disabled="!renameCandidates.length"
-                  @click="openRenamePreview"
-                >Rename to descriptive names ({{ renameCandidates.length }})</button>
-                <span v-else class="text-base-content/55" data-testid="rename-needs-analysis">Rename to descriptive names: analyze first</span>
+                <template v-if="hasPapers">
+                  <button
+                    v-if="renameCandidates.length || !unanalyzed.length"
+                    class="btn btn-xs btn-ghost"
+                    :disabled="!renameCandidates.length"
+                    @click="openRenamePreview"
+                  >Rename to descriptive names ({{ renameCandidates.length }})</button>
+                  <span v-else class="text-base-content/55" data-testid="rename-needs-analysis">Rename to descriptive names: analyze first</span>
+                </template>
               </template>
             </div>
 
@@ -186,7 +215,15 @@
                       data-testid="needs-checking"
                     >needs checking</span>
                   </span>
-                  <span class="block text-xs text-base-content/60 mt-0.5">
+                  <span v-if="isDocument(p)" class="block text-xs text-base-content/60 mt-0.5" data-testid="document-line">
+                    <template v-if="p.analyzed">
+                      <span v-if="detailLine(p)">{{ detailLine(p) }}</span>
+                      <span v-if="detailLine(p) && p.filename !== displayTitle(p)" class="text-base-content/50"> · </span>
+                      <span v-if="p.filename !== displayTitle(p)" class="text-base-content/50">{{ p.filename }}</span>
+                    </template>
+                    <template v-else>Not read yet</template>
+                  </span>
+                  <span v-else class="block text-xs text-base-content/60 mt-0.5">
                     <template v-if="p.analyzed">
                       <span :class="doubtful(p, 'authors') ? 'italic' : ''">{{ authorsLine(p) || 'Authors unknown' }}</span><span v-if="p.year"> · {{ p.year }}<span v-if="doubtful(p, 'year')">?</span></span><span v-if="p.venue"> · {{ p.venue }}</span>
                     </template>
@@ -209,6 +246,12 @@
                     <span v-if="p.cited_by && p.references"> · </span>
                     <span v-if="p.references" :title="`${p.references} references`">{{ p.references }} ref{{ p.references === 1 ? '' : 's' }}</span>
                   </span>
+                  <span v-if="p.links_out || p.linked_from" class="text-base-content/60 tabular-nums text-right" data-testid="row-links">
+                    <span v-if="p.links_out" :title="`Links to ${p.links_out} other source${p.links_out === 1 ? '' : 's'} or names`">links to {{ p.links_out }}</span>
+                    <span v-if="p.links_out && p.linked_from"> · </span>
+                    <span v-if="p.linked_from" :title="`${p.linked_from} source${p.linked_from === 1 ? ' links' : 's link'} here`">linked from {{ p.linked_from }}</span>
+                  </span>
+                  <span v-if="p.missing_files" class="badge badge-warning badge-outline badge-xs" :title="`${p.missing_files} link${p.missing_files === 1 ? '' : 's'} to files not in this collection`">{{ p.missing_files }} missing</span>
                 </div>
               </li>
             </ul>
@@ -346,8 +389,8 @@ import { librarySteps } from '../utils/libraryFlow.js'
 
 // The map brings the canvas force graph; load it only when the map is opened.
 // lazyView says what is loading, and offers Try again if the chunk fails (F19).
-const ResearchMap = lazyView(() => import('./ResearchMap.vue'), { name: 'Citation map' })
-import { researchApi, VERDICTS, authorsLine, checkReasons, displayTitle, doubtful } from '../utils/researchApi.js'
+const ResearchMap = lazyView(() => import('./ResearchMap.vue'), { name: 'Library map' })
+import { researchApi, VERDICTS, authorsLine, checkReasons, displayTitle, doubtful, isDocument, propertiesLine, propertyLabel, visibleProperties } from '../utils/researchApi.js'
 import { createJobPoller, finishNotice, isActive } from '../utils/researchJobs.js'
 import { useModal } from '../composables/useModal'
 import { missingLabel } from '../utils/citations.js'
@@ -357,13 +400,16 @@ import { useUiStore } from '../stores/uiStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useSelectionStore } from '../stores/selectionStore'
 
-const views = [
-  // The tab itself is the Library; its first view is the list of papers.
-  { id: 'library', label: 'Papers', short: 'Papers', icon: Library },
-  { id: 'map', label: 'Citation map', short: 'Map', icon: Network },
-  { id: 'reviews', label: 'Reviews', short: 'Reviews', icon: NotebookPen },
-  { id: 'write', label: 'Cite & check', short: 'Cite', icon: Quote },
+// The tab itself is the Library: what each source is and how the sources
+// connect. Reviews and Cite & check are for papers; a collection of notes or
+// pages does not show them unless one is opened (from the ribbon or palette).
+const ALL_VIEWS = [
+  { id: 'library', label: 'Sources', short: 'Sources', icon: Library },
+  { id: 'map', label: 'Map', short: 'Map', icon: Network },
+  { id: 'reviews', label: 'Reviews', short: 'Reviews', icon: NotebookPen, papers: true },
+  { id: 'write', label: 'Cite & check', short: 'Cite', icon: Quote, papers: true },
 ]
+const views = computed(() => ALL_VIEWS.filter(v => !v.papers || hasPapers.value || view.value === v.id))
 
 const collectionStore = useCollectionStore()
 const providerStore = useProviderStore()
@@ -592,6 +638,49 @@ const scopeIds = computed(() => scoped.value.map(p => p.document_id))
 watch(selectionCount, (n) => { if (!n) selectedOnly.value = false })
 
 const unanalyzed = computed(() => scoped.value.filter(p => !p.analyzed))
+// Papers and books are cited and screened; with none here the Library shows
+// what notes and pages need instead. Until the list loads, assume papers, so
+// the views do not appear and vanish.
+const hasPapers = computed(() => {
+  if (!loaded.value || !stats.value.forms) return true
+  return (stats.value.forms.paper || 0) + (stats.value.forms.book || 0) > 0
+})
+const relationKeys = computed(() => new Set(stats.value.relation_keys || []))
+// "Platform · M2 · Remote": the details that are not links to other documents.
+function detailLine(p) {
+  const keys = visibleProperties(p.properties).map(([k]) => k).filter(k => !relationKeys.value.has(k))
+  return propertiesLine(p, keys)
+}
+// "Department: Platform (3)", for every detail two or more sources share.
+const propertyFilter = ref('')
+const missingOnly = ref(false)
+const propertyOptions = computed(() => {
+  const groups = new Map()
+  for (const p of papers.value) {
+    for (const [key, raw] of visibleProperties(p.properties)) {
+      if (relationKeys.value.has(key)) continue
+      for (const value of (Array.isArray(raw) ? raw : [raw]).map(String)) {
+        if (!groups.has(key)) groups.set(key, new Map())
+        const counts = groups.get(key)
+        counts.set(value, (counts.get(value) || 0) + 1)
+      }
+    }
+  }
+  return [...groups.entries()]
+    .map(([key, counts]) => ({
+      key, label: propertyLabel(key),
+      values: [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 25).map(([value, count]) => ({ id: `${key}\u0000${value}`, value, count })),
+    }))
+    .filter(g => g.values.length)
+    .slice(0, 12)
+})
+function hasProperty(p, id) {
+  const [key, value] = id.split('\u0000')
+  const raw = (p.properties || {})[key]
+  return (Array.isArray(raw) ? raw : [raw]).map(String).includes(value)
+}
+watch(() => collectionId.value, () => { propertyFilter.value = ''; missingOnly.value = false })
 // R3: records with a title, authors or year that are not known to be right.
 const needsChecking = (p) => Object.keys(p.needs_checking || {}).length > 0
 const checkCount = computed(() => scoped.value.filter(needsChecking).length)
@@ -601,8 +690,11 @@ const shown = computed(() => {
   const f = filter.value.trim().toLowerCase()
   let list = selectedOnly.value ? selectedPapers.value : papers.value
   if (checkOnly.value) list = list.filter(needsChecking)
+  if (missingOnly.value) list = list.filter(p => p.missing_files)
+  if (propertyFilter.value) list = list.filter(p => hasProperty(p, propertyFilter.value))
   if (f) {
-    list = list.filter(p => [p.title, p.filename, (p.authors || []).join(' '), p.year, p.venue]
+    list = list.filter(p => [p.title, p.filename, (p.authors || []).join(' '), p.year, p.venue,
+      ...visibleProperties(p.properties).flatMap(([, v]) => (Array.isArray(v) ? v : [v]))]
       .some(v => String(v || '').toLowerCase().includes(f)))
   }
   const rank = { relevant: 0, partial: 1, not_established: 2, not_relevant: 4 }
@@ -610,7 +702,7 @@ const shown = computed(() => {
     verdict: (a, b) => (rank[verdicts.value[a.document_id]?.verdict] ?? 3) - (rank[verdicts.value[b.document_id]?.verdict] ?? 3),
     recent: (a, b) => String(b.uploaded || '').localeCompare(String(a.uploaded || '')),
     year: (a, b) => (b.year || 0) - (a.year || 0),
-    cited: (a, b) => (b.cited_by || 0) - (a.cited_by || 0),
+    cited: (a, b) => ((b.cited_by || 0) + (b.linked_from || 0)) - ((a.cited_by || 0) + (a.linked_from || 0)),
     title: (a, b) => displayTitle(a).localeCompare(displayTitle(b)),
   }
   return [...list].sort(by[sort.value] || by.recent)

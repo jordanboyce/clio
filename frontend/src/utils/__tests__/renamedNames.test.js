@@ -25,7 +25,7 @@ describe('the Library tab under its old and new names', () => {
     expect(layout.labels).toBe(true)
     const shown = visibleItems(layout)
     expect(shown[0]).toMatchObject({ id: 'research', label: 'Library', tab: 'research' })
-    expect(shown.find(i => i.id === 'graph').label).toBe('Citation map')
+    expect(shown.find(i => i.id === 'graph').label).toBe('Library map')
   })
 
   it('names no ribbon item Research or Citation graph', () => {

@@ -2330,7 +2330,7 @@ const paletteCommands = computed(() => {
   add('Go to', 'Find', Search, () => switchTab('search'), { keys: ['G', 'F'], keywords: 'search passages' })
   add('Go to', 'Connect', Plug, () => switchTab('mcp'), { keys: ['G', 'C'], keywords: 'mcp token claude chatgpt client' })
   add('Go to', 'Library', LibraryBig, () => { ui.researchView = 'library'; switchTab('research') }, { keys: ['G', 'L'], keywords: 'research papers books citations references abstracts reviews screening' })
-  add('Go to', 'Citation map', Network, () => { ui.researchView = 'map'; switchTab('research') }, { keywords: 'graph map citations network obsidian' })
+  add('Go to', 'Library map', Network, () => { ui.researchView = 'map'; switchTab('research') }, { keywords: 'graph map citations links backlinks wiki front matter network obsidian knowledge' })
   add('Go to', 'Cite & check a draft', Quote, () => { ui.researchView = 'write'; switchTab('research') }, { keywords: 'citation bibliography references bibtex ris zotero endnote apa mla chicago ieee harvard quote verify draft' })
   if (!isCompact.value) add('Layout', 'Customize the ribbon', SlidersHorizontal, () => { showRibbonCustomize.value = true }, { keywords: 'sidebar icons toolbar hide reorder' })
   add('Go to', 'Reports', FileText, () => switchTab('generate'), { keywords: 'generate briefing summary' })

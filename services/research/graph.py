@@ -14,8 +14,9 @@ from __future__ import annotations
 import re
 from typing import Dict, Iterable, List, Optional
 
+from services.research import doclinks
 from services.research.extract import title_guess
-from services.research.library import is_paper
+from services.research.library import is_paper, source_form
 from services.research.store import ResearchStore
 
 MAX_EXTERNAL_NODES = 60
@@ -42,15 +43,24 @@ def _external_key(ref: dict) -> Optional[str]:
 
 
 def build_graph(store: ResearchStore, documents: List[dict], include_external: bool = True,
-                min_citations: int = 2, hidden_ids: Iterable[str] = ()) -> dict:
+                min_citations: int = 2, hidden_ids: Iterable[str] = (),
+                linkable: Optional[List[dict]] = None) -> dict:
     """``hidden_ids`` are the collection's quarantined documents. A reference
     matched before its target was quarantined still points at it, and that link
-    must not put the document back on the map as "outside the selection"."""
+    must not put the document back on the map as "outside the selection".
+
+    Edges are citations (``kind: citation``) and links one document writes to
+    another (``kind: link``: Markdown, HTML and wiki links, and front-matter
+    relations such as ``reports_to``, which ``says``). ``linkable`` are the
+    collection's visible documents of any format, which a link may name."""
     hidden = set(hidden_ids)
     docs = [d for d in documents if is_paper(d)]
     ids = {d["document_id"] for d in docs}
     papers = store.get_papers(ids)
     references = [r for r in store.list_references(kind="reference") if r["document_id"] in ids]
+    ref_counts: Dict[str, int] = {}
+    for ref in references:
+        ref_counts[ref["document_id"]] = ref_counts.get(ref["document_id"], 0) + 1
 
     cited_by: Dict[str, int] = {}
     cites: Dict[str, int] = {}
@@ -66,9 +76,35 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
         seen_edges.add(key)
         edges.append({"source": ref["document_id"], "target": target,
                       "reason": ref.get("match_reason") or "", "reference_id": ref["id"],
-                      "external": False})
+                      "kind": "citation", "says": "cites", "external": False})
         cited_by[target] = cited_by.get(target, 0) + 1
         cites[ref["document_id"]] = cites.get(ref["document_id"], 0) + 1
+
+    # Links between documents: one edge per pair, saying the most specific
+    # thing written ("reports to" over "links to").
+    names = {d["document_id"]: d.get("filename") for d in (linkable or docs)}
+    visible = set(names) - hidden
+    written = [link for link in doclinks.written_links(store.list_links(), visible) if link["document_id"] in ids]
+    links_to: Dict[str, int] = {}
+    linked_from: Dict[str, int] = {}
+    pair_edges: Dict[tuple, dict] = {}
+    for link in written:
+        target = link.get("matched_document_id")
+        if target not in ids or target == link["document_id"]:
+            continue
+        key = (link["document_id"], target)
+        edge = pair_edges.get(key)
+        if edge is None:
+            edge = pair_edges[key] = {"source": link["document_id"], "target": target, "kind": "link",
+                                      "says": link["says"], "relations": [], "reason": link.get("match_reason") or "",
+                                      "link_id": link["id"], "external": False}
+            edges.append(edge)
+            links_to[link["document_id"]] = links_to.get(link["document_id"], 0) + 1
+            linked_from[target] = linked_from.get(target, 0) + 1
+        if link["says"] not in edge["relations"]:
+            edge["relations"].append(link["says"])
+        if edge["says"] == "links to" and link["says"] != "links to":
+            edge["says"] = link["says"]
 
     nodes = []
     for doc in docs:
@@ -76,6 +112,10 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
         nodes.append({
             "id": doc["document_id"],
             "type": "paper",
+            "form": source_form(doc, paper, ref_counts.get(doc["document_id"], 0)),
+            "properties": paper.get("properties") or {},
+            "links_to": links_to.get(doc["document_id"], 0),
+            "linked_from": linked_from.get(doc["document_id"], 0),
             "label": _short(paper.get("title") or doc.get("filename")),
             "title": paper.get("title"),
             "filename": doc.get("filename"),
@@ -147,6 +187,9 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
                               "reference_id": next(r["id"] for r in group["refs"] if r["document_id"] == citer),
                               "external": True})
 
+    if include_external:
+        external_nodes += _link_targets(written, ids, names, store, MAX_EXTERNAL_NODES - len(external_nodes), edges)
+
     return {
         "nodes": nodes + external_nodes,
         "edges": edges,
@@ -155,5 +198,55 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
             "analyzed": sum(1 for n in nodes if n["analyzed"]),
             "internal_edges": sum(1 for e in edges if not e["external"]),
             "external_nodes": len(external_nodes),
+            "link_edges": sum(1 for e in edges if e.get("kind") == "link"),
+            "missing_files": sum(1 for n in external_nodes if n.get("missing_file")),
         },
     }
+
+
+def _link_targets(written: List[dict], ids: set, names: Dict[str, str], store: ResearchStore,
+                  room: int, edges: List[dict]) -> List[dict]:
+    """Nodes for what links name off the map: a document of the collection
+    that is not on it (a spreadsheet, or one outside the selection), a file
+    that is not in the collection (a broken link), or a name the front matter
+    gives that no document has ("VP of Technology"). Each is drawn once,
+    however many sources link to it; ``edges`` gains one per source."""
+    groups: Dict[str, dict] = {}
+    for link in written:
+        if link["document_id"] not in ids:
+            continue
+        target = link.get("matched_document_id")
+        if target in ids:
+            continue
+        if target:
+            key = "lib:" + target
+        else:
+            key = ("missing:" if link.get("missing_file") else "named:") + doclinks.slug(
+                re.sub(r"^\[\[|\]\]$", "", link["target"]) if link["kind"] != "link" else link["target"])
+        group = groups.setdefault(key, {"sources": {}, "first": link})
+        group["sources"].setdefault(link["document_id"], link)
+    known = store.get_papers([k[4:] for k in groups if k.startswith("lib:")])
+    ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1]["sources"]), kv[0]))
+    out: List[dict] = []
+    for key, group in ranked[:max(0, room)]:
+        first = group["first"]
+        in_collection = key.startswith("lib:")
+        did = key[4:] if in_collection else None
+        if in_collection:
+            label = (known.get(did) or {}).get("title") or names.get(did) or did
+        else:
+            label = first.get("label") if first["kind"] == "link" and first.get("label") else first["target"]
+            label = re.sub(r"^\[\[|\]\]$", "", label)
+        node_id = "link:" + key
+        out.append({
+            "id": node_id, "type": "external", "in_collection": in_collection, "document_id": did,
+            "link_target": True, "missing_file": key.startswith("missing:"), "named_only": key.startswith("named:"),
+            "label": _short(label), "title": label if in_collection else None, "as_written": first["target"],
+            "authors": [], "abstract": None, "abstract_source": None, "year": None, "doi": None, "arxiv_id": None,
+            "cited_by": len(group["sources"]), "reference_ids": [], "downloadable": False,
+        })
+        for source, link in sorted(group["sources"].items()):
+            edges.append({"source": source, "target": node_id, "kind": "link", "says": link["says"],
+                          "relations": [link["says"]], "reason": link.get("match_reason") or "",
+                          "link_id": link["id"], "external": True})
+    return out

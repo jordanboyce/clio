@@ -128,6 +128,37 @@ export function authorsLine(paper, { short = true } = {}) {
   return paper.details?.organization || ''
 }
 
+// Front-matter keys that describe the record itself: the title is the
+// heading, the authors and date have their own places.
+const RECORD_KEYS = new Set(['title', 'author', 'authors', 'date', 'published', 'created', 'year',
+  'description', 'summary', 'abstract', 'aliases', 'alias', 'id', 'slug', 'permalink', 'layout',
+  'draft', 'weight', 'updated', 'modified', 'lastmod', 'template'])
+
+// "reports_to" → "Reports to".
+export function propertyLabel(key) {
+  const words = String(key || '').replace(/[_-]+/g, ' ').trim()
+  return words ? words[0].toUpperCase() + words.slice(1) : ''
+}
+
+// [[key, value]] of a source's front matter worth showing, in its own order.
+export function visibleProperties(properties) {
+  return Object.entries(properties || {}).filter(([key, value]) =>
+    !RECORD_KEYS.has(key) && value !== null && value !== '' && !(Array.isArray(value) && !value.length))
+}
+
+// A paper is cited, so its record asks for authors and a year; a document (a
+// note, a page, a job description) is described by its front matter instead.
+export function isDocument(paper) {
+  return paper?.form === 'document'
+}
+
+// "Platform · M2 · Remote": a document's first few front-matter values.
+export function propertiesLine(paper, keys = null, limit = 3) {
+  const entries = visibleProperties(paper?.properties)
+  const chosen = keys?.length ? entries.filter(([k]) => keys.includes(k)) : entries
+  return chosen.slice(0, limit).map(([, v]) => (Array.isArray(v) ? v.join(', ') : String(v))).join(' · ')
+}
+
 export function checkReasons(paper) {
   const labels = { title: 'Title', authors: 'Authors', year: 'Year' }
   return Object.entries(paper?.needs_checking || {}).map(([field, why]) => `${labels[field] || field}: ${why}`)

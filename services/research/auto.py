@@ -53,8 +53,11 @@ def analyze_after_index(collection_id: str, document_ids: Iterable[str],
         if not docs:
             return []
 
+        def visible():
+            return [d for d in indexer.list_documents() if not governance.is_hidden(d)]
+
         def papers():
-            return [d for d in indexer.list_documents() if library.is_paper(d) and not governance.is_hidden(d)]
+            return [d for d in visible() if library.is_paper(d)]
 
         size = jobs.max_documents()
         started = []
@@ -63,7 +66,7 @@ def analyze_after_index(collection_id: str, document_ids: Iterable[str],
                 collection_id=collection_id, store=store, kind="analyze", documents=docs[start:start + size],
                 work=lambda d, _job_id: library.analyze_document(collection_id, indexer, d["document_id"],
                                                                  use_registry=True, store=store),
-                finish=lambda: library.match_library(store, papers()),
+                finish=lambda: library.match_library(store, papers(), visible()),
                 params={"use_registry": True, "automatic": True},
                 created_by=created_by or AUTOMATIC,
             ))

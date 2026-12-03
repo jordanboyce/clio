@@ -3092,12 +3092,22 @@ def get_document_metadata(
       - schema_version: metadata schema version for compatibility checks
       - num_pages / num_chunks: document sizing
       - upload_timestamp: when it was indexed
+      - links: how it connects to the collection's other sources, once the
+        Library has read it (read_by_library). `properties` is its front
+        matter; `links_to` and `linked_from` list Markdown, wiki and HTML
+        links and front-matter values that name another source, each with
+        what it says ("links to", "reports to"). document_id null means the
+        file or title is not in this collection. Follow them to read a set of
+        notes or job descriptions the way they refer to one another.
     """
     resolved_collection = _resolve_collection_id(collection_id)
     doc_info = _visible_document_info(resolved_collection, document_id)
-    return _tool_response(
-        _document_metadata_payload(resolved_collection, doc_info), "get_document_metadata"
-    )
+    payload = _document_metadata_payload(resolved_collection, doc_info)
+    try:
+        payload["links"] = _document_links_payload(resolved_collection, doc_info)
+    except Exception:   # the Library's tables are extra: the record stands without them
+        logger.debug("No Library links for %s", document_id, exc_info=True)
+    return _tool_response(payload, "get_document_metadata")
 
 
 _CITE_STYLES = ("apa", "chicago", "mla", "ieee", "harvard")
@@ -3182,6 +3192,33 @@ def cite_sources(
     """
     return cite_sources_sync(passages, style=style, collection_id=collection_id,
                              include_location=include_location)
+
+
+def _document_links_payload(collection_id: str, doc_info: dict[str, Any]) -> dict[str, Any]:
+    """A source's front matter and its links to and from the collection's
+    other sources, as the Library read them (services/research/doclinks.py)."""
+    from services.governance import is_hidden
+    from services.research import doclinks
+    from services.research.library import research_store
+
+    indexer = indexer_manager.get_indexer(collection_id)
+    linkable = [d for d in indexer.list_documents() if not is_hidden(d)]
+    visible = {d["document_id"] for d in linkable}
+    store = research_store(indexer)
+    links = doclinks.links_of(store, doc_info["document_id"], linkable, visible)
+    record = store.get_papers([doc_info["document_id"]]).get(doc_info["document_id"]) or {}
+
+    def brief(row: dict) -> dict:
+        return {"says": row["says"], "kind": row["kind"], "as_written": row["target"],
+                "document_id": row["document_id"], "title": row["title"], "filename": row["filename"],
+                "missing_file": row["missing_file"]}
+
+    return {
+        "read_by_library": bool(record.get("analyzed_at")),
+        "properties": record.get("properties") or {},
+        "links_to": [brief(r) for r in links["links_to"]],
+        "linked_from": [brief(r) for r in links["linked_from"]],
+    }
 
 
 def check_citations_sync(

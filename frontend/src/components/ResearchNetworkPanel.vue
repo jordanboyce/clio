@@ -12,9 +12,9 @@
 
     <!-- Key papers -->
     <section v-if="showPapers && citationHasGraph" data-testid="network-key-papers">
-      <h4 class="panel-heading">Papers that bridge groups</h4>
+      <h4 class="panel-heading">{{ words.heading }}</h4>
       <p v-if="definitions.betweenness" class="caption">{{ definitions.betweenness }}</p>
-      <p v-if="!brokers.length" class="text-xs text-base-content/65">No paper here links separate groups.</p>
+      <p v-if="!brokers.length" class="text-xs text-base-content/65">{{ words.none }}</p>
       <ul v-else class="space-y-2">
         <li v-for="b in shownBrokers" :key="b.id" class="min-w-0" data-testid="network-broker">
           <button
@@ -46,8 +46,8 @@
                   <button type="button" class="node-row" :title="edge.label" @click="emit('focus', edge.node)">
                     <span class="min-w-0 flex-1">
                       <span class="block line-clamp-2 wrap-anywhere" :class="asCited(edge.node) ? 'italic text-base-content/70' : ''">{{ edge.label }}</span>
-                      <span v-if="edge.cited_by" class="block text-xs text-base-content/55 wrap-anywhere">cites this · {{ edge.cited_by.reason }}</span>
-                      <span v-if="edge.cites" class="block text-xs text-base-content/55 wrap-anywhere">cited by this · {{ edge.cites.reason }}</span>
+                      <span v-if="edge.cited_by" class="block text-xs text-base-content/55 wrap-anywhere">{{ words.into }}{{ edge.cited_by.reason ? ` · ${edge.cited_by.reason}` : '' }}</span>
+                      <span v-if="edge.cites" class="block text-xs text-base-content/55 wrap-anywhere">{{ words.out }}{{ edge.cites.reason ? ` · ${edge.cites.reason}` : '' }}</span>
                     </span>
                   </button>
                 </li>
@@ -194,6 +194,12 @@ const emit = defineEmits(['focus', 'open'])
 const LIMIT = 5
 
 const showPapers = computed(() => props.section === 'all' || props.section === 'papers')
+// The server says whether the map's edges are citations, links between notes
+// and pages, or both (network.py, citation_network); the words follow.
+const words = computed(() => ({
+  links: { heading: 'Sources that bridge groups', none: 'No source here links separate groups.', into: 'links to this', out: 'linked from this' },
+  connections: { heading: 'Sources that bridge groups', none: 'No source here links separate groups.', into: 'cites or links to this', out: 'cited or linked from this' },
+}[props.citation?.graph] || { heading: 'Papers that bridge groups', none: 'No paper here links separate groups.', into: 'cites this', out: 'cited by this' }))
 const showPeople = computed(() => props.section === 'all' || props.section === 'people')
 const showConcepts = computed(() => props.section === 'all' || props.section === 'concepts')
 

@@ -16,7 +16,9 @@ describe('Ribbon', () => {
     const labels = wrapper.findAll('[data-ribbon-item]').map(b => b.attributes('aria-label'))
     expect(labels).toEqual(['Ask', 'Find', 'Library', 'Connect'])
     expect(wrapper.findAll('.ribbon-divider').length).toBeGreaterThanOrEqual(3)
-    expect(wrapper.get('[data-ribbon-item="research"]').attributes('aria-current')).toBeUndefined()   // map open
+    // The map is open and has no item of its own here: the Library is lit, not More.
+    expect(wrapper.get('[data-ribbon-item="research"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.findAll('.is-active').map(b => b.attributes('data-testid'))).not.toContain('ribbon-more')
     await wrapper.get('[data-ribbon-item="mcp"]').trigger('click')
     expect(wrapper.emitted('action')[0][0].tab).toBe('mcp')
     wrapper.unmount()
