@@ -97,7 +97,7 @@ const SHORT = {
 }
 const REFRESH_MS = 60000
 
-defineEmits(['configure'])
+const emit = defineEmits(['configure', 'attention'])
 
 const providerStore = useProviderStore()
 const statsStore = useStatsStore()
@@ -121,6 +121,8 @@ const features = computed(() => server.value.map((f) => {
 
 // What is wrong: limited or unavailable. Off is a choice and never counts.
 const attention = computed(() => features.value.filter((f) => f.state === 'limited' || f.state === 'unavailable'))
+// The footer shows itself only when something here needs attention.
+watch(() => attention.value.length, (n) => emit('attention', n), { immediate: true })
 const attentionLabel = computed(() => `${attention.value.length} need${attention.value.length === 1 ? 's' : ''} attention`)
 const worst = computed(() => ['unavailable', 'limited']
   .find((state) => features.value.some((f) => f.state === state)) || 'on')

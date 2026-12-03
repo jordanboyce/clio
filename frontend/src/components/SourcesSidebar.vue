@@ -7,43 +7,10 @@
       <span class="text-sm font-medium text-primary">Drop files to add them to this collection</span>
     </div>
 
-    <!-- Control rail. Bare icon buttons, no heading bar: the panel names
-         itself through the section labels below, the way every other
-         document sidebar does. -->
+    <!-- Control rail: filter, and one menu for how the list is shown. Adding
+         is the "Add sources" row below, the one way in (U5); the rail used
+         to repeat three of its buttons as bare icons. -->
     <div class="side-rail border-b border-base-300 flex-shrink-0 bg-base-100" role="toolbar" aria-label="Sources">
-      <!-- The file explorer's toolbar, as in Obsidian: add, filter, sort,
-           fold, and how to show the list. -->
-      <button
-        v-if="collectionStore.canEditCurrent"
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        :class="{ 'is-active': addSectionOpen }"
-        :aria-expanded="addSectionOpen"
-        @click="toggleAddSection"
-        :title="`Add sources  (${modKeyLabel} U)`"
-        aria-label="Add sources"
-      >
-        <FilePlus :size="16" />
-      </button>
-      <button
-        v-if="collectionStore.canEditCurrent && webLinksAvailable"
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        @click="openAddLink"
-        title="Add a link"
-        aria-label="Add a link"
-      >
-        <Link :size="15" />
-      </button>
-      <button
-        v-if="collectionStore.canEditCurrent"
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        :class="{ 'is-active': textPanelOpen }"
-        :aria-pressed="textPanelOpen"
-        @click="openAddText"
-        title="Paste text"
-        aria-label="Paste text"
-      >
-        <ClipboardPaste :size="15" />
-      </button>
       <button
         class="side-icon-btn text-base-content/55 hover:text-base-content"
         :class="{ 'is-active': filterOpen || docSearch }"
@@ -55,48 +22,44 @@
         <Search :size="15" />
       </button>
       <div class="dropdown dropdown-bottom">
-        <button tabindex="0" class="side-icon-btn text-base-content/55 hover:text-base-content" title="Sort" aria-label="Sort sources" aria-haspopup="menu">
-          <ArrowUpDown :size="15" />
+        <button tabindex="0" class="side-icon-btn text-base-content/55 hover:text-base-content" title="List options" aria-label="List options" aria-haspopup="menu" data-testid="sources-list-menu">
+          <Ellipsis :size="15" />
         </button>
-        <ul tabindex="0" class="dropdown-content menu menu-sm z-[70] w-44 rounded-box border border-base-300 bg-base-100 p-1.5 shadow">
+        <ul tabindex="0" class="dropdown-content menu menu-sm z-[70] w-56 rounded-box border border-base-300 bg-base-100 p-1.5 shadow" role="menu">
+          <li class="menu-title">Sort</li>
           <li><button :class="{ 'menu-active': treeSort === 'name' }" @click="setTreeSort('name')">File name (A to Z)</button></li>
           <li><button :class="{ 'menu-active': treeSort === 'recent' }" @click="setTreeSort('recent')">Recently added</button></li>
+          <li class="menu-title">Show</li>
+          <li>
+            <button
+              @click="setViewMode(viewMode === 'tree' ? 'list' : 'tree')"
+              :aria-label="viewMode === 'tree' ? 'Show as a detailed list' : 'Show as folders'"
+            >
+              <component :is="viewMode === 'tree' ? Rows3 : FolderTree" :size="14" aria-hidden="true" />
+              {{ viewMode === 'tree' ? 'As a detailed list' : 'As folders' }}
+            </button>
+          </li>
+          <li v-if="viewMode === 'tree'">
+            <button @click="toggleCollapseAll" :aria-label="allCollapsed ? 'Expand all folders' : 'Collapse all folders'">
+              <component :is="allCollapsed ? ChevronsUpDown : ChevronsDownUp" :size="14" aria-hidden="true" />
+              {{ allCollapsed ? 'Expand all folders' : 'Collapse all folders' }}
+            </button>
+          </li>
+          <li>
+            <button @click="emit('open-overview')" aria-label="Collection overview and file list">
+              <ChartColumn :size="14" aria-hidden="true" />
+              Collection overview
+            </button>
+          </li>
+          <li>
+            <button @click="refreshAll" aria-label="Refresh sources list">
+              <RefreshCw :size="14" :class="loading ? 'animate-spin' : ''" aria-hidden="true" />
+              Refresh
+            </button>
+          </li>
         </ul>
       </div>
-      <button
-        v-if="viewMode === 'tree'"
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        @click="toggleCollapseAll"
-        :title="allCollapsed ? 'Expand all folders' : 'Collapse all folders'"
-        :aria-label="allCollapsed ? 'Expand all folders' : 'Collapse all folders'"
-      >
-        <component :is="allCollapsed ? ChevronsUpDown : ChevronsDownUp" :size="15" />
-      </button>
-      <button
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        @click="setViewMode(viewMode === 'tree' ? 'list' : 'tree')"
-        :title="viewMode === 'tree' ? 'Show as a detailed list' : 'Show as folders'"
-        :aria-label="viewMode === 'tree' ? 'Show as a detailed list' : 'Show as folders'"
-      >
-        <component :is="viewMode === 'tree' ? Rows3 : FolderTree" :size="15" />
-      </button>
-      <button
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        @click="emit('open-overview')"
-        title="Collection overview and file list"
-        aria-label="Collection overview and file list"
-      >
-        <ChartColumn :size="15" />
-      </button>
       <div class="flex-1"></div>
-      <button
-        class="side-icon-btn text-base-content/55 hover:text-base-content"
-        @click="refreshAll"
-        title="Refresh sources"
-        aria-label="Refresh sources list"
-      >
-        <RefreshCw :size="14" :class="loading ? 'animate-spin' : ''" />
-      </button>
       <span
         v-if="docTotal > 0"
         class="side-kbd tabular-nums text-base-content/40 pr-1.5"
@@ -270,6 +233,7 @@
               :class="textPanelOpen ? 'btn-secondary' : 'btn-outline'"
               :disabled="indexing || isRecording"
               :aria-expanded="textPanelOpen"
+              aria-label="Paste text"
               title="Type or paste text as a source"
             >
               <ClipboardPaste :size="12" />
@@ -1334,7 +1298,7 @@ import PastedTextEditor from './PastedTextEditor.vue'
 import { noteBodyHtml } from '../utils/richText'
 import { buildTree, folderPaths, sortFiles } from '../utils/sourceTree.js'
 import { replacedBadge } from '../utils/supersede'
-import { ChartColumn, FileText, Eye, Trash2, RefreshCw, X, ArrowUp, ArrowDown, FolderOpen, FileCode, FileSearch, CheckCircle, XCircle, Plus, ChevronDown, ShieldAlert, Table2, Mic, Square, BookOpen, Flag, Copy, Search, ListFilter, Link, Globe, FolderSync, GitBranch, EyeOff, Replace, FilePlus, ArrowUpDown, ChevronsDownUp, ChevronsUpDown, Rows3, FolderTree, ClipboardPaste } from 'lucide-vue-next'
+import { ChartColumn, FileText, Eye, Trash2, RefreshCw, X, ArrowUp, ArrowDown, FolderOpen, FileCode, FileSearch, CheckCircle, XCircle, Plus, ChevronDown, ShieldAlert, Table2, Mic, Square, BookOpen, Flag, Copy, Search, ListFilter, Link, Globe, FolderSync, GitBranch, EyeOff, Replace, ChevronsDownUp, ChevronsUpDown, Rows3, FolderTree, ClipboardPaste, Ellipsis } from 'lucide-vue-next'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useUiStore } from '../stores/uiStore'
 import { useUserStore } from '../stores/userStore'
@@ -2653,16 +2617,6 @@ const toggleAddSection = () => {
   addSectionTouched = true
   addSectionOpen.value = !addSectionOpen.value
   ui.highlightAddSources = false
-}
-const openAddLink = () => {
-  openAddSources()
-  linkPanelOpen.value = true
-  textPanelOpen.value = false
-}
-const openAddText = () => {
-  openAddSources()
-  textPanelOpen.value = true
-  linkPanelOpen.value = false
 }
 // One panel at a time under the buttons: the sidebar is narrow.
 const toggleLinkPanel = () => {

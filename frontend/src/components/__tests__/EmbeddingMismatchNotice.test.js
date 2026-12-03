@@ -6,6 +6,8 @@ vi.mock('../../utils/http', () => ({ default: { get: vi.fn(), post: vi.fn() } })
 import http from '../../utils/http'
 import EmbeddingMismatchNotice from '../EmbeddingMismatchNotice.vue'
 import { useBackgroundJobsStore } from '../../stores/backgroundJobsStore'
+import { useStatsStore } from '../../stores/statsStore'
+import { useUiStore } from '../../stores/uiStore'
 
 const mismatch = (over = {}) => ({
   ok: false, code: 'embedding_mismatch', collection_id: 'docs',
@@ -88,7 +90,28 @@ describe('EmbeddingMismatchNotice', () => {
     http.get.mockResolvedValueOnce({ data: { ok: false, code: 'embedding_unavailable', fix: 'model', message: 'hub unreachable' } })
     const w = await mountNotice()
     expect(w.text()).toContain('hub unreachable')
-    expect(w.find('button').exists()).toBe(false)
+    expect(w.text()).not.toContain('Re-index')
+  })
+
+  it('carries the fixes itself, so no second banner has to', async () => {
+    useStatsStore().embedding = { status: 'missing', model: 'all-MiniLM-L6-v2', can_download: true }
+    http.get.mockResolvedValueOnce({ data: { ok: false, code: 'embedding_unavailable', fix: 'model', message: 'hub unreachable' } })
+    http.post.mockResolvedValueOnce({ data: { status: 'downloading', model: 'all-MiniLM-L6-v2' } })
+    const w = await mountNotice()
+    await w.get('[data-testid="download-search-model"]').trigger('click')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/embedding/warm')
+
+    await w.get('[data-testid="choose-provider"]').trigger('click')
+    expect(useUiStore().settingsRequest.id).toBe('providers')
+  })
+
+  it('says why when the model cannot be downloaded, and offers no download', async () => {
+    useStatsStore().embedding = { status: 'missing', model: 'all-MiniLM-L6-v2', can_download: false }
+    http.get.mockResolvedValueOnce({ data: { ok: false, code: 'embedding_unavailable', fix: 'model', message: 'offline' } })
+    const w = await mountNotice()
+    expect(w.text()).toContain('this network cannot download it')
+    expect(w.find('[data-testid="download-search-model"]').exists()).toBe(false)
   })
 
   it('keeps an unavailable model to one quiet line, the reason folded away', async () => {

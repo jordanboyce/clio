@@ -676,8 +676,12 @@
       </aside>
     </div>
 
-    <!-- ── Footer status bar (background jobs) ── -->
+    <!-- ── Footer status bar: shown only while a job runs or something needs
+         attention (U5). Calm is the default; About and Background work stay
+         in the menu, and the review count in the header. ── -->
     <footer
+      v-show="footerNeeded"
+      data-testid="status-footer"
       class="hidden md:flex items-center gap-3 px-3 h-6 bg-base-100 border-t border-base-300 text-[11px] text-base-content/55 flex-shrink-0"
       role="contentinfo"
       aria-label="Status"
@@ -716,12 +720,6 @@
         <span v-else>Idle</span>
       </button>
 
-      <!-- Pending review (admins only) -->
-      <template v-if="userStore.adminConsole">
-        <span class="w-px h-3 bg-base-300" aria-hidden="true"></span>
-        <ReviewBell variant="footer" @open="openReview" />
-      </template>
-
       <!-- Inline progress for the most recent active job, if any -->
       <template v-if="footerActiveJob">
         <span class="w-px h-3 bg-base-300" aria-hidden="true"></span>
@@ -738,7 +736,7 @@
 
       <!-- What works right now -->
       <span class="w-px h-3 bg-base-300" aria-hidden="true"></span>
-      <FeatureStatus @configure="openSettingsSection('features')" />
+      <FeatureStatus @configure="openSettingsSection('features')" @attention="featureAttention = $event" />
 
       <div class="flex-1"></div>
 
@@ -795,9 +793,9 @@
     <ShortcutsDialog :open="showShortcuts" @close="showShortcuts = false" />
     <AboutDialog :open="showAbout" @close="showAbout = false" />
 
-    <!-- Search-index readiness. One quiet bar at the top: progress while the
-         model downloads, a way forward when it is missing or failed, nothing
-         at all once it is ready. -->
+    <!-- Search-model progress. One quiet bar at the top while the model
+         downloads or loads, nothing otherwise: a missing or failed model is
+         told in the Sources panel, with its fixes. -->
     <!-- On a phone the header holds the collection picker and the composer
          sits at the bottom, so the notice drops in just below the header,
          over the chat title row, and covers neither. -->
@@ -805,49 +803,22 @@
       <div
         v-if="embeddingBanner && !embeddingBannerDismissed"
         class="fixed inset-x-0 z-[102] flex justify-center pointer-events-none px-3 md:px-0 top-12 md:top-0"
-        :role="embeddingBanner.kind === 'progress' ? 'status' : 'alert'"
+        role="status"
         aria-live="polite"
       >
-        <div
-          class="notice notice-floating shadow-lg rounded-xl md:rounded-t-none ring-1 ring-base-content/10 w-full max-w-xl pointer-events-auto items-start"
-          :class="{ 'notice-warning': embeddingBanner.kind !== 'progress' }"
-        >
-          <span v-if="embeddingBanner.kind === 'progress'" class="loading loading-spinner loading-xs mt-0.5" aria-hidden="true"></span>
-          <AlertTriangle v-else :size="15" class="mt-0.5 text-warning" aria-hidden="true" />
+        <div class="notice notice-floating shadow-lg rounded-xl md:rounded-t-none ring-1 ring-base-content/10 w-full max-w-xl pointer-events-auto items-start">
+          <span class="loading loading-spinner loading-xs mt-0.5" aria-hidden="true"></span>
           <div class="flex-1 min-w-0">
             <div class="flex items-center justify-between gap-3">
-              <span :class="embeddingBanner.kind === 'progress' ? 'truncate' : ''">{{ embeddingBanner.text }}</span>
-              <span v-if="embeddingBanner.kind === 'progress' && embeddingBanner.percent != null" class="tabular-nums text-base-content/60 flex-shrink-0">{{ embeddingBanner.percent }}%</span>
+              <span class="truncate">{{ embeddingBanner.text }}</span>
+              <span v-if="embeddingBanner.percent != null" class="tabular-nums text-base-content/60 flex-shrink-0">{{ embeddingBanner.percent }}%</span>
             </div>
             <progress
-              v-if="embeddingBanner.kind === 'progress'"
               class="progress progress-primary w-full h-1 mt-1.5"
               :value="embeddingBanner.percent ?? undefined"
               max="100"
               aria-label="Preparing the search model"
             ></progress>
-            <div v-else class="flex items-center gap-1.5 mt-1.5">
-              <button
-                v-if="embeddingBanner.canDownload"
-                class="btn btn-xs btn-primary"
-                :disabled="embeddingWarming"
-                @click="downloadEmbeddingModel"
-              >
-                <span v-if="embeddingWarming" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
-                {{ embeddingBanner.kind === 'error' ? 'Try again' : 'Download now' }}
-              </button>
-              <button class="btn btn-xs btn-ghost" @click="openSettingsSection('providers')">Choose another provider</button>
-              <button
-                v-if="embeddingBanner.detail"
-                class="btn btn-xs btn-ghost text-base-content/60"
-                :aria-expanded="embeddingDetailOpen"
-                @click="embeddingDetailOpen = !embeddingDetailOpen"
-              >{{ embeddingDetailOpen ? 'Hide details' : 'Details' }}</button>
-            </div>
-            <p
-              v-if="embeddingBanner.detail && embeddingDetailOpen"
-              class="mt-1.5 text-xs text-base-content/70 break-words select-text"
-            >{{ embeddingBanner.detail }}</p>
           </div>
           <button
             class="side-icon-btn side-icon-btn-sm text-base-content/50 hover:text-base-content -mr-1"
@@ -1943,22 +1914,23 @@ const shareInitialToken = ref('')
 
 // Background jobs drawer state
 const showJobsDrawer = ref(false)
+// What can make the footer worth showing: a running job, or a feature that
+// is limited or unavailable (FeatureStatus counts those).
+const featureAttention = ref(0)
+const footerNeeded = computed(() => backgroundJobsStore.hasActiveJobs || featureAttention.value > 0)
 // The drawer is a div, not a <dialog>: give it the focus behaviour the
 // role="dialog" promises (focus in, Tab kept inside, Escape, focus back).
 const jobsDrawerPanel = ref(null)
 useOverlayFocus(showJobsDrawer, jobsDrawerPanel, { onEscape: () => { showJobsDrawer.value = false } })
 
-// Embedding-model-missing banner: the flag comes from /health (via
-// statsStore), but dismissal is a per-session UI concern, not persisted.
+// The search model's progress, while it downloads or loads: a floating
+// status line over the page. A problem with it (missing, failed) is told
+// once, in the Sources panel's notice, which also carries the fixes; the
+// footer marks it too. Dismissal is a per-session UI concern.
 const embeddingBannerDismissed = ref(false)
-const embeddingDetailOpen = ref(false)
-const embeddingWarming = ref(false)
-// What the readiness bar says, derived from the stats store's live status.
 const embeddingBanner = computed(() => {
   const e = statsStore.embedding
-  if (!e) return statsStore.embeddingModelMissing
-    ? { kind: 'missing', text: 'The search model is not on this server yet. Sources still index, and search works by keyword.', canDownload: false }
-    : null
+  if (!e) return null
   const model = e.model ? ` (${e.model})` : ''
   if (e.status === 'downloading') {
     const p = e.progress || {}
@@ -1967,33 +1939,10 @@ const embeddingBanner = computed(() => {
     return { kind: 'progress', text: `Preparing the search model${model}${detail}`, percent: p.percent ?? null }
   }
   if (e.status === 'loading') return { kind: 'progress', text: `Loading the search model${model}`, percent: null }
-  if (e.status === 'missing') {
-    return {
-      kind: 'missing',
-      text: e.can_download
-        ? `The search model${model} is not on this server yet. Download it once and it stays with your data.`
-        : `The search model${model} is not on this server, and this network cannot download it. Sources still index and search works by keyword. For search by meaning, choose another provider or pre-seed the model.`,
-      canDownload: !!e.can_download,
-    }
-  }
-  // Search still works, so this is a warning, not an error: one short line
-  // that says what it means, the raw reason one click away for whoever
-  // has to fix the network.
-  if (e.status === 'error') return { kind: 'error', text: 'Search is using keywords only: the search model could not be prepared.', detail: [e.model && `Model: ${e.model}.`, e.error].filter(Boolean).join(' '), canDownload: true }
   return null
 })
 // A new problem after a dismissal should show again.
 watch(() => statsStore.embedding?.status, () => { embeddingBannerDismissed.value = false })
-const downloadEmbeddingModel = async () => {
-  embeddingWarming.value = true
-  try {
-    await statsStore.warmEmbedding()
-  } catch (err) {
-    ui.toastError(err, 'Could not start the download')
-  } finally {
-    embeddingWarming.value = false
-  }
-}
 
 // First-run onboarding: a full-screen takeover shown when the user has
 // never configured an AI provider. Resolves the "you installed the app but

@@ -53,7 +53,23 @@
         The search model isn't available. You can still add sources; they get search by
         meaning on their own once it is.
       </p>
-      <p class="break-words select-text">{{ health.message }}</p>
+      <p class="break-words select-text">{{ serverReason || health.message }}</p>
+      <!-- The one place this problem is told: its fixes live here too, not
+           in a second banner over the page. -->
+      <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <button
+          v-if="canDownload"
+          class="btn btn-xs btn-primary"
+          :disabled="downloading"
+          data-testid="download-search-model"
+          @click="downloadModel"
+        >
+          <span v-if="downloading" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+          {{ stats.embedding?.status === 'error' ? 'Try again' : 'Download now' }}
+        </button>
+        <button class="btn btn-xs btn-ghost" data-testid="choose-provider" @click="ui.openSettings('providers')">Choose another provider</button>
+      </div>
+      <p v-if="error" class="text-error" role="alert">{{ error }}</p>
     </div>
   </details>
   <div
@@ -145,11 +161,13 @@
 // then offers the one action that fixes it. Used in
 // the background-jobs drawer (a failed job points here) and above the sources
 // list (so the state is visible before anyone tries to add something).
-import { ref, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { AlertTriangle, ChevronDown } from 'lucide-vue-next'
 import http from '../utils/http'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useCollectionStore } from '../stores/collectionStore'
+import { useStatsStore } from '../stores/statsStore'
+import { useUiStore } from '../stores/uiStore'
 
 const props = defineProps({
   collectionId: { type: String, required: true },
@@ -157,7 +175,34 @@ const props = defineProps({
 const emit = defineEmits(['reindex-started', 'copy-started'])
 
 const jobs = useBackgroundJobsStore()
+const stats = useStatsStore()
+const ui = useUiStore()
 const health = ref(null)
+
+// The server-wide search model's state (/api/embedding/status): whether it
+// can be fetched from here, and the reason in words a person can act on.
+const canDownload = computed(() => {
+  const e = stats.embedding
+  return Boolean(e && e.can_download && (e.status === 'missing' || e.status === 'error'))
+})
+const serverReason = computed(() => {
+  const e = stats.embedding
+  if (!e || e.status !== 'missing' || e.can_download) return ''
+  const model = e.model ? ` (${e.model})` : ''
+  return `The search model${model} is not on this server, and this network cannot download it. For search by meaning, choose another provider or pre-seed the model.`
+})
+const downloading = ref(false)
+async function downloadModel() {
+  downloading.value = true
+  error.value = ''
+  try {
+    await stats.warmEmbedding()
+  } catch (e) {
+    error.value = e?.message || 'Could not start the download'
+  } finally {
+    downloading.value = false
+  }
+}
 // "Not now" on the upgrade offer, remembered per collection in this browser.
 const upgradeKey = () => `clio_recipe_offer_declined:${props.collectionId}`
 const readDeclined = () => {
@@ -232,6 +277,8 @@ async function startReindex(model = null) {
 
 onMounted(refresh)
 watch(() => props.collectionId, () => { confirming.value = false; upgradeDeclined.value = readDeclined(); refresh() })
+// The search model arriving is the moment the keyword-only notice can go.
+watch(() => stats.embedding?.status, (status) => { if (status === 'ready') refresh() })
 // A finished re-index (or a finished upload) is the moment the answer can change.
 watch(() => jobs.reindexJob?.status, (status) => {
   if (status === 'completed' || status === 'failed') refresh()

@@ -144,13 +144,8 @@
         <button v-if="selectionActive" class="btn btn-ghost btn-xs" @click="selectionStore.clear()" title="Use every source again" aria-label="Clear source selection">Clear</button>
       </div>
 
-      <!-- No providers configured notice (inline, always visible) -->
-      <div v-if="providerStore.serverLoaded && !hasAnyProvider" class="notice notice-info flex-wrap flex-shrink-0">
-        <Info :size="15" class="text-info" aria-hidden="true" />
-        <span class="flex-1 min-w-[14rem]">Connect a model to ask questions, or find passages without one.</span>
-        <button class="btn btn-xs btn-primary" @click="ui.connectModel()">Connect a model</button>
-        <button class="btn btn-xs btn-ghost" @click="$emit('switch-tab', 'search')">Find passages</button>
-      </div>
+      <!-- No model: said once, by the header's Connect a model and the empty
+           state below; a banner here repeated both. -->
 
       <!-- Chat Settings Drawer -->
       <AISettingsDrawer
@@ -849,7 +844,7 @@ import { answerWithCitations, citeSources, copyRich, styleLabel, useCitationStyl
 import { countOf } from '../utils/format'
 import { researchApi } from '../utils/researchApi.js'
 import { depthLabel, normalizeDepth } from '../utils/answerDepth.js'
-import { ThumbsUp, ThumbsDown, CornerDownRight, Feather, MessageSquare, ScrollText, FileText, ArrowUp, Trash2, Layers, Database, Plus, History, ChevronDown, SlidersHorizontal, Table2, Search, BookOpen, ListTree, Wrench, Copy, Check, RefreshCw, Zap, Download, Square, Info, CircleAlert, X, Bot, Sparkles, Quote } from 'lucide-vue-next'
+import { ThumbsUp, ThumbsDown, CornerDownRight, Feather, MessageSquare, ScrollText, FileText, ArrowUp, Trash2, Layers, Database, Plus, History, ChevronDown, SlidersHorizontal, Table2, Search, BookOpen, ListTree, Wrench, Copy, Check, RefreshCw, Zap, Download, Square, CircleAlert, X, Bot, Sparkles, Quote } from 'lucide-vue-next'
 import { useChatStore } from '../stores/chatStore'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
