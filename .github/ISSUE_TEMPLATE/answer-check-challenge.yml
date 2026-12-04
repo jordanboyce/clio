@@ -1,5 +1,5 @@
-name: Catch Clio lying
-description: A made-up specific the answer check let through, or a faithful sentence it marked (docs/CHALLENGE.md).
+name: Answer check challenge
+description: An unsupported specific the answer check let through, or a faithful sentence it marked (docs/CHALLENGE.md).
 title: "Caught: "
 labels: ["answer-check", "challenge"]
 body:
@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thanks for trying to break it. The rules, and the limits that are by design and not entries, are in [docs/CHALLENGE.md](https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md).
-        Use made-up or public text only. A security problem goes to SECURITY.md, not here.
+        Use fictional or public text only. A security problem goes to SECURITY.md, not here.
   - type: dropdown
     id: kind
     attributes:

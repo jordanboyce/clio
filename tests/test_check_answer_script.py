@@ -1,5 +1,5 @@
 """scripts/check_answer.py: the answer check from the command line, for the
-"Catch Clio lying" challenge (docs/CHALLENGE.md). Its exit code is the
+answer check challenge (docs/CHALLENGE.md). Its exit code is the
 contract a challenger relies on: 1 when something is marked, 0 when the
 answer passes, 2 on bad input."""
 

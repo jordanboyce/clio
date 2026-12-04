@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """Run Clio's answer check on an answer and its passages, with no server and
-no model (docs/CHALLENGE.md, "Catch Clio lying").
+no model (docs/CHALLENGE.md, the answer check challenge).
 
     python scripts/check_answer.py case.json
     python scripts/check_answer.py --answer answer.txt --source s1.txt --source s2.txt

@@ -1,7 +1,7 @@
-# Catch Clio lying
+# The answer check challenge
 
 Clio makes one promise about its answers that code, not a model, keeps: **a
-confident wrong specific gets marked.** After every Ask answer, and in what
+specific the sources do not support gets flagged.** After every Ask answer, and in what
 `ask_documents` returns over MCP, a check with no model in it reads each
 sentence and looks for the figures, dates, identifiers and quoted strings it
 states:
@@ -16,7 +16,7 @@ The mark is "not found in the cited passage". The sentence is not removed or
 rewritten; the reader is told where to look.
 
 This page is a standing invitation to prove that promise wrong. If you can
-get a made-up specific past the check, or get it to mark a sentence that is
+get an unsupported specific past the check, or get it to mark a sentence that is
 faithful to its source, open an issue. Every confirmed case is fixed or
 written down as a limit, becomes a test, and puts your name below.
 
@@ -106,11 +106,11 @@ request and say why; a good argument is welcome, but it is not a catch.
 ## How to enter
 
 1. Run your case through `scripts/check_answer.py` on the current `master`.
-2. Open an issue with the **Catch Clio lying** template
+2. Open an issue with the **Answer check challenge** template
    ([new issue](https://github.com/jordanboyce/clio/issues/new/choose)), paste
    the case JSON and the script's output, and say which specific is
-   fabricated (or why the marked sentence is faithful).
-3. Use made-up or public text. Do not paste your own private documents.
+   unsupported (or why the marked sentence is faithful).
+3. Use fictional or public text. Do not paste your own private documents.
 
 A security problem (getting at data you should not see, running code on the
 server) is not an entry: report it privately under [SECURITY.md](../SECURITY.md).

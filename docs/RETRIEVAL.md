@@ -175,8 +175,8 @@ python scripts/check_answer.py case.json
 **Limits.** It checks specifics, never meaning. A fair paraphrase passes, and
 so does a cited sentence that misreads its passage, or one that attaches a
 real figure to the wrong thing. Numbers written as words in the answer are not
-read. The full list, and a standing invitation to get a made-up specific past
-it, is [Catch Clio lying](CHALLENGE.md).
+read. The full list, and a standing invitation to get an unsupported specific past
+it, is [the answer check challenge](CHALLENGE.md).
 
 ## 6. One path for people and agents, on your machine
 
