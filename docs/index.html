@@ -191,6 +191,20 @@ section { padding-block: clamp(3.5rem, 8vw, 6.5rem); }
 .steps li::before { content: counter(s); display: block; font: 800 2rem var(--display); color: var(--mark); line-height: 1; margin-bottom: 0.5rem; }
 .steps b { color: var(--band-fg); font-weight: 600; }
 .steps code { font-family: var(--mono); font-size: 0.82em; color: var(--band-fg); overflow-wrap: anywhere; }
+/* image picker in the closing band */
+.get { margin-top: clamp(2.5rem, 6vw, 4rem); padding-top: 2rem; border-top: 1px solid var(--band-rule); }
+.get h3 { font-size: clamp(1.5rem, 3vw, 2.1rem); font-weight: 750; letter-spacing: -0.03em; }
+.get > p { color: var(--band-soft); margin-top: 0.6rem; max-width: 46rem; }
+.get code { font-family: var(--mono); font-size: 0.86em; color: var(--band-fg); }
+.images { width: 100%; max-width: 60rem; border-collapse: collapse; margin-top: 1.5rem; font-size: 0.95rem; }
+.images th { text-align: left; font: 500 0.74rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--band-soft); padding: 0 1.5rem 0.5rem 0; border-bottom: 1px solid var(--band-rule); }
+.images td { padding: 0.8rem 1.5rem 0.8rem 0; border-bottom: 1px solid var(--band-rule); color: var(--band-soft); vertical-align: baseline; line-height: 1.5; }
+.images td:first-child { white-space: nowrap; }
+.images td:first-child code { font-size: 0.95em; }
+.images td:nth-child(2) { white-space: nowrap; font-family: var(--mono); font-size: 0.85rem; }
+.images tr.gpu td { color: var(--band-fg); }
+.get .cmd { max-width: 60rem; }
+.get .note { color: var(--band-soft); font-size: 0.9rem; margin-top: 1rem; max-width: 60rem; }
 footer { padding-block: 2rem 3rem; color: var(--ink-soft); font-size: 0.88rem; }
 footer .wrap { display: grid; gap: 0.6rem; max-width: 1160px; }
 footer p { max-width: 52rem; }
@@ -199,6 +213,9 @@ footer p { max-width: 52rem; }
   .hero-row, .tour-text, .demo, .ind { grid-template-columns: minmax(0, 1fr); }
   .callouts, .caps, .privacy, .steps, .facts { grid-template-columns: minmax(0, 1fr); }
   .shape { grid-template-columns: minmax(0, 1fr); }
+  .images thead { display: none; }
+  .images tr { display: grid; gap: 0.2rem; padding: 0.8rem 0; border-bottom: 1px solid var(--band-rule); }
+  .images td { padding: 0; border: 0; }
   .caps { gap: 2.25rem; }
 }
 </style>
@@ -213,6 +230,7 @@ footer p { max-width: 52rem; }
         <a href="#retrieval">How it retrieves</a>
         <a href="#industries">Who it's for</a>
         <a href="#deploy">Where it runs</a>
+        <a href="#get">Get it</a>
         <a href="https://github.com/jordanboyce/clio">GitHub</a>
       </span>
     </nav>
@@ -226,7 +244,7 @@ footer p { max-width: 52rem; }
             <div class="cmd-head"><span>Try it in two minutes. No documents, model or API key needed.</span><button class="copy" type="button" id="copy-top" data-copy="cmd-text">Copy</button></div>
             <pre id="cmd-text">docker run -d --name clio -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:slim</pre>
           </div>
-          <p class="hero-links"><span>Then open localhost:8473</span><a href="https://github.com/jordanboyce/clio">View the source on GitHub</a></p>
+          <p class="hero-links"><span>Then open localhost:8473</span><a href="#get">Other images, including GPU</a><a href="https://github.com/jordanboyce/clio">View the source on GitHub</a></p>
         </div>
         <ul class="verbs">
           <li><b>Ask</b><span>your sources, and get an answer that names the passage behind each claim.</span></li>
@@ -390,7 +408,7 @@ footer p { max-width: 52rem; }
     <div class="sec-head">
       <p class="eyebrow">What it does</p>
       <h2>Real work, quietly.</h2>
-      <p>Indexing, search and reranking run on your machine. Answers come from whichever model you choose.</p>
+      <p>Indexing, search and reranking run on your machine, and on its GPU when it has one. Answers come from whichever model you choose.</p>
     </div>
     <div class="caps">
       <div>
@@ -519,6 +537,7 @@ footer p { max-width: 52rem; }
     </div>
     <div class="shapes">
       <div class="shape"><h3>Just you</h3><p><b>One Docker command</b> or a Python install.</p><p>Reachable from your machine only. No sign-in, nothing to configure.</p></div>
+      <div class="shape"><h3>A server with an NVIDIA GPU</h3><p><b>The <a href="#get">:gpu image</a> with <code>--gpus all</code>.</b></p><p>Indexing, reranking and transcription run on the GPU, several times faster, and fall back to the CPU by themselves.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p></div>
       <div class="shape"><h3>A few people on a LAN</h3><p><b>Docker with a shared password.</b></p><p>Everyone who knows the password works on one shared corpus.</p></div>
       <div class="shape"><h3>A team over HTTPS</h3><p><b>Behind a TLS reverse proxy,</b> or on a Tailscale or WireGuard network.</p><p>The password, plus the proxy or private network as the only route in.</p></div>
       <div class="shape"><h3>Agents, lots of them</h3><p><b>The same image,</b> with a personal token for each agent.</p><p>Each token sees the collections it was given and nothing else.</p></div>
@@ -562,6 +581,24 @@ footer p { max-width: 52rem; }
       <li><b>Pick a suggested question.</b> With no model connected it runs as a Find search. Connect a model and the same questions get written, cited answers.</li>
       <li><b>Hand the records to your agent.</b> For Claude Code: <code>claude mcp add --transport http clio http://localhost:8473/mcp</code></li>
     </ol>
+    <div class="get" id="get">
+      <h3>Pick an image</h3>
+      <p>Every image is the same Clio, public at <code>ghcr.io/jordanboyce/clio</code> with no sign-in. Swap the tag at the end of the command above for the one you want.</p>
+      <table class="images">
+        <thead><tr><th scope="col">Tag</th><th scope="col">Download</th><th scope="col">What it is</th></tr></thead>
+        <tbody>
+          <tr><td><code>:slim</code></td><td>0.44 GB</td><td>Search, reranking, chat, the Library and every MCP tool. No OCR or transcription.</td></tr>
+          <tr><td><code>:latest</code></td><td>1.25 GB</td><td>Adds OCR for scanned PDFs and transcription of audio and video.</td></tr>
+          <tr class="gpu"><td><code>:gpu</code></td><td>5.5 GB</td><td><code>:latest</code> built for an NVIDIA GPU: indexing, reranking and transcription run on it. Without a GPU it runs on the CPU.</td></tr>
+          <tr><td><code>:bge-slim</code>, <code>:bge</code>, <code>:bge-gpu</code></td><td>about the same</td><td>The same three, built around <code>BAAI/bge-small-en-v1.5</code> instead of <code>all-MiniLM-L6-v2</code>.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/AIRGAP.md#changing-the-embedding-model">[AIRGAP]</a></td></tr>
+        </tbody>
+      </table>
+      <div class="cmd">
+        <div class="cmd-head"><span>On an NVIDIA GPU: add <code>--gpus all</code>. For the bge model, end with <code>:bge-gpu</code>.</span><button class="copy" type="button" id="copy-gpu" data-copy="cmd-text-gpu">Copy</button></div>
+        <pre id="cmd-text-gpu">docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:gpu</pre>
+      </div>
+      <p class="note">The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container Toolkit; Docker Desktop on Windows has it with WSL 2. With Apptainer, pull <code>docker://ghcr.io/jordanboyce/clio:gpu</code> and add <code>--nv</code> to <code>apptainer run</code>. Each release is also tagged by version (<code>:1.19.0</code>, <code>:1.19.0-gpu</code>, <code>:1.19.0-bge-gpu</code>); name one to stay on it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p>
+    </div>
     <p class="hero-links"><a href="https://github.com/jordanboyce/clio">github.com/jordanboyce/clio</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md">Deployment guide</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/ROADMAP.md">Roadmap</a></p>
   </div>
 </div>

@@ -134,8 +134,8 @@ volume, so the container can be replaced at any time without losing them.
 | `ghcr.io/jordanboyce/clio:gpu` | about 3× `:latest` | `:latest` with CUDA builds, so search, reranking and transcription run on an NVIDIA GPU. Run it with `--gpus all`; see [Running on a GPU](DEPLOYMENT.md#running-on-a-gpu) |
 | `ghcr.io/jordanboyce/clio:bge-gpu` | about the same | `:gpu` built around `BAAI/bge-small-en-v1.5`, as `:bge` is to `:latest` |
 
-Every release is also tagged by its version (`:1.15.0`, `:1.15.0-slim`,
-`:1.15.0-bge`, `:1.15.0-bge-slim`, `:1.15.0-gpu`, `:1.15.0-bge-gpu`); name one to stay on it. Read
+Every release is also tagged by its version (`:1.19.0`, `:1.19.0-slim`,
+`:1.19.0-bge`, `:1.19.0-bge-slim`, `:1.19.0-gpu`, `:1.19.0-bge-gpu`); name one to stay on it. Read
 [docs/AIRGAP.md](AIRGAP.md#changing-the-embedding-model) before moving an
 existing install to or from a `bge` image.
 

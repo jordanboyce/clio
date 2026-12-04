@@ -105,10 +105,11 @@ docker run -d --name clio --restart unless-stopped -p 127.0.0.1:8473:8473 -e BIN
 Your sources, indexes and settings live in the `clio-data` volume, so the
 container can be replaced at any time: to update, pull the image, remove the
 container and run the same line again. `:latest` (1.3 GB) adds OCR for scanned PDFs and audio transcription
-to everything in `:slim` (0.45 GB). On a server with an NVIDIA GPU, `:gpu` runs
-search, reranking and transcription on it, several times faster
+to everything in `:slim` (0.45 GB). On a server with an NVIDIA GPU, `:gpu` (or `:bge-gpu`, built around bge-small) runs
+search, reranking and transcription on it, several times faster: add `--gpus all`
+to the line above and end it with `:gpu`
 ([Running on a GPU](docs/DEPLOYMENT.md#running-on-a-gpu)). Each release is also
-tagged by version (`:1.15.0`, `:1.15.0-slim`).
+tagged by version (`:1.19.0`, `:1.19.0-slim`, `:1.19.0-gpu`).
 
 Prefer Python? `pip install -r requirements.txt -c constraints.txt && python main.py`
 (3.12 or newer). Building from source, the `bge` images, PaaS hosting and the offline
