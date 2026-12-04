@@ -47,7 +47,8 @@ def fetch_fastembed(model_name: str) -> str:
     if not model_id:
         return f"fastembed has no export of '{model_name}' (skipped; PyTorch backend serves it)"
     FASTEMBED_IMAGE_CACHE.mkdir(parents=True, exist_ok=True)
-    TextEmbedding(model_id, cache_dir=str(FASTEMBED_IMAGE_CACHE))
+    # Fetching only: the CPU, so a GPU build never reaches for a GPU here.
+    TextEmbedding(model_id, cache_dir=str(FASTEMBED_IMAGE_CACHE), providers=["CPUExecutionProvider"])
     return f"fastembed model '{model_id}' -> {FASTEMBED_IMAGE_CACHE}"
 
 

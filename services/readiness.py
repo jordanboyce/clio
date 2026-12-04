@@ -311,6 +311,54 @@ def _reranker_check() -> Dict[str, Any]:
                   "scripts/prefetch_offline_models.py on a connected machine and carry the cache across.")
 
 
+def _compute_check() -> Dict[str, Any]:
+    """Whether the models run on a GPU, and why not when one is here."""
+    from services import compute_device
+
+    report = compute_device.status()
+    title = "GPU"
+    whisper = report.get("transcription")
+    speech = (f" Recordings are transcribed on the {'GPU' if whisper['device'] == 'cuda' else 'CPU'} "
+              f"({whisper['compute_type']})." if whisper else "")
+    if report["setting"] == "cpu":
+        return _check("compute", "models", title, PASS,
+                      "COMPUTE_DEVICE=cpu: the search model, reranker and Whisper run on the CPU.")
+    unused = compute_device.gpu_unused_reason(report)
+    if unused:
+        return _check("compute", "models", title, WARN, unused + speech,
+                      "Run the :gpu image with the GPU passed in (docker run --gpus all, or "
+                      "docker-compose.gpu.yml), or on a native install replace onnxruntime with "
+                      "onnxruntime-gpu (requirements-gpu.txt).")
+    if report["planned"] != "cpu":
+        gpu = f" ({report['gpus'][0]})" if report["gpus"] else ""
+        loaded = [name for name in ("embedding", "reranker") if report.get(name)]
+        # Nothing loaded yet: CTranslate2, where it is installed, can say
+        # whether a CUDA GPU is reachable at all (nvidia-smi is absent from a
+        # container given no GPU, but also from some that have one).
+        unreachable = (not loaded and report["planned"] == "cuda" and not report["gpus"]
+                       and compute_device.cuda_devices() == 0)
+        if unreachable or (loaded and all(report[name] == "cpu" for name in loaded)):
+            return _check("compute", "models", title, WARN,
+                          f"This install can drive a GPU through {report['planned']}, but none is reachable, "
+                          f"so the models run on the CPU.{speech}",
+                          "Pass the GPU to the container (docker run --gpus all, docker-compose.gpu.yml, or "
+                          "apptainer run --nv), or set COMPUTE_DEVICE=cpu to say the CPU is intended.")
+        if not loaded:
+            return _check("compute", "models", title, PASS,
+                          f"The search model and reranker will load on the GPU{gpu} through "
+                          f"{report['planned']}; neither has loaded yet.{speech}")
+        on = ", ".join(f"{name} on {report[name]}" for name in loaded)
+        return _check("compute", "models", title, PASS,
+                      f"Models use the GPU{gpu} through {report['planned']} ({on}).{speech}")
+    if report["setting"] in ("cuda", "directml"):
+        return _check("compute", "models", title, WARN,
+                      f"COMPUTE_DEVICE={report['setting']}, but {report['onnxruntime'] or 'onnxruntime'} cannot "
+                      f"use it, so the search model and reranker run on the CPU.{speech}",
+                      "Install the matching onnxruntime build (requirements-gpu.txt), or use the :gpu image.")
+    return _check("compute", "models", title, PASS,
+                  f"No GPU this install can use; the search model and reranker run on the CPU.{speech}")
+
+
 def _audio_check() -> Dict[str, Any]:
     from importlib.util import find_spec
 
@@ -530,6 +578,7 @@ def run_checks(probe: bool = False) -> Dict[str, Any]:
         ("proxy_address", _proxy_address_check),
         ("embedding", lambda: [_embedding_check()]),
         ("reranker", lambda: [_reranker_check()]),
+        ("compute", lambda: [_compute_check()]),
         ("capabilities", _capability_checks),
         ("ai", lambda: [_ai_check(probe)]),
         ("storage", _storage_checks),

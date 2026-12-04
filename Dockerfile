@@ -8,7 +8,8 @@
 # build-time choices are which optional model weights to include
 # (OFFLINE_BUNDLE, WITH_DOCLING, BAKE_EMBEDDING), because those are downloads,
 # not config — and SLIM, which drops the optional ML runtimes for a lean
-# image that still indexes, searches, reranks, chats and serves MCP.
+# image that still indexes, searches, reranks, chats and serves MCP, and GPU,
+# which swaps them for their CUDA builds so the models run on an NVIDIA GPU.
 
 # ── Stage 1: build the Vue frontend ──
 # (debian-based node image: the pinned rollup/esbuild natives are glibc builds)
@@ -100,22 +101,54 @@ ENV PATH="/opt/venv/bin:$PATH"
 # personal-data detection (names, addresses, ids). Without it the built-in
 # regex set still finds emails, phones, cards, IBANs, SSNs and IPs:
 #   docker compose build --build-arg WITH_PII=1
+#
+# GPU=1 builds the :gpu image: the full image with CUDA 12 builds of the three
+# runtimes Clio's own models use, so the search model, the reranker and
+# Whisper run on an NVIDIA GPU when the container is given one (docker run
+# --gpus all, docker-compose.gpu.yml, apptainer --nv). Without a GPU it runs
+# on the CPU like the full image. About 10 GB unpacked against the full
+# image's 3 GB: the CUDA and cuDNN libraries are most of it.
+#   onnxruntime-gpu  (search model, reranker) from onnxruntime's CUDA 12 feed:
+#                    PyPI's onnxruntime-gpu moved to CUDA 13, which needs a
+#                    2025 driver (580+) and drops GPUs older than 2018
+#   torch            the CUDA 12 build (TORCH_CUDA), for sentence-transformers
+#                    models and Docling; its nvidia-* packages bring the CUDA
+#                    and cuDNN libraries the other two load as well
+#   ctranslate2      (Whisper) the PyPI wheel is already built for CUDA 12
+# The driver comes from the host; the image needs no CUDA base image.
+#   docker compose build --build-arg GPU=1
 ARG WITH_DOCLING=0
 ARG WITH_PII=0
 ARG SLIM=0
+ARG GPU=0
+# cu128 has kernels for Turing (2018, sm_75) to Blackwell; cu126 instead for
+# a V100 or a Pascal card (GTX 10xx, P100). That only decides where
+# sentence-transformers models and Docling run: onnxruntime and Whisper use
+# those older GPUs either way.
+ARG TORCH_CUDA=cu128
+ARG ORT_GPU_VERSION=1.29.0
+ARG ORT_CUDA12_INDEX=https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/
 # constraints.txt holds the exact version of every package the default image
 # installs (scripts/update_constraints.sh), so a rebuild gets what was tested.
 # The opt-in Docling and Presidio extras are not in it and resolve freely.
 COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt constraints.txt ./
 RUN pip install --no-cache-dir --upgrade pip \
+    && if [ "$GPU" = "1" ] && [ "$SLIM" = "1" ]; then \
+         echo "ERROR: GPU=1 builds the full image; drop SLIM=1." >&2; exit 1; \
+       fi \
     && if [ "$SLIM" = "1" ]; then \
          pip install --no-cache-dir -r requirements.txt -c constraints.txt; \
+       elif [ "$GPU" = "1" ]; then \
+         pip install --no-cache-dir "torch==2.11.0" --index-url "https://download.pytorch.org/whl/${TORCH_CUDA}" \
+         && pip install --no-cache-dir -r requirements.txt -r requirements-torch.txt -r requirements-ocr.txt -r requirements-audio.txt -c constraints.txt \
+         && pip uninstall -y onnxruntime \
+         && pip install --no-cache-dir --no-deps "onnxruntime-gpu==${ORT_GPU_VERSION}" --index-url "${ORT_CUDA12_INDEX}"; \
        else \
          pip install --no-cache-dir "torch==2.11.0" --index-url https://download.pytorch.org/whl/cpu \
          && pip install --no-cache-dir -r requirements.txt -r requirements-torch.txt -r requirements-ocr.txt -r requirements-audio.txt -c constraints.txt; \
        fi \
     && if [ "$WITH_DOCLING" = "1" ] && [ "$SLIM" != "1" ]; then \
-         pip install --no-cache-dir torchvision --index-url https://download.pytorch.org/whl/cpu \
+         pip install --no-cache-dir torchvision --index-url "https://download.pytorch.org/whl/$([ "$GPU" = "1" ] && echo "$TORCH_CUDA" || echo cpu)" \
          && pip install --no-cache-dir -r requirements-docling.txt; \
        fi \
     && if [ "$WITH_PII" = "1" ]; then \
@@ -193,6 +226,21 @@ RUN if [ "$SLIM" = "1" ]; then \
     fi \
     && if [ "$WITH_DOCLING" = "1" ] && [ "$SLIM" != "1" ]; then python -c "import cv2; print('docling deps ok')"; fi
 
+# GPU=1: put the CUDA and cuDNN libraries the nvidia-* pip packages installed
+# on the system library path. onnxruntime-gpu and CTranslate2 find cuBLAS and
+# cuDNN by name, and nothing else points them into site-packages. Then fail the
+# build if onnxruntime's CUDA provider still lacks a library: only libcuda.so.1
+# may be missing, because the driver brings it at run time.
+ARG GPU=0
+RUN if [ "$GPU" = "1" ]; then \
+      find /opt/venv/lib/python3*/site-packages/nvidia -mindepth 2 -maxdepth 2 -type d -name lib > /etc/ld.so.conf.d/clio-cuda.conf \
+      && ldconfig \
+      && cuda_ep="$(python -c "import onnxruntime, os; print(os.path.join(os.path.dirname(onnxruntime.__file__), 'capi', 'libonnxruntime_providers_cuda.so'))")" \
+      && missing="$(ldd "$cuda_ep" | grep 'not found' | grep -v 'libcuda.so.1' || true)" \
+      && if [ -n "$missing" ]; then echo "ERROR: onnxruntime's CUDA provider cannot load: $missing" >&2; exit 1; fi \
+      && python -c "import onnxruntime as o; p = o.get_available_providers(); assert 'CUDAExecutionProvider' in p, p; import ctranslate2, torch; print('gpu runtimes ok: onnxruntime', o.__version__, '| torch', torch.__version__, torch.version.cuda, torch._C._cuda_getArchFlags(), '| ctranslate2', ctranslate2.__version__)"; \
+    fi
+
 # Bake the embedding model into the image. Cold starts stay fast on platforms
 # with ephemeral filesystems (Railway, Render, Fly), and the container never
 # needs HuggingFace reachable at runtime.
@@ -241,7 +289,7 @@ ENV HF_HOME=/opt/hf-cache
 RUN strict_embedding=0; \
     if [ "$EMBEDDING_MODEL" != "all-MiniLM-L6-v2" ] || [ "$OFFLINE_BUNDLE" = "1" ]; then strict_embedding=1; fi; \
     if [ "$BAKE_EMBEDDING" = "1" ]; then \
-      ( python -c "from fastembed import TextEmbedding; m='${EMBEDDING_MODEL}'; TextEmbedding(m if '/' in m else 'sentence-transformers/' + m, cache_dir='/opt/clio/models/fastembed')" \
+      ( python -c "from fastembed import TextEmbedding; m='${EMBEDDING_MODEL}'; TextEmbedding(m if '/' in m else 'sentence-transformers/' + m, cache_dir='/opt/clio/models/fastembed', providers=['CPUExecutionProvider'])" \
         && ( [ "$SLIM" = "1" ] || python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" ) ) \
       || if [ "$strict_embedding" = "1" ]; then \
            echo "ERROR: could not bake the embedding model '${EMBEDDING_MODEL}' this build asked for (huggingface.co unreachable, or a model id fastembed does not know?). Stopping rather than producing an image without its model." >&2; \
@@ -249,7 +297,7 @@ RUN strict_embedding=0; \
          else \
            echo "WARNING: could not bake the embedding model '${EMBEDDING_MODEL}' (huggingface.co unreachable from this build?). The image still works: the app downloads it at first start, or pick Ollama / a hosted provider. See docs/AIRGAP.md to pre-seed."; \
          fi; \
-      ( python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder('${RERANKER_FASTEMBED_MODEL}', cache_dir='/opt/clio/models/fastembed')" \
+      ( python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder('${RERANKER_FASTEMBED_MODEL}', cache_dir='/opt/clio/models/fastembed', providers=['CPUExecutionProvider'])" \
         && ( [ "$SLIM" = "1" ] || python -c "from sentence_transformers import CrossEncoder; CrossEncoder('${RERANKER_MODEL}')" ) ) \
       || echo "WARNING: could not bake the reranker '${RERANKER_MODEL}'. Search still works, in retrieval order; the app fetches the reranker at first start when it can. See docs/AIRGAP.md to pre-seed."; \
       [ "$SLIM" = "1" ] || python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL}', device='cpu', compute_type='int8')" \

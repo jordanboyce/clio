@@ -40,6 +40,9 @@ services:
         # PDFs or audio transcription; indexing, search, the reranker, chat
         # and MCP all stay. SLIM=1 docker compose build
         SLIM: "${SLIM:-0}"
+        # CUDA builds of the model runtimes, for an NVIDIA GPU. Use it through
+        # docker-compose.gpu.yml, which also gives the container the GPU.
+        GPU: "${GPU:-0}"
     container_name: clio
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:8473:8473"

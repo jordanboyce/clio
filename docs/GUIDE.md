@@ -131,9 +131,10 @@ volume, so the container can be replaced at any time without losing them.
 | `ghcr.io/jordanboyce/clio:latest` | 1.3 GB / 4.4 GB | Everything, including OCR for scanned PDFs and audio transcription |
 | `ghcr.io/jordanboyce/clio:slim` | 0.45 GB / 1.5 GB | No PyTorch, OCR or transcription; search, reranking, chat, the Library and every MCP tool |
 | `ghcr.io/jordanboyce/clio:bge`, `:bge-slim` | about the same | The same two, built around `BAAI/bge-small-en-v1.5` instead of `all-MiniLM-L6-v2` |
+| `ghcr.io/jordanboyce/clio:gpu` | about 3× `:latest` | `:latest` with CUDA builds, so search, reranking and transcription run on an NVIDIA GPU. Run it with `--gpus all`; see [Running on a GPU](DEPLOYMENT.md#running-on-a-gpu) |
 
 Every release is also tagged by its version (`:1.15.0`, `:1.15.0-slim`,
-`:1.15.0-bge`, `:1.15.0-bge-slim`); name one to stay on it. Read
+`:1.15.0-bge`, `:1.15.0-bge-slim`, `:1.15.0-gpu`); name one to stay on it. Read
 [docs/AIRGAP.md](AIRGAP.md#changing-the-embedding-model) before moving an
 existing install to or from a `bge` image.
 
@@ -787,7 +788,9 @@ versioned fixture corpus.
 Every document chunk and every search query is turned into a vector by an
 embedding model. By default that model runs inside the app on the server's
 CPU through a small ONNX runtime — free and private, and light enough for a
-laptop. First-run setup asks where the index should run and shows the
+laptop. On a server with an NVIDIA GPU, the `:gpu` image runs it (and the
+reranker and Whisper) on the GPU, several times faster; see
+[Running on a GPU](DEPLOYMENT.md#running-on-a-gpu). First-run setup asks where the index should run and shows the
 download as it happens; **Settings → Indexing → Embedding** changes it later
 (changing the model re-embeds the collection). Good local choices:
 

@@ -6,6 +6,7 @@
 docker-compose.onprem.yml
 docker-compose.hardened.yml
 docker-compose.proxy.yml
+docker-compose.gpu.yml
 docker/nginx/clio.conf.template
 .env.onprem.example
 

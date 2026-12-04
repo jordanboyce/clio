@@ -6,6 +6,7 @@
 #   ./scripts/package_image.sh --offline-bundle      # + reranker/Whisper/OCR models
 #   ./scripts/package_image.sh --no-bake-embedding   # skip the built-in embedding model
 #   ./scripts/package_image.sh --slim                # 1.5 GB: no PyTorch, OCR or audio
+#   ./scripts/package_image.sh --gpu --tag 1.4.0-gpu # CUDA builds, for an NVIDIA GPU (10 GB)
 #   ./scripts/package_image.sh --with-proxy-image    # + nginx, for a host with no registry
 #   ./scripts/package_image.sh --tag 1.4.0 --out /media/transfer
 #   ./scripts/package_image.sh --embedding-model BAAI/bge-small-en-v1.5 --tag 1.4.0-bge
@@ -36,6 +37,7 @@ EMBEDDING_MODEL="all-MiniLM-L6-v2"
 WHISPER_MODEL="base"
 PLATFORM=""
 SLIM=0
+GPU=0
 WITH_PROXY_IMAGE=0
 # Keep in step with the default in docker-compose.proxy.yml.
 PROXY_IMAGE="nginx:1.29-alpine"
@@ -57,6 +59,7 @@ while [ $# -gt 0 ]; do
         # is set at run time. With --offline-bundle the prefetch fetches it too.
         --embedding-model) EMBEDDING_MODEL="$2"; shift 2 ;;
         --slim) SLIM=1; shift ;;
+        --gpu) GPU=1; shift ;;
         --with-proxy-image) WITH_PROXY_IMAGE=1; shift ;;
         --whisper-model) WHISPER_MODEL="$2"; shift 2 ;;
         # Build for the target's architecture when it differs from this
@@ -75,13 +78,14 @@ if [ -z "$EMBEDDING_MODEL" ]; then
     exit 1
 fi
 
-echo "==> Building ${IMAGE} (slim=${SLIM}, offline_bundle=${OFFLINE_BUNDLE}, docling=${WITH_DOCLING}, bake_embedding=${BAKE_EMBEDDING}, embedding_model=${EMBEDDING_MODEL})"
+echo "==> Building ${IMAGE} (slim=${SLIM}, gpu=${GPU}, offline_bundle=${OFFLINE_BUNDLE}, docling=${WITH_DOCLING}, bake_embedding=${BAKE_EMBEDDING}, embedding_model=${EMBEDDING_MODEL})"
 build_args=(
     --build-arg "OFFLINE_BUNDLE=${OFFLINE_BUNDLE}"
     --build-arg "WITH_DOCLING=${WITH_DOCLING}"
     --build-arg "BAKE_EMBEDDING=${BAKE_EMBEDDING}"
     --build-arg "EMBEDDING_MODEL=${EMBEDDING_MODEL}"
     --build-arg "SLIM=${SLIM}"
+    --build-arg "GPU=${GPU}"
     --build-arg "WHISPER_MODEL=${WHISPER_MODEL}"
     --build-arg "APP_VERSION=${TAG}"
     --build-arg "VCS_REF=${VCS_REF}"
@@ -130,7 +134,7 @@ mkdir -p "${OUT}/certs/tls" "${OUT}/certs/ca"
 cat > "${OUT}/README.txt" <<EOF
 Clio ${TAG} — offline install bundle
 built $(date -u +%Y-%m-%dT%H:%M:%SZ) from ${VCS_REF}
-slim: ${SLIM}   offline model bundle: ${OFFLINE_BUNDLE}   docling OCR: ${WITH_DOCLING}   bake embedding: ${BAKE_EMBEDDING}
+slim: ${SLIM}   gpu: ${GPU}   offline model bundle: ${OFFLINE_BUNDLE}   docling OCR: ${WITH_DOCLING}   bake embedding: ${BAKE_EMBEDDING}
 embedding model: ${EMBEDDING_MODEL}
 proxy image included: ${WITH_PROXY_IMAGE}
 

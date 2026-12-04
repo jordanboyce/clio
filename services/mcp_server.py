@@ -818,6 +818,12 @@ def health_check() -> dict[str, Any]:
         reranker_info = _reranker.status()
     except Exception as e:  # noqa: BLE001 - health must answer
         reranker_info = {"active": False, "reason": f"status unavailable: {e}"}
+    from services import compute_device
+
+    try:
+        compute_info = compute_device.status()
+    except Exception as e:  # noqa: BLE001 - health must answer
+        compute_info = {"reason": f"status unavailable: {e}"}
 
     return _tool_response({
         "status": "ok",
@@ -826,6 +832,7 @@ def health_check() -> dict[str, Any]:
         "origin": _provenance.origin(),
         "embedding": embedding_info,
         "reranker": reranker_info,
+        "compute": compute_info,
         "mcp": {
             "mode": settings.mcp_mode,
             "top_k": settings.mcp_top_k,

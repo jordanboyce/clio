@@ -30,6 +30,8 @@ router = APIRouter()
 def _health_embedding() -> dict:
     """The cheap embedding readiness block: the cache probe plus whatever the
     warm-up singleton already knows (no model load, no network)."""
+    from services import compute_device
+
     info = embedding_availability()
     st = embedding_status.status()
     info.update({
@@ -37,6 +39,9 @@ def _health_embedding() -> dict:
         "backend": st["backend"],
         "progress": st["progress"],
         "error": st["error"],
+        # cuda, directml or cpu once a local model has loaded; None before,
+        # and for a provider that embeds elsewhere.
+        "device": compute_device.in_use().get("embedding") if info.get("provider") == "local" else None,
     })
     return info
 

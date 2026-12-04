@@ -1,0 +1,39 @@
+# Optional: run Clio's own models on an NVIDIA GPU in a native install
+# (Docker: use the :gpu image instead; docs/DEPLOYMENT.md, "Running on a GPU").
+#
+# requirements.txt installs onnxruntime, the CPU build. The GPU build is the
+# same Python module under another name, so the CPU build has to go first:
+#
+#   pip uninstall -y onnxruntime
+#   pip install -r requirements-gpu.txt --extra-index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/
+#
+# Installing requirements.txt again brings the CPU build back (fastembed
+# names it as a dependency); uninstall it again afterwards.
+#
+# The extra index is onnxruntime's own CUDA 12 build. PyPI's onnxruntime-gpu
+# is built for CUDA 13, which needs a 2025 driver (580+) and no longer runs on
+# GPUs from before 2018. CUDA 12 runs on driver 525 or newer.
+#
+# The CUDA and cuDNN libraries come as pip packages below, so no CUDA toolkit
+# is needed; Clio loads them for onnxruntime and for Whisper (faster-whisper).
+#
+# PyTorch, for sentence-transformers models (requirements-torch.txt), has its
+# own CUDA builds:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# (cu128: Turing, 2018, and newer; cu126 for a V100 or a GTX 10xx.)
+#
+# Any DirectX 12 GPU on Windows (NVIDIA, AMD or Intel), for the search model
+# and the reranker only, instead of all of the above:
+#   pip uninstall -y onnxruntime
+#   pip install onnxruntime-directml
+#
+# Then start Clio as usual: COMPUTE_DEVICE=auto (the default) finds the GPU,
+# and `python scripts/gpu_check.py` shows where each model runs.
+
+onnxruntime-gpu==1.29.0
+nvidia-cuda-runtime-cu12>=12,<13
+nvidia-cuda-nvrtc-cu12>=12,<13
+nvidia-cublas-cu12>=12,<13
+nvidia-cufft-cu12>=11,<12
+nvidia-curand-cu12>=10,<11
+nvidia-cudnn-cu12>=9,<10

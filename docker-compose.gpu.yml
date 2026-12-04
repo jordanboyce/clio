@@ -1,0 +1,43 @@
+# Clio on an NVIDIA GPU: the search model, the reranker and Whisper run on
+# the GPU instead of the CPU. Layered over docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# or, without building, with the published image:
+#
+#   CLIO_IMAGE=ghcr.io/jordanboyce/clio:gpu docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# On premises, over docker-compose.onprem.yml, with the image carried in
+# (scripts/package_image.sh --gpu) named by CLIO_IMAGE in .env:
+#
+#   docker compose -f docker-compose.onprem.yml -f docker-compose.gpu.yml up -d
+#
+# The host needs the NVIDIA driver (525 or newer) and the NVIDIA Container
+# Toolkit; Docker Desktop on Windows has GPU support built in with the WSL 2
+# backend. Check it works before starting Clio:
+#
+#   docker run --rm --gpus all ubuntu nvidia-smi
+#
+# Then Settings, Readiness (or GET /api/system/readiness) says whether the
+# models loaded on the GPU, and why not when they did not. COMPUTE_DEVICE=cpu
+# in .env keeps them on the CPU in this image too.
+#
+# The chat model is separate: Ollama on the host uses the GPU by itself.
+# On a host with one GPU both share its memory; Clio's models take well
+# under 1 GB of it.
+
+services:
+  clio:
+    image: ${CLIO_IMAGE:-clio:local-gpu}
+    build:
+      args:
+        GPU: "1"
+        SLIM: "0"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              # Every GPU; "device_ids: ['1']" in place of count for one of several.
+              count: all
+              capabilities: [gpu]

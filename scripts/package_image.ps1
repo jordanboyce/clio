@@ -8,6 +8,7 @@
     .\scripts\package_image.ps1
     .\scripts\package_image.ps1 -OfflineBundle -Tag 1.4.0 -Out D:\transfer
     .\scripts\package_image.ps1 -Slim -WithProxyImage -Tag 1.4.0 -Out D:\transfer
+    .\scripts\package_image.ps1 -Gpu -Tag 1.4.0-gpu
     .\scripts\package_image.ps1 -EmbeddingModel BAAI/bge-small-en-v1.5 -OfflineBundle -Tag 1.4.0-bge
     (--embedding-model works too, spelled as in package_image.sh)
 #>
@@ -19,6 +20,8 @@ param(
     [switch]$WithDocling,
     # 1.5 GB: no PyTorch, OCR or audio.
     [switch]$Slim,
+    # CUDA builds of the model runtimes, for an NVIDIA GPU (10 GB).
+    [switch]$Gpu,
     # Also carry nginx, for a host with no registry.
     [switch]$WithProxyImage,
     [string]$WhisperModel = "base",
@@ -41,19 +44,21 @@ try { $vcsRef = (git rev-parse --short HEAD).Trim() } catch { }
 $offline = "0"; if ($OfflineBundle) { $offline = "1" }
 $docling = "0"; if ($WithDocling) { $docling = "1" }
 $slimArg = "0"; if ($Slim) { $slimArg = "1" }
+$gpuArg = "0"; if ($Gpu) { $gpuArg = "1" }
 $proxyIncluded = "0"; if ($WithProxyImage) { $proxyIncluded = "1" }
 # Keep in step with the default in docker-compose.proxy.yml.
 $proxyImage = "nginx:1.29-alpine"
 
 if (-not $EmbeddingModel.Trim()) { throw "-EmbeddingModel needs a model id" }
 
-Write-Host "==> Building $image (slim=$slimArg, offline_bundle=$offline, docling=$docling, embedding_model=$EmbeddingModel)"
+Write-Host "==> Building $image (slim=$slimArg, gpu=$gpuArg, offline_bundle=$offline, docling=$docling, embedding_model=$EmbeddingModel)"
 $buildArgs = @(
     "build",
     "--build-arg", "OFFLINE_BUNDLE=$offline",
     "--build-arg", "WITH_DOCLING=$docling",
     "--build-arg", "EMBEDDING_MODEL=$EmbeddingModel",
     "--build-arg", "SLIM=$slimArg",
+    "--build-arg", "GPU=$gpuArg",
     "--build-arg", "WHISPER_MODEL=$WhisperModel",
     "--build-arg", "APP_VERSION=$Tag",
     "--build-arg", "VCS_REF=$vcsRef"
@@ -121,7 +126,7 @@ $built = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 @"
 Clio $Tag - offline install bundle
 built $built from $vcsRef
-slim: $slimArg   offline model bundle: $offline   docling OCR: $docling
+slim: $slimArg   gpu: $gpuArg   offline model bundle: $offline   docling OCR: $docling
 embedding model: $EmbeddingModel
 proxy image included: $proxyIncluded
 

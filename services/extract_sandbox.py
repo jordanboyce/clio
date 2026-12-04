@@ -309,6 +309,13 @@ def _helper_main(argv: List[str]) -> None:
         except Exception:  # noqa: BLE001 - an optional engine that is absent or broken
             pass
     extractor = DocumentExtractor(enable_ocr=False)
+    from services.compute_device import helper_needs_gpu_room, open_gpu_context
+
+    if limit_mb > 0 and helper_needs_gpu_room(kind):
+        # A CUDA context reserves address space it never touches (on native
+        # Linux, far more than the cap), so it is opened before the cap and
+        # counts as the helper's baseline; the cap still bounds the file.
+        open_gpu_context(kind)
     cap = _cap_memory(limit_mb)
 
     def answer(message: dict) -> None:
@@ -361,7 +368,13 @@ def _error_name(e: BaseException) -> str:
 
 class _Helper:
     def __init__(self, memory_limit_mb: int, kind: str = "parse"):
-        extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        extra: Dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        from services.compute_device import setting as compute_setting
+
+        if compute_setting() == "cpu":
+            # COMPUTE_DEVICE=cpu holds for engines that choose their own device
+            # (Docling picks CUDA when PyTorch sees it): no GPU is visible here.
+            extra["env"] = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "services.extract_sandbox", str(memory_limit_mb), kind],
             cwd=str(_REPO_ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, **extra,

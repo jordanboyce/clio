@@ -88,12 +88,16 @@ class AudioTranscriber:
     def __init__(
         self,
         model_size: str = "base",
-        device: str = "cpu",
-        compute_type: str = "int8",
+        device: str = "auto",
+        compute_type: str = "auto",
     ):
+        from services.compute_device import whisper_plan
+
         self.model_size = model_size
-        self.device = device
-        self.compute_type = compute_type
+        # As asked (get_transcriber matches on these), then as resolved: "auto"
+        # becomes cuda on a GPU CTranslate2 can use, else cpu.
+        self.requested = (device, compute_type)
+        self.device, self.compute_type = whisper_plan(device, compute_type)
         self._model = None
         self._load_lock = threading.Lock()
         self._load_error: Optional[TranscriptionModelUnavailable] = None
@@ -119,6 +123,10 @@ class AudioTranscriber:
                 f"Loading Whisper model '{self.model_size}' "
                 f"(device={self.device}, compute_type={self.compute_type})"
             )
+            if self.device == "cuda":
+                from services.compute_device import prepare_cuda_libraries
+
+                prepare_cuda_libraries()
             self._model = self._load_model(WhisperModel)
             self._load_error = None
             logger.info("Whisper model loaded")
@@ -164,6 +172,24 @@ class AudioTranscriber:
             language: Optional language hint (e.g. "en"). None = auto-detect.
             vad_filter: Drop silent gaps via voice-activity detection.
         """
+        try:
+            return self._transcribe(audio_path, language, vad_filter)
+        except RuntimeError as e:
+            from services.compute_device import looks_like_gpu_failure
+
+            if self.device != "cuda" or not looks_like_gpu_failure(e):
+                raise
+            # CTranslate2 opens cuBLAS and cuDNN at the first run, not the load,
+            # so a GPU whose libraries are missing (or whose memory is taken)
+            # fails here. The CPU is slower, not wrong: this recording and the
+            # rest go there.
+            logger.warning(f"Whisper could not run on the GPU, so recordings are transcribed on the CPU: {e}")
+            with self._load_lock:
+                self.device, self.compute_type = "cpu", "int8"
+                self._model = None
+            return self._transcribe(audio_path, language, vad_filter)
+
+    def _transcribe(self, audio_path: Path, language: Optional[str], vad_filter: bool) -> TranscriptionResult:
         self._ensure_loaded()
 
         logger.info(f"Transcribing audio: {audio_path.name}")
@@ -244,8 +270,8 @@ _instance_lock = threading.Lock()
 
 def get_transcriber(
     model_size: str = "base",
-    device: str = "cpu",
-    compute_type: str = "int8",
+    device: str = "auto",
+    compute_type: str = "auto",
 ) -> AudioTranscriber:
     """Return the process-wide AudioTranscriber for this model.
 
@@ -255,8 +281,8 @@ def get_transcriber(
     global _transcriber_instance
 
     def _matches(instance: Optional[AudioTranscriber]) -> bool:
-        return instance is not None and (instance.model_size, instance.device, instance.compute_type) == (
-            model_size, device, compute_type)
+        return instance is not None and (instance.model_size, instance.requested) == (
+            model_size, (device, compute_type))
 
     if _matches(_transcriber_instance):
         return _transcriber_instance

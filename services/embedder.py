@@ -505,7 +505,10 @@ class FastEmbedService:
                 # operator sees why and retries from the UI), not block a
                 # health check for forty.
                 _fastembed_prefetch(fe_id, self.cache_dir)
-            self.model = TextEmbedding(fe_id, cache_dir=str(self.cache_dir))
+            self.model = _open_onnx(
+                lambda providers: TextEmbedding(fe_id, cache_dir=str(self.cache_dir), providers=providers),
+                "embedding",
+            )
         except Exception as e:
             if cached:
                 raise
@@ -525,6 +528,10 @@ class FastEmbedService:
                 f"hosted provider instead."
             ) from e
 
+        from services.compute_device import session_device
+
+        # cuda, directml or cpu: what the session really runs on.
+        self.device = session_device(self.model)
         desc = _fastembed_catalog().get(fe_id) or {}
         dim = desc.get("dim")
         if not dim:
@@ -545,7 +552,7 @@ class FastEmbedService:
         if self._native_prefixes:
             self._query_prompt = self._document_prompt = None
         logger.info(
-            f"fastembed model loaded: {fe_id} dim={self.embedding_dim} "
+            f"fastembed model loaded: {fe_id} dim={self.embedding_dim} on {self.device} "
             f"(query_prefix={self._query_prompt!r}, document_prefix={self._document_prompt!r})"
         )
 
@@ -579,6 +586,29 @@ class FastEmbedService:
         text = f"{self._query_prompt}{query}" if self._query_prompt else query
         with self._encode_lock:
             return self._vectors(self.model.query_embed([text]))[0]
+
+
+def _open_onnx(build: Callable[[list], object], component: str):
+    """Load a fastembed model on the device COMPUTE_DEVICE picks, and record
+    where it really landed.
+
+    onnxruntime itself moves a CUDA session to the CPU when the CUDA
+    libraries will not load; an execution provider that raises instead
+    (DirectML on a driver that refuses it) is retried here on the CPU, so a
+    GPU problem costs speed and a warning, never the search model.
+    """
+    from services import compute_device
+
+    providers = compute_device.onnx_providers()
+    try:
+        model = build(providers)
+    except Exception as e:
+        if not compute_device.uses_gpu(providers):
+            raise
+        logger.warning(f"The {component} model could not load on the GPU, so it runs on the CPU: {e}")
+        model = build(compute_device.cpu_providers())
+    compute_device.note(component, compute_device.session_device(model))
+    return model
 
 
 def _fastembed_prefetch(fe_id: str, cache_dir: Path, retries: int = 1) -> None:
@@ -728,9 +758,14 @@ class EmbeddingService:
         # Prefer the local cache first: SentenceTransformer otherwise issues a HEAD
         # request to huggingface.co on every startup to check for updates, which
         # adds 10+ seconds of retry noise on flaky or offline networks.
+        from services import compute_device
+
+        # None lets sentence-transformers choose (CUDA, then Apple's MPS,
+        # then the CPU); COMPUTE_DEVICE=cpu or cuda pins it.
+        device = compute_device.torch_device()
         try:
             self.model = SentenceTransformer(
-                model_name, trust_remote_code=trust, local_files_only=True
+                model_name, trust_remote_code=trust, local_files_only=True, device=device
             )
             logger.info(f"Loaded '{model_name}' from local cache (offline).")
         except Exception:
@@ -748,7 +783,7 @@ class EmbeddingService:
                 )
             logger.info(f"Model '{model_name}' not in cache; downloading from HuggingFace…")
             try:
-                self.model = SentenceTransformer(model_name, trust_remote_code=trust)
+                self.model = SentenceTransformer(model_name, trust_remote_code=trust, device=device)
             except Exception as e:
                 error_msg = str(e).lower()
                 if not trust and "trust_remote_code" in error_msg:
@@ -771,6 +806,8 @@ class EmbeddingService:
         # sentence-transformers 6 renamed get_sentence_embedding_dimension.
         dimension = getattr(self.model, "get_embedding_dimension", None) or self.model.get_sentence_embedding_dimension
         self.embedding_dim = dimension()
+        self.device = compute_device.torch_model_device(self.model)
+        compute_device.note("embedding", self.device)
         # encode() is reached from background indexing threads and live search
         # requests at once; PyTorch inference isn't guaranteed re-entrant on a
         # shared model, so serialize per batch (bounded wait for queries).
@@ -781,7 +818,7 @@ class EmbeddingService:
         self._document_prompt: Optional[str] = None
         self._configure_prompting()
 
-        logger.info(f"Model loaded. Embedding dimension: {self.embedding_dim}")
+        logger.info(f"Model loaded. Embedding dimension: {self.embedding_dim}, device: {self.device}")
 
     def _configure_prompting(self):
         """Configure model-specific query/document prompting for retrieval.

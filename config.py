@@ -296,6 +296,18 @@ class Settings(BaseSettings):
     # Both backends run the same weights, so switching never forces a
     # re-index (see services/embedder.py: embedding_signature).
     local_embedding_backend: Literal["auto", "fastembed", "sentence-transformers"] = "auto"
+    # Where Clio's own models run: the local embedding model, the reranker
+    # and Whisper (services/compute_device.py). The chat model is not one of
+    # them; Ollama or its endpoint picks its own hardware.
+    #   auto      a GPU when the installed runtime can drive one, else the CPU
+    #   cpu       never a GPU
+    #   cuda      an NVIDIA GPU (the :gpu image, or onnxruntime-gpu)
+    #   directml  any DirectX 12 GPU on Windows (onnxruntime-directml);
+    #             Whisper stays on the CPU
+    # A GPU that cannot be used falls back to the CPU and the readiness
+    # report says why. The default image has no GPU code: use the :gpu image.
+    # GPU or CPU, the vectors are the same, so changing it never re-indexes.
+    compute_device: Literal["auto", "cpu", "cuda", "directml"] = "auto"
     # Model for every non-local provider; empty = the provider's default.
     # OLLAMA_EMBEDDING_MODEL is the pre-2026-09 name and still works.
     remote_embedding_model: str = Field(
@@ -1160,8 +1172,12 @@ class Settings(BaseSettings):
     # does not want audio or video indexed at all.
     enable_transcription: bool = True
     whisper_model: str = "base"
-    whisper_device: str = "cpu"          # "cpu" or "cuda"
-    whisper_compute_type: str = "int8"   # "int8" (fast, CPU) | "float16" (GPU) | "float32"
+    # auto: an NVIDIA GPU when CTranslate2 sees one and COMPUTE_DEVICE allows
+    # it, else the CPU. cpu or cuda to choose. With auto, the compute type is
+    # int8 on the CPU and the best the GPU can do there (float16 on a GPU
+    # from 2017 on, int8 on older ones).
+    whisper_device: str = "auto"         # "auto" | "cpu" | "cuda"
+    whisper_compute_type: str = "auto"   # "auto" | "int8" | "float16" | "int8_float16" | "float32"
     whisper_language: str = ""           # "" = auto-detect, else ISO code like "en"
 
     # What a video recording shows on screen (slides, a shared window) read as

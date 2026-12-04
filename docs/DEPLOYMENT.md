@@ -239,7 +239,8 @@ ssh -J <login-node> -L 8473:127.0.0.1:8473 <compute-node>
   scratch before pulling.
 
 Use `:latest` instead of `:slim` for OCR of scanned PDFs and audio
-transcription. Both images run on CPU.
+transcription. Both run on the CPU. On a GPU node, pull `:gpu` and add `--nv`
+to `apptainer run`; see [Running on a GPU](#running-on-a-gpu).
 
 ## MCP clients
 
@@ -992,6 +993,87 @@ The ones that tell you a deployment is reaching its limit:
 
 Numbers belong to one process and reset when it restarts, which is what
 Prometheus counters expect.
+
+## Running on a GPU
+
+Three models run inside Clio: the embedding model (every source indexed,
+every search), the reranker (every search) and Whisper (recordings). On an
+NVIDIA GPU they run several times faster. Measured on a laptop GTX 1060
+(Max-Q) against its own six-core i7, with the default models:
+
+| | CPU | GPU |
+|---|---|---|
+| Embedding 2,048 passages | 38 a second | 322 a second (8.5×) |
+| Reranking 30 results | 296 ms | 50 ms (6×) |
+| Transcribing 68 s of speech (Whisper base, load included) | 24 s | 12 s |
+
+A data-centre GPU gains more. The chat model is not one of the three:
+Ollama, vLLM or whatever serves it uses its own GPU.
+
+**Docker.** The default images carry no GPU code. Use `:gpu`, the full image
+with CUDA 12 builds of onnxruntime, PyTorch and CTranslate2 (10 GB unpacked
+against 3 GB, almost all of it CUDA libraries), and give the container the GPU:
+
+```bash
+docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:gpu
+```
+
+With compose, layer `docker-compose.gpu.yml` over the usual file (it builds or
+runs the GPU image and reserves the GPU):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container
+Toolkit; Docker Desktop on Windows has it with the WSL 2 backend.
+`docker run --rm --gpus all ubuntu nvidia-smi` shows whether a container can
+see the GPU. Apptainer: `apptainer pull clio.sif docker://ghcr.io/jordanboyce/clio:gpu`,
+then add `--nv` to `apptainer run`.
+
+The image is CUDA 12, not 13, on purpose: CUDA 13 needs a 2025 driver (580+)
+and drops GPUs older than 2018, and a cluster's driver is rarely that new.
+PyTorch in it is the `cu128` build, with kernels for Turing (2018) to
+Blackwell; for a V100 or a Pascal card (GTX 10xx, P100) build with
+`--build-arg TORCH_CUDA=cu126`. On a card a PyTorch build has no kernels for,
+only sentence-transformers models stay on the CPU; onnxruntime and Whisper
+still use the GPU.
+
+**Native install.** Replace the CPU build of onnxruntime with the GPU build;
+[requirements-gpu.txt](../requirements-gpu.txt) has the commands, including
+onnxruntime-directml for any DirectX 12 GPU on Windows (NVIDIA, AMD or Intel;
+it picks the discrete GPU over an integrated one, and Whisper stays on the
+CPU).
+
+**Choosing.** `COMPUTE_DEVICE` decides for all three models: `auto` (the
+default) uses a GPU when the installed runtime can drive one, `cpu` never does,
+`cuda` and `directml` name one. Nothing about the vectors changes, so switching
+never re-indexes. `WHISPER_DEVICE` and `WHISPER_COMPUTE_TYPE` default to `auto`:
+the GPU with the best precision it supports (float16 from Volta on, int8 on
+older cards), and int8 on the CPU as before. `CUDA_VISIBLE_DEVICES=1` puts Clio
+on the second GPU, as for any CUDA program.
+
+**Checking.** A GPU problem never stops Clio: a model that cannot load on the
+GPU loads on the CPU, and a recording whose transcription fails on the GPU is
+done again on the CPU. So check what happened:
+
+- the readiness report (About, Check this deployment; or
+  `GET /api/system/readiness`, or `python scripts/preflight.py`) has a GPU
+  check. It warns when a GPU is present but the install cannot use it (the
+  default image on a GPU host), when a model asked for the GPU and landed on
+  the CPU (a missing CUDA library), and when the `:gpu` image was started
+  without `--gpus`;
+- `/health` gives the embedding model's `device`, and the MCP `health_check`
+  tool a `compute` block;
+- `docker exec clio python scripts/gpu_check.py` loads each model, times it
+  and prints where it runs; `--require-gpu` exits 1 unless all of them are on
+  a GPU.
+
+Whisper on the GPU starts the GPU and loads its model in the helper process
+before the helper's address-space cap (`TRANSCRIBE_MEMORY_LIMIT_MB`) is set:
+on native Linux a CUDA context reserves far more address space than it uses,
+and would not start under the cap. The cap then still bounds what a recording
+can take.
 
 ## Embedding model on first start
 

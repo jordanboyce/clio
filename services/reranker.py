@@ -267,7 +267,8 @@ def prefetch(model_name: Optional[str] = None, backend: Optional[str] = None) ->
         target = Path(os.environ.get("CLIO_MODEL_BAKE_DIR") or fastembed_data_cache_dir())
         target.mkdir(parents=True, exist_ok=True)
         fe_id = fastembed_reranker_id(name)
-        TextCrossEncoder(fe_id, cache_dir=str(target))
+        # Fetching only: the CPU, so a prefetch takes no GPU memory.
+        TextCrossEncoder(fe_id, cache_dir=str(target), providers=["CPUExecutionProvider"])
         _auto_cache.pop(name, None)
         return f"reranker '{fe_id}' (fastembed) -> {target}"
 
@@ -341,11 +342,20 @@ class CrossEncoderReranker:
             fe_id = fastembed_reranker_id(self.model_name)
             cache_dir = fastembed_reranker_cached_in(self.model_name) or fastembed_data_cache_dir()
             Path(cache_dir).mkdir(parents=True, exist_ok=True)
-            return TextCrossEncoder(fe_id, cache_dir=str(cache_dir))
+            from services.embedder import _open_onnx
+
+            return _open_onnx(
+                lambda providers: TextCrossEncoder(fe_id, cache_dir=str(cache_dir), providers=providers),
+                "reranker",
+            )
         if self.backend == "sentence-transformers":
             from sentence_transformers import CrossEncoder
 
-            return CrossEncoder(self.model_name)
+            from services import compute_device
+
+            model = CrossEncoder(self.model_name, device=compute_device.torch_device())
+            compute_device.note("reranker", compute_device.torch_model_device(model))
+            return model
         raise RuntimeError("no reranker backend is installed (fastembed or sentence-transformers)")
 
     def _ensure_model(self):
@@ -527,6 +537,7 @@ def status() -> Dict[str, Any]:
     the configured model, the backend that serves it, whether it is on disk,
     whether it is active, and why not when it is not."""
     from config import settings
+    from services import compute_device
 
     model = settings.reranker_model
     configured = getattr(settings, "enable_reranker", None)
@@ -550,5 +561,7 @@ def status() -> Dict[str, Any]:
         "cached": cached,
         "active": active,
         "loaded": bool(_reranker and _reranker.loaded),
+        # cuda, directml or cpu once loaded; None before.
+        "device": compute_device.in_use().get("reranker") if _reranker and _reranker.loaded else None,
         "reason": reason,
     }
