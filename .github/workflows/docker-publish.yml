@@ -7,7 +7,7 @@
 # Runs on a version tag (v1.2.3) and on demand. Not on every push: the build
 # compiles a torch/faiss dependency set and takes tens of minutes.
 #
-# Five variants build side by side from the same Dockerfile:
+# Six variants build side by side from the same Dockerfile:
 #   full      :latest, :1.2.3, :1.2        everything (PyTorch, OCR, audio)
 #   slim      :slim, :1.2.3-slim, :1.2-slim  SLIM=1 — about 1.6 GB instead of
 #             4.0 GB, no PyTorch/OCR/audio, the fastembed search model and
@@ -23,6 +23,8 @@
 #             on an NVIDIA GPU (docker run --gpus all). amd64 only, and built
 #             without the shared layer cache: its CUDA layers would push the
 #             other variants' caches out of the repository's 10 GB.
+#   gpu-bge   :bge-gpu, :1.2.3-bge-gpu, :1.2-bge-gpu  the GPU image built
+#             around BAAI/bge-small-en-v1.5, as :bge is to :latest.
 name: Publish image
 
 on:
@@ -100,6 +102,13 @@ jobs:
             embedding_model: all-MiniLM-L6-v2
             moving: gpu
             cache_base: full
+          - variant: gpu-bge
+            suffix: "-bge-gpu"
+            slim: "0"
+            gpu: "1"
+            embedding_model: BAAI/bge-small-en-v1.5
+            moving: bge-gpu
+            cache_base: full
     steps:
       # The GPU image is several GB larger than the runner's free disk allows
       # for a build plus the smoke test's pull of it. Toolchains this job never
@@ -143,7 +152,7 @@ jobs:
             type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
           # No tag is pushed by the build. The image goes to the registry by
           # digest only; the version tags and the moving tag (:latest, :slim,
-          # :bge, :bge-slim, :gpu) are added after the smoke test below passes, so a
+          # :bge, :bge-slim, :gpu, :bge-gpu) are added after the smoke test below passes, so a
           # broken build never reaches a tag anyone pulls.
 
       - id: build

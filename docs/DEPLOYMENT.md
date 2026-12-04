@@ -1029,7 +1029,9 @@ The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container
 Toolkit; Docker Desktop on Windows has it with the WSL 2 backend.
 `docker run --rm --gpus all ubuntu nvidia-smi` shows whether a container can
 see the GPU. Apptainer: `apptainer pull clio.sif docker://ghcr.io/jordanboyce/clio:gpu`,
-then add `--nv` to `apptainer run`.
+then add `--nv` to `apptainer run`. `:bge-gpu` is the same image built around
+`BAAI/bge-small-en-v1.5`, for an install that uses `:bge` today
+([AIRGAP.md](AIRGAP.md#changing-the-embedding-model) before switching models).
 
 The image is CUDA 12, not 13, on purpose: CUDA 13 needs a 2025 driver (580+)
 and drops GPUs older than 2018, and a cluster's driver is rarely that new.

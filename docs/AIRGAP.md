@@ -143,6 +143,7 @@ model a [website export](STATIC_SEARCH.md) has a browser build for):
 ```bash
 docker pull ghcr.io/jordanboyce/clio:bge          # or :<version>-bge
 docker pull ghcr.io/jordanboyce/clio:bge-slim     # or :<version>-bge-slim
+docker pull ghcr.io/jordanboyce/clio:bge-gpu      # or :<version>-bge-gpu, NVIDIA GPU (DEPLOYMENT.md)
 ```
 
 A machine that can reach the registry can pull one and carry it across with
@@ -153,6 +154,7 @@ model, build the bundle yourself:
 ```bash
 ./scripts/package_image.sh --embedding-model BAAI/bge-small-en-v1.5 --offline-bundle --tag 1.4.0-bge
 ./scripts/package_image.sh --embedding-model BAAI/bge-small-en-v1.5 --offline-bundle --slim --tag 1.4.0-bge-slim
+./scripts/package_image.sh --embedding-model BAAI/bge-small-en-v1.5 --offline-bundle --gpu --tag 1.4.0-bge-gpu
 #   Windows:  .\scripts\package_image.ps1 -EmbeddingModel BAAI/bge-small-en-v1.5 -OfflineBundle -Tag 1.4.0-bge
 ```
 
