@@ -210,6 +210,7 @@ footer p { max-width: 52rem; }
       <span class="brand"><img src="landing/clio-mark-dark.png" alt="" width="38" height="38">CLIO</span>
       <span class="nav-links">
         <a href="#tour">A look around</a>
+        <a href="#retrieval">How it retrieves</a>
         <a href="#industries">Who it's for</a>
         <a href="#deploy">Where it runs</a>
         <a href="https://github.com/jordanboyce/clio">GitHub</a>
@@ -362,6 +363,25 @@ footer p { max-width: 52rem; }
       </div>
     </div>
     <p class="fine">The passages are quoted from the four sample records Clio offers on first run. The answers here were written for this page to show the behaviour; the wording of a real answer depends on the model you connect.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/AGENCY_PILOT.md">[AGENCY_PILOT]</a></p>
+  </div>
+</section>
+
+<section id="retrieval">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">How it retrieves</p>
+      <h2>Finding the right passage is most of the job.</h2>
+      <p>The textbook way to answer from documents is to cut them into passages, embed them, hand the nearest ones to a model and trust what comes back. Clio does six things differently, and each one is measured or open to checking in the repository.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RETRIEVAL.md">[RETRIEVAL]</a></p>
+    </div>
+    <div class="shapes">
+      <div class="shape"><h3>A passage keeps its source's name</h3><p><b>Each passage is embedded under the name of its source,</b> with its section heading carried across page breaks. Alone, “the limit is 30 days” no longer says whose limit.</p><p>On the benchmark in the repository, recall of the right passage in the top ten went from 0.31 to 0.98.</p></div>
+      <div class="shape"><h3>Exact words count as much as meaning</h3><p><b>Keyword and vector search run together, balanced per query.</b> A part number or a quoted phrase leans on exact words; a question leans on meaning.</p><p>A local reranker then orders the best candidates, and the result says how the query was read.</p></div>
+      <div class="shape"><h3>The current revision wins</h3><p><b>Mark a document as replaced</b> and none of its passages ranks above its replacement's best one. Near-identical copies fold into one result.</p><p>The old text is demoted, never hidden. It still answers when it is the only match, labelled with what replaced it.</p></div>
+      <div class="shape"><h3>Spreadsheets are computed</h3><p><b>CSV and XLSX become typed tables,</b> never passages. A model adding up fragments of a sheet will be wrong with confidence.</p><p>Counts, sums and rankings run as SQL: one read-only statement, stopped after five seconds.</p></div>
+      <div class="shape"><h3>The answer is checked by code</h3><p><b>No model grades the model.</b> Plain code looks for every figure, date, identifier and quote in the passage the sentence cites, and marks what it cannot find.</p><p>It checks specifics, never meaning, and says so.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md">[CHALLENGE]</a></p></div>
+      <div class="shape"><h3>One path for people and agents</h3><p><b>The browser and every MCP tool call the same search function.</b> An agent gets the ranking, the revision labels and the table tools a person gets.</p><p>The search model, the keyword index and the reranker run on your machine and ship in the image.</p></div>
+    </div>
+    <p class="fine">None of these techniques is new on its own; Clio does all six and shows its working. The figures compare configurations on generated test collections that ship with the source. They are not a comparison with any other product, and each piece's limits are written beside it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RETRIEVAL.md">[RETRIEVAL]</a></p>
   </div>
 </section>
 

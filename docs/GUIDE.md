@@ -30,7 +30,7 @@ Her symbols are an open scroll, a chest of books, tablets and a stylus, and
 her work was to see that deeds and events were written down so they would not
 be forgotten. That is the job here too. The record remembers.
 
-[Deployment](DEPLOYMENT.md) · [Architecture](ARCHITECTURE.md) ·
+[Deployment](DEPLOYMENT.md) · [How Clio retrieves](RETRIEVAL.md) · [Architecture](ARCHITECTURE.md) ·
 [Library](RESEARCH.md) · [Deep search for agents](AGENTIC_RESEARCH.md) ·
 [On-prem](ONPREM.md) · [Behind a corporate firewall](ENTERPRISE.md) · [App API](APP_API.md) ·
 [Search on a static website](STATIC_SEARCH.md) ·
@@ -381,6 +381,12 @@ goes through the app's access checks.
 | **Put an answer on paper** | Ask, Reports, Administration | Print, or save as a PDF, from the browser: the page is the content only (no panels, no buttons), dark ink on white whichever theme is on screen, with the citations, the source list and the evidence passages kept. |
 | **Work from the keyboard or with a screen reader** | Everywhere | A "Skip to content" link, one heading per view, and a browser tab that names the view and the collection ("Find · Agency records · Clio"). Errors, progress and the arrival of an answer are announced; menus and the command palette keep and return focus; Windows high-contrast mode is supported. |
 | **Keep a shared corpus accountable** | Administration | Attribution on every document, an append-only audit trail (including agent reads if enabled), content-policy scanning with flag/quarantine/reject, sensitivity labels and classification markings, blocklists, an acceptable-use gate. A source's label and marking follow it through copies, folder syncs and bundle transfers, and a local-only marking keeps its collection off outside services, website exports included. |
+
+**How it retrieves.** Passages are embedded under their source's name,
+meaning and exact words are balanced per query, a replaced document never
+outranks its replacement, spreadsheets are queried with SQL, and every answer
+is checked by code with no model in it. What each of those is, the benchmark
+figures and their limits are in [How Clio retrieves](RETRIEVAL.md).
 
 **Privacy.** Clio is self-hosted and open source (MIT). Documents and indexes
 live in the data directory on your machine; local embeddings, keyword search

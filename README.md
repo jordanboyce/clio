@@ -37,6 +37,26 @@ Think the check can be fooled? [Catch Clio lying](docs/CHALLENGE.md): get a
 made-up specific past it and your name goes on the page. It runs with no
 server and no model: `python scripts/check_answer.py case.json`.
 
+## How it retrieves
+
+The textbook way to answer from documents is to cut them into passages, embed
+them, hand the nearest ones to a model and trust what it writes. Clio leaves
+that pipeline in six places, and each one is measured or open to checking in
+this repository.
+
+| The textbook pipeline | Clio |
+|---|---|
+| A passage is embedded as bare text, so "the limit is 30 days" no longer says whose limit. | Each passage is embedded under its source's name, with its section heading carried along. On the benchmark in this repository, recall@10 went from 0.31 to 0.98. |
+| One kind of search for every query. | Meaning and exact words together, balanced per query: a part number or a quoted phrase leans on exact words, a question on meaning. A local reranker orders the best candidates. |
+| Last year's revision competes with this year's. | Mark a document as replaced and none of its passages ranks above its replacement's. Near-identical copies fold into one result. |
+| A spreadsheet is cut into text and the model adds up what it sees. | CSV and XLSX become typed tables. Counts, sums and rankings run as read-only SQL. |
+| The model's citations are taken on trust, or a second model grades the first. | Code with no model in it looks for every figure, date, identifier and quote in the passage the sentence cites. |
+| A chat window first, an API for agents later. | The browser and every MCP tool call the same search function, and it runs on your machine. |
+
+None of these techniques is new on its own; the claim is that Clio does all
+six and shows its working. The numbers, how to rerun them and what each piece
+does not do are in [How Clio retrieves](docs/RETRIEVAL.md).
+
 ## Try it in two minutes
 
 No documents, model or API key needed.
@@ -149,7 +169,8 @@ air-gapped network: the same image every time.
 ## Everything else
 
 The [full guide](docs/GUIDE.md) has every install route, client, setting, API
-and the FAQ. Also: [Architecture](docs/ARCHITECTURE.md) ·
+and the FAQ. Also: [How Clio retrieves](docs/RETRIEVAL.md) ·
+[Architecture](docs/ARCHITECTURE.md) ·
 [App API](docs/APP_API.md) · [Deep search for agents](docs/AGENTIC_RESEARCH.md) ·
 [PRA models](docs/PRA.md) · [Provenance](docs/PROVENANCE.md) ·
 [Roadmap](docs/ROADMAP.md) · [Engineering conventions](docs/ENGINEERING.md).
