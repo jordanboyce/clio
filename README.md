@@ -13,7 +13,7 @@ any other MCP client, through scoped, revocable tokens.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/01-ask-cited-answer-dark.png">
-  <img src="docs/screenshots/01-ask-cited-answer.png" alt="Clio's Ask view: a question about equipment checkouts answered in two sentences, each ending in a Source citation chip, a strip of the five sources under the answer, and the Review evidence panel showing a cited passage beside a thumbnail of the PDF page it came from, with the chart embedded in that page under it." width="100%">
+  <img src="docs/screenshots/01-ask-cited-answer.png" alt="Clio's Ask view: a question about equipment checkouts answered in two sentences, each ending in a Source citation chip, a strip of the five sources under the answer, and the Review evidence panel showing a retrieved passage beside a thumbnail of the PDF page it came from, with the chart embedded in that page under it." width="100%">
 </picture>
 
 ## Why Clio
