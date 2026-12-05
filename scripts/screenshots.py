@@ -39,7 +39,10 @@ import json
 import sys
 from pathlib import Path
 
-QUESTION = "Which region had the most checkouts, and does the field-team amendment change the return deadline?"
+# Worded so the PDF page with the regional chart is retrieved first: the hero
+# then opens on Source 1, a passage the answer cites, beside the answer itself.
+QUESTION = ("Which region had the most equipment checkouts in the first half of 2026, "
+            "and does the field-team amendment change the return deadline?")
 FIND = "checkouts by region and the depot workflow"
 
 
@@ -236,7 +239,14 @@ def capture(base: str, collection: str, out: Path, themes: list[str], only: set[
         box.fill(QUESTION)
         box.press("Enter")
         page.wait_for_selector("div[role=list][aria-label=Sources]", timeout=300_000)
-        page.get_by_text("Review evidence").first.click()
+        # Open the evidence at the answer's first citation, so the highlighted
+        # passage is one the answer cites, not just the first one retrieved.
+        first = page.locator("button[data-source-number]").first
+        number = first.get_attribute("data-source-number")
+        first.click()
+        if number != "1":
+            print(f"note: the answer cites [Source {number}] first; its passage may be below the fold",
+                  file=sys.stderr)
         page.wait_for_selector("li img", timeout=20_000)
         page.wait_for_timeout(1200)
         shoot(page, "01-ask-cited-answer", theme)
