@@ -273,9 +273,11 @@ first three boxes are not true.
       list explicit origins rather than using `*`
 - [ ] TLS enabled if traffic crosses a shared network segment
       (`SSL_CERTFILE`/`SSL_KEYFILE`, or terminate at a reverse proxy)
-- [ ] Everyone who can reach the port can read the whole corpus — there is no
-      per-user isolation (see [DEPLOYMENT.md](DEPLOYMENT.md)), so confirm the
-      reachable set matches who is cleared for the material
+- [ ] With a shared password only, everyone who can reach the port can read
+      the whole corpus (see [DEPLOYMENT.md](DEPLOYMENT.md)), so confirm the
+      reachable set matches who is cleared for the material; per-person
+      collections need sign-in through an identity provider
+      ([IDENTITY.md](IDENTITY.md))
 - [ ] Verify zero egress: run a packet capture (`tcpdump`/firewall logs) while
       indexing a document, running a search, and chatting — the only traffic
       should be client↔Clio and Clio↔Ollama

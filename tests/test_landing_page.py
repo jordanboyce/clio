@@ -1,18 +1,20 @@
-"""The landing page (docs/index.html) is one file that names others.
+"""The project's website is docs/*.html, one file a page, each naming others.
 
 Its screenshots are the README's, which scripts/screenshots.py rewrites and
-could rename, so every file it names is checked here. So is what it loads
+could rename, so every file a page names is checked here. So is what it loads
 from elsewhere, which is nothing: the fonts are beside it, under landing/.
 """
 
 import re
+
+import pytest
 
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
-PAGE = DOCS / "index.html"
+PAGES = sorted(DOCS.glob("*.html"))
 
 
 class _Page(HTMLParser):
@@ -41,8 +43,8 @@ class _Page(HTMLParser):
             self.references.append(a["href"][1:])
 
 
-def _page() -> _Page:
-    text = PAGE.read_text(encoding="utf-8")
+def _page(page: Path) -> _Page:
+    text = page.read_text(encoding="utf-8")
     parser = _Page()
     parser.feed(text)
     # What the stylesheet fetches: the fonts.
@@ -50,21 +52,28 @@ def _page() -> _Page:
     return parser
 
 
-def test_every_file_the_page_names_exists():
-    local = [u for u in _page().loads if not urlparse(u).netloc]
-    assert local, "the page shows no screenshots"
+@pytest.mark.parametrize("path", PAGES, ids=lambda p: p.name)
+def test_every_file_the_page_names_exists(path):
+    local = [u for u in _page(path).loads if not urlparse(u).netloc]
+    assert local, f"{path.name} names no local files"
     missing = [u for u in local if not (DOCS / u).is_file()]
-    assert not missing, f"docs/index.html names files that are not in docs/: {missing}"
+    assert not missing, f"docs/{path.name} names files that are not in docs/: {missing}"
 
 
-def test_the_page_loads_nothing_from_another_site():
-    page = _page()
-    assert any(u.endswith(".woff2") for u in page.loads), "the page names no fonts"
+@pytest.mark.parametrize("path", PAGES, ids=lambda p: p.name)
+def test_the_page_loads_nothing_from_another_site(path):
+    page = _page(path)
+    assert any(u.endswith(".woff2") for u in page.loads), f"{path.name} names no fonts"
     elsewhere = sorted(u for u in page.loads if urlparse(u).netloc or u.startswith("//"))
-    assert not elsewhere, f"docs/index.html loads from another site: {elsewhere}"
+    assert not elsewhere, f"docs/{path.name} loads from another site: {elsewhere}"
 
 
-def test_every_tab_and_marker_points_at_something():
-    page = _page()
+@pytest.mark.parametrize("path", PAGES, ids=lambda p: p.name)
+def test_every_tab_and_marker_points_at_something(path):
+    page = _page(path)
     dangling = sorted(set(page.references) - page.ids)
-    assert not dangling, f"docs/index.html points at ids that do not exist: {dangling}"
+    assert not dangling, f"docs/{path.name} points at ids that do not exist: {dangling}"
+
+
+def test_the_site_has_its_pages():
+    assert {p.name for p in PAGES} >= {"index.html", "research.html"}

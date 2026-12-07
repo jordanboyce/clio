@@ -43,9 +43,11 @@ Outbound — every path, and the control that gates it:
 | Web fetching (links, catalogue lookups) | A URL or a bibliographic id | `LINK_INDEXING_ENABLED`, `RESEARCH_LOOKUP_ENABLED`; off under the secure profile and `OFFLINE_MODE` |
 | Git fetch (repository sync) | Read from the remote the user pointed at | User-initiated only |
 | Email (share links) | A token, by Resend | Only with `RESEND_API_KEY` |
+| Change notices (webhook) | A collection's changed file names and commits | Only with `ALERT_WEBHOOK_URL`, set by an administrator; never for a collection holding local-only data unless the URL is internal (a private address, or a host listed in `CONTROLLED_DATA_HOSTS`) |
 | Model/file downloads | Weights, at setup | `HF_HUB_OFFLINE=1` in the offline bundle; the bundle bakes the models in |
 
-With `OFFLINE_MODE=1` nothing on that table leaves the network, the server
+With `OFFLINE_MODE=1` nothing on that table leaves the network except a
+change webhook an administrator has set (point it at an internal host), the server
 refuses to start when unsafely exposed (reachable beyond loopback with no
 authentication), and `python scripts/preflight.py --probe --strict` prints
 the same facts from inside the deployment. Verify it yourself:

@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clio for research: AI-assisted work you can check</title>
+<meta name="description" content="How Clio lets research groups use AI on their literature and records while checking every quotation, figure and citation against the source, on their own hardware.">
+<meta name="theme-color" content="#1F1538">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Clio for research: AI-assisted work you can check">
+<meta property="og:description" content="How Clio lets research groups use AI on their literature and records while checking every quotation, figure and citation against the source, on their own hardware.">
+<meta property="og:image" content="https://raw.githubusercontent.com/jordanboyce/clio/master/docs/screenshots/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="landing/favicon.ico" sizes="any">
+<link rel="preload" href="landing/fonts/bricolage-grotesque-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="landing/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<!-- A brief for research groups and the people responsible for research quality: what goes wrong
+     with AI in research, what Clio does about it, its limits and a pilot. Styled like index.html,
+     whose fonts and mark it shares; it loads nothing from any other site (tests/test_landing_page.py).
+     Every claim links to the document in the repository that backs it. -->
+<style>
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 200 800; font-display: swap; src: url(landing/fonts/bricolage-grotesque-latin-opsz-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(landing/fonts/instrument-sans-latin-wght-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url(landing/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+:root {
+  --paper: #F5F3F9; --surface: #FFFFFF; --ink: #1C1530; --ink-soft: #5A5370; --rule: #DCD6E8;
+  --accent: #7A2FA0; --mark: #FFDD7A; --mark-ink: #1C1530;
+  --band-bg: #1F1538; --band-glow: #3A2163; --band-fg: #F3EEFB; --band-soft: #BDB2D8; --band-rule: #3F3160; --band-accent: #DDB1F5;
+  --shadow: 0 30px 60px -30px rgba(28, 21, 48, 0.45);
+  --display: "Bricolage Grotesque", "Arial Narrow", system-ui, sans-serif;
+  --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #130F1E; --surface: #1C172D; --ink: #EEEAF6; --ink-soft: #A69EBD; --rule: #322A4B;
+    --accent: #CB98EC; --mark: #F5CE5C; --mark-ink: #1C1530;
+    --band-bg: #1B1232; --band-glow: #34205A; --shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.8);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { color-scheme: light dark; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 17px; line-height: 1.6; }
+.wrap { max-width: 1160px; margin-inline: auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+.read { max-width: 52rem; }
+img { max-width: 100%; }
+a { color: var(--accent); text-underline-offset: 0.18em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.02em; }
+p { margin: 0; }
+mark { background: var(--mark); color: var(--mark-ink); padding: 0 0.12em; border-radius: 0.12em; }
+.cite { font-family: var(--mono); font-size: 0.72em; font-weight: 500; white-space: nowrap; text-decoration: none; color: var(--accent); margin-left: 0.25em; }
+.cite:hover { text-decoration: underline; }
+.eyebrow { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+
+/* opening band */
+.band { background: radial-gradient(90rem 40rem at 85% -10%, var(--band-glow), transparent 60%) var(--band-bg); color: var(--band-fg); }
+.band a { color: var(--band-accent); }
+.band :focus-visible { outline-color: var(--band-accent); }
+.nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-block: 1.25rem; }
+.brand { display: flex; align-items: center; gap: 0.6rem; font-family: var(--display); font-weight: 700; font-size: 1.35rem; letter-spacing: 0.04em; color: var(--band-fg); text-decoration: none; }
+.band a.brand { color: var(--band-fg); }
+.brand img { width: 38px; height: 38px; }
+.nav-links { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: 0.95rem; }
+.nav-links a { color: var(--band-soft); text-decoration: none; }
+.nav-links a:hover { color: var(--band-fg); }
+.hero { padding-block: clamp(2.5rem, 6vw, 4.5rem) clamp(8rem, 20vw, 15rem); }
+.hero .eyebrow { color: var(--band-soft); }
+.hero h1 { font-size: clamp(2.6rem, 7.5vw, 5.75rem); font-weight: 800; line-height: 1; letter-spacing: -0.04em; margin-top: 1.1rem; max-width: 12em; }
+.lede { font-size: clamp(1.1rem, 1.6vw, 1.3rem); line-height: 1.5; color: var(--band-fg); max-width: 40em; margin-top: 1.75rem; }
+.points { list-style: none; margin: 2rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem 2.5rem; }
+.points li { border-top: 1px solid var(--band-rule); padding-top: 1rem; color: var(--band-soft); font-size: 0.96rem; line-height: 1.5; }
+.points b { display: block; font-family: var(--display); font-size: 1.2rem; font-weight: 700; color: var(--band-fg); line-height: 1.2; margin-bottom: 0.35rem; }
+
+/* product shot straddling the band */
+.hero-shot { margin-top: calc(-1 * clamp(6rem, 17vw, 13rem)); }
+.shot { margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--band-rule); box-shadow: var(--shadow); background: var(--surface); }
+.shot img { display: block; width: 100%; height: auto; }
+figcaption { color: var(--ink-soft); font-size: 0.92rem; margin-top: 0.9rem; max-width: 46rem; }
+
+/* sections */
+section { padding-block: clamp(3rem, 7vw, 5.5rem) 0; }
+section:last-of-type { padding-bottom: clamp(3rem, 7vw, 5.5rem); }
+.sec-head { display: grid; gap: 0.8rem; max-width: 46rem; margin-bottom: clamp(1.5rem, 3.5vw, 2.5rem); }
+.sec-head h2 { font-size: clamp(1.9rem, 4.5vw, 3.1rem); font-weight: 750; line-height: 1.04; letter-spacing: -0.035em; }
+.sec-head p { color: var(--ink-soft); font-size: 1.08rem; }
+
+/* ruled lists: the problem, the environment, the limits */
+.ruled { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3rem; border-top: 2px solid var(--ink); }
+.ruled li { padding-block: 1rem; border-bottom: 1px solid var(--rule); color: var(--ink-soft); font-size: 0.98rem; line-height: 1.5; }
+.ruled b { display: block; color: var(--ink); font-family: var(--display); font-weight: 700; font-size: 1.12rem; letter-spacing: -0.01em; margin-bottom: 0.2rem; }
+
+/* task table */
+.tasks { width: 100%; border-collapse: collapse; border-top: 2px solid var(--ink); font-size: 0.98rem; }
+.tasks th, .tasks td { text-align: left; vertical-align: baseline; padding: 1rem 2rem 1rem 0; border-bottom: 1px solid var(--rule); line-height: 1.5; }
+.tasks thead th { font: 500 0.74rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); padding-block: 0.8rem; }
+.tasks tbody th { font-family: var(--display); font-weight: 700; font-size: 1.1rem; letter-spacing: -0.01em; width: 30%; }
+.tasks td { color: var(--ink-soft); padding-right: 0; }
+.tasks td b { color: var(--ink); font-weight: 600; }
+
+/* pilot */
+.steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem 2rem; }
+.steps li { counter-increment: s; border-top: 1px solid var(--rule); padding-top: 1rem; color: var(--ink-soft); font-size: 0.96rem; line-height: 1.5; }
+.steps li::before { content: counter(s); display: block; font: 800 2rem var(--display); color: var(--accent); line-height: 1; margin-bottom: 0.5rem; }
+.steps b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 0.2rem; }
+.measure { margin-top: 2.5rem; }
+.measure h3 { font-size: 1.25rem; font-weight: 700; margin-bottom: 1rem; }
+
+/* further reading */
+.more { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 2.5rem; border-top: 2px solid var(--ink); }
+.more li { padding-block: 1rem; border-bottom: 1px solid var(--rule); font-size: 0.95rem; color: var(--ink-soft); line-height: 1.45; }
+.more a { display: block; font-family: var(--display); font-weight: 700; font-size: 1.1rem; text-decoration: none; margin-bottom: 0.2rem; }
+.more a:hover { text-decoration: underline; }
+
+footer { padding-block: 2rem 3rem; color: var(--ink-soft); font-size: 0.88rem; border-top: 1px solid var(--rule); }
+footer p { max-width: 52rem; }
+footer p + p { margin-top: 0.5rem; }
+
+@media (max-width: 860px) {
+  .points, .ruled, .steps, .more { grid-template-columns: minmax(0, 1fr); }
+  .tasks thead { display: none; }
+  .tasks tr { display: grid; gap: 0.3rem; padding-block: 1rem; border-bottom: 1px solid var(--rule); }
+  .tasks th, .tasks td, .tasks tbody th { padding: 0; border: 0; width: auto; }
+}
+@media print {
+  :root { --paper: #fff; --surface: #fff; --ink: #000; --ink-soft: #333; --rule: #ccc; --accent: #5a1f7a; --band-bg: #fff; --band-glow: #fff; --band-fg: #000; --band-soft: #333; --band-rule: #ccc; --band-accent: #5a1f7a; --shadow: none; }
+  .band { background: #fff; }
+  .nav-links { display: none; }
+  .hero { padding-block: 0 1.5rem; }
+  .hero-shot { margin-top: 0; }
+  section { break-inside: avoid-page; padding-top: 2rem; }
+  .tasks tr, .ruled li, .steps li { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <nav class="nav" aria-label="Page">
+      <a class="brand" href="./"><img src="landing/clio-mark-dark.png" alt="" width="38" height="38">CLIO</a>
+      <span class="nav-links">
+        <a href="#problem">The problem</a>
+        <a href="#tasks">Research tasks</a>
+        <a href="#environment">Controlled environments</a>
+        <a href="#limits">Limits</a>
+        <a href="#pilot">A pilot</a>
+        <a href="https://github.com/jordanboyce/clio">GitHub</a>
+      </span>
+    </nav>
+    <div class="hero">
+      <p class="eyebrow">Clio for research groups · a brief</p>
+      <h1>Use AI on your literature. <mark>Check</mark> every claim.</h1>
+      <p class="lede">Clio lets researchers use AI on their own papers and records while checking the figures, identifiers and quotations it states against the source. It is an open-source knowledge base you run on your own hardware. It answers from the documents you give it and shows the exact passage and page behind each statement.<a class="cite" href="https://github.com/jordanboyce/clio#readme">[README]</a></p>
+      <ul class="points">
+        <li><b>Claims are checked, not trusted.</b>After every answer, plain code, not a second model, confirms that the figures, identifiers and quotations it states appear in the passages it cites, and flags what it cannot confirm.</li>
+        <li><b>Nothing has to leave the building.</b>It runs on your own hardware, and fully offline when required, so it suits proprietary, pre-publication and controlled material.</li>
+        <li><b>It helps at several steps of research.</b>From screening a stack of papers against a question to checking the quotations and references in a finished draft, including one an AI helped write.</li>
+      </ul>
+    </div>
+  </div>
+</header>
+
+<div class="wrap hero-shot">
+  <figure class="shot">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="screenshots/research-cited-answer-dark.png">
+      <img src="screenshots/research-cited-answer.png" width="2180" height="1510" alt="An answer in Clio: two sentences, each ending in a Source citation, a strip of the five sources used, and under it the cited passage, highlighted, beside a thumbnail of the PDF page it came from and the chart embedded in that page.">
+    </picture>
+  </figure>
+  <figcaption>A question answered from fictional demonstration records. Each sentence cites a source; under the answer, the cited passage is shown beside a thumbnail of the page it came from.</figcaption>
+</div>
+
+<main>
+<section id="problem">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">The problem</p>
+      <h2>AI saves reading time, but its mistakes are hard to see.</h2>
+      <p>The common failures of AI tools are specific, and each one is costly once it reaches a report or a paper.</p>
+    </div>
+    <ul class="ruled">
+      <li><b>Statements the source never made</b>A summary reads well but carries a figure, a date or a finding that is not in the paper.</li>
+      <li><b>Citations that do not hold up</b>A quotation with one word or number changed, the right author on the wrong page, a reference to a paper nobody wrote.</li>
+      <li><b>Checking costs the time saved</b>Verifying each claim by hand is slow, so in practice it is skipped or done unevenly.</li>
+      <li><b>Material that cannot go to a public service</b>Proprietary, pre-publication and controlled documents rule out most hosted AI tools.</li>
+      <li><b>Internal knowledge that is hard to find</b>Reports, procedures and recorded talks sit in separate places, and old revisions compete with current ones.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="tasks">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">What Clio does</p>
+      <h2>Each feature keeps a model from inventing a detail, or makes the error easy to see.</h2>
+    </div>
+    <table class="tasks">
+      <thead><tr><th scope="col">Research task</th><th scope="col">What Clio does</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Ask a question of the literature or internal records</th><td>Each sentence of the answer cites its passage, and a click opens that passage beside the original page. When the sources do not settle the question, the answer says so.<a class="cite" href="https://github.com/jordanboyce/clio#why-clio">[README]</a></td></tr>
+        <tr><th scope="row">Trust the specifics in an answer</th><td>After every answer, plain code checks each figure written in digits, each identifier and each quotation against the passage cited for it, and flags anything it cannot confirm. It checks specifics, not meaning, and says so.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md">[CHALLENGE]</a></td></tr>
+        <tr><th scope="row">Decide which papers are worth reading</th><td><b>Screen</b> gives each paper a verdict on a research question (worth reading, partly relevant, not about this, can't tell from the text), backed by quotes. Each quote is checked against the paper before it is kept; statements whose quote fails are removed and counted.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md#why-you-can-trust-what-it-shows">[RESEARCH]</a></td></tr>
+        <tr><th scope="row">Keep bibliographic records accurate</th><td>Titles, authors, years, DOIs and references are never written by a model. They are read from the paper by fixed rules, or taken from OpenAlex, Crossref, arXiv or Open Library by an identifier printed in it, and every field shows where it came from.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md#why-you-can-trust-what-it-shows">[RESEARCH]</a></td></tr>
+        <tr><th scope="row">Check a draft before it goes out</th><td><b>Check a draft</b> finds each quotation of 15 characters or more in its source, word for word, so a changed number or a dropped “not” is caught. It flags a quotation cited to the wrong page, citations that match no source, and references never cited.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md#citing-and-checking-what-a-draft-cites">[RESEARCH]</a></td></tr>
+        <tr><th scope="row">Cite correctly</th><td>References in APA, Chicago, MLA, IEEE or Harvard, built from each source's record, with the page number printed on the page where Clio can read one, and exports to BibTeX, RIS and CSL-JSON for Zotero, EndNote and LaTeX.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md#citing-and-checking-what-a-draft-cites">[RESEARCH]</a></td></tr>
+        <tr><th scope="row">See how a field fits together</th><td>A citation map shows who cites whom, which papers bridge groups that otherwise cite different work, and the works several of your sources cite that the library lacks.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md#the-map">[RESEARCH]</a></td></tr>
+        <tr><th scope="row">Work with internal records</th><td>A document marked as replaced never outranks its replacement. Spreadsheet counts and totals are computed by database queries, not estimated by a model. Recorded talks are transcribed and searchable (in the standard and GPU images).<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RETRIEVAL.md">[RETRIEVAL]</a></td></tr>
+        <tr><th scope="row">Use the AI assistants staff already have</th><td>Claude, ChatGPT, Cursor, VS Code and other MCP clients, more than forty in all, search the same collections through personal tokens that are read-only by default, scoped to chosen collections and revocable.<a class="cite" href="https://github.com/jordanboyce/clio#connecting-ai-tools">[README]</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="environment">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">Controlled environments</p>
+      <h2>Software you run, not a service you send documents to.</h2>
+    </div>
+    <ul class="ruled">
+      <li><b>Self-contained</b>One container image, one port and one data volume, with no accounts and no telemetry. It runs on a workstation or a team server, and a GPU build serves NVIDIA cards.</li>
+      <li><b>Offline when required</b>One setting turns off hosted AI providers, model downloads, web fetching and catalogue lookups; anything else goes only to hosts you configure, such as your own model server. An offline bundle carries its models across an air gap, and a preflight check reports where data could go.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/AIRGAP.md">[AIRGAP]</a></li>
+      <li><b>A model is optional</b>Search works with no model at all. Written answers can come from a model you host. A hosted model, if you connect one, receives only what each request needs, such as the passages relevant to a question.</li>
+      <li><b>Markings that are enforced</b>Classification markings, CUI among them, travel with a source. A collection marked local-only is closed to outside models, agents, apps and website exports. Markings do not stop people with access from copying.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">[ASSESSMENT]</a></li>
+      <li><b>Enterprise sign-in</b>Sign-in through your identity provider, private collections per person, sharing with directory groups, and an audit trail your security logs can collect.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/IDENTITY.md">[IDENTITY]</a></li>
+      <li><b>Ready for an assessor</b>An assessment kit lists the outbound paths and the settings that control them, with illustrative NIST 800-53 mappings. It supports an authorisation; it is not a certification.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">[ASSESSMENT]</a></li>
+    </ul>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">Limits</p>
+      <h2>It makes errors visible quickly. It does not replace expert judgement.</h2>
+    </div>
+    <ul class="ruled">
+      <li><b>Context is still the reader's job</b>The checks confirm that a quotation or figure appears in the cited source. They cannot tell whether a quote is used out of context or a paraphrase is fair; the cited passage is one click away, so that check takes seconds.</li>
+      <li><b>Some errors pass the check</b>A correct figure attached to the wrong thing passes, and numbers written as words are not checked. The check is new and has not been independently evaluated; its rules and test cases are public.</li>
+      <li><b>It checks against the collection only</b>A citation to a work that is not in Clio is reported as not checkable, never as wrong.</li>
+      <li><b>Written answers need a model</b>Their quality depends on the model you choose. Without one, Clio searches, shows passages and checks drafts, but does not write answers or screen papers. On a disconnected network that means a local model server, ideally with a GPU.</li>
+      <li><b>Open source, not a vendor product</b>Clio is MIT-licensed. Support is through GitHub issues, with no support contract. The source, tests and benchmarks are public to inspect.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="pilot">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">A pilot</p>
+      <h2>A few weeks with one group shows whether it saves time without lowering rigour.</h2>
+      <p>Search, citation tools and draft checks need only a workstation. Written answers and screening also need a model; behind a closed network, that is a local model server.</p>
+    </div>
+    <ol class="steps">
+      <li><b>Choose a group and its material</b>The papers behind a current project, or a team's reports and procedures. Agree targets with the group before starting.</li>
+      <li><b>Run it inside your network</b>On a workstation or an existing team server, with outbound connections off and one release pinned. Bring in the security officer early, with the assessment kit.</li>
+      <li><b>Use it on real work</b>Ask questions, screen papers against real research questions, and check drafts before internal review.</li>
+      <li><b>Review the results together</b>Then expand, adjust or stop. Everything Clio stores is in one data volume, kept or deleted as the group decides.</li>
+    </ol>
+    <div class="measure">
+      <h3>What the pilot should answer</h3>
+      <table class="tasks">
+        <thead><tr><th scope="col">Question</th><th scope="col">How to see it</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Are the flags right?</th><td>Sample flagged and unflagged answers and check them against the sources by hand.</td></tr>
+          <tr><th scope="row">Does screening save time?</th><td>Compare the time to triage a set of papers with current practice.</td></tr>
+          <tr><th scope="row">Does the draft check catch real problems?</th><td>Count the quotation, citation and reference issues it finds before review.</td></tr>
+          <tr><th scope="row">Do researchers keep using it?</th><td>Ask the group at the end, and note what they used most.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="more">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">Read more</p>
+      <h2>Everything here is documented, and most of it can be checked.</h2>
+    </div>
+    <ul class="more">
+      <li><a href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md">The Library guide</a>Screening, citation and draft checking in detail, including what each check does not guarantee.</li>
+      <li><a href="https://github.com/jordanboyce/clio/blob/master/docs/RETRIEVAL.md">How Clio retrieves</a>The search methods, their benchmarks on test collections in the repository, and how to rerun them.</li>
+      <li><a href="https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md">The answer check challenge</a>An open invitation to find a case the answer check gets wrong.</li>
+      <li><a href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">The assessment kit</a>For the security officer: egress, controls and deployment patterns.</li>
+      <li><a href="./#get">Try it</a>One Docker command, with sample records and no model or API key needed.</li>
+      <li><a href="https://github.com/jordanboyce/clio">The source code</a>MIT-licensed, on GitHub.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><a href="./">Clio</a> is named for the Muse of history, who saw that what happened was written down and not forgotten.</p>
+    <p>The screenshot uses fictional demonstration records. Product names of AI clients belong to their owners.</p>
+  </div>
+</footer>
+</body>
+</html>
