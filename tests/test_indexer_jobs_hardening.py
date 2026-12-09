@@ -376,3 +376,35 @@ def test_reindex_cooperative_cancel_keeps_pending_and_exposes_http_cancel(isolat
     assert (idx_dir / REINDEX_PENDING).exists()
     assert reloaded == ["c1"]
     assert stores and stores[0].closed is True
+
+
+def test_request_shutdown_drains_and_allows_subsequent_jobs(isolated_jobs_db):
+    svc = UploadService()
+    ran_after = threading.Event()
+    started = threading.Event()
+    stopped = threading.Event()
+
+    first_id = app_db.create_upload_job("c1", 1, job_type="index")
+    queued_id = app_db.create_upload_job("c1", 1, job_type="index")
+
+    def first_job():
+        started.set()
+        deadline = time.monotonic() + 2.0
+        while not svc.is_cancelled(first_id) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        stopped.set()
+
+    queued_ran = threading.Event()
+    svc._submit(_QueuedJob(job_id=first_id, collection_id="c1", target=first_job, args=()))
+    assert started.wait(2.0)
+    svc._submit(_QueuedJob(job_id=queued_id, collection_id="c1", target=queued_ran.set, args=()))
+
+    svc.request_shutdown(timeout=2.0)
+    assert stopped.is_set()
+    # Queued job must NOT have started during shutdown
+    assert not queued_ran.is_set()
+
+    # Subsequent jobs submitted after shutdown (e.g. in-process restart / tests) must still run
+    next_id = app_db.create_upload_job("c1", 1, job_type="index")
+    svc._submit(_QueuedJob(job_id=next_id, collection_id="c1", target=ran_after.set, args=()))
+    assert ran_after.wait(2.0)

@@ -332,29 +332,38 @@ class UploadService:
             return job_id in self._shutdown_jobs
 
     def request_shutdown(self, timeout: float = 5.0) -> None:
-        """Stop dispatching new jobs and ask running ones to checkpoint and exit.
+        """Stop dispatching queued jobs and ask running ones to checkpoint and exit.
 
         Called during application shutdown before ``indexer_manager.save_all()``
         so active worker threads flush their progress instead of being cut off
-        mid-write or keeping the process alive indefinitely.
+        mid-write or keeping the process alive indefinitely. Pending jobs stay
+        ``pending`` in the database and are re-queued on next startup by
+        ``recover_orphaned_jobs()``.
         """
         with self._lock:
             self._shutting_down = True
+            # Drop waiting jobs from memory so finishing threads cannot start
+            # them during shutdown; their DB rows stay pending for next start.
+            self._queue.clear()
             running = list(self._active_threads.items())
             for jid, _ in running:
                 self._cancel_flags[jid] = True
                 self._shutdown_jobs.add(jid)
-        if not running:
-            return
-        logger.info(f"Waiting up to {timeout:.1f}s for {len(running)} active index job(s) to checkpoint...")
-        deadline = time.monotonic() + max(0.0, float(timeout))
-        for jid, thread in running:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            thread.join(timeout=remaining)
-            if thread.is_alive():
-                logger.warning(f"Index job {jid} did not finish within shutdown timeout")
+        try:
+            if not running:
+                return
+            logger.info(f"Waiting up to {timeout:.1f}s for {len(running)} active index job(s) to checkpoint...")
+            deadline = time.monotonic() + max(0.0, float(timeout))
+            for jid, thread in running:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                thread.join(timeout=remaining)
+                if thread.is_alive():
+                    logger.warning(f"Index job {jid} did not finish within shutdown timeout")
+        finally:
+            with self._lock:
+                self._shutting_down = False
 
     def _check_queue_capacity(self) -> None:
         """Refuse submission only when the waiting list itself is full.
