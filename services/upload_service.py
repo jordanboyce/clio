@@ -16,7 +16,7 @@ import json
 import queue
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import List, Optional, Dict, Callable, Any, Tuple
 from services.clock import utcnow
@@ -40,6 +40,15 @@ _NOTHING_EXAMPLES = 25
 
 # Long enough for a large transfer, whose job is only submitted when it ends.
 STAGED_UPLOAD_MAX_AGE_SECONDS = 24 * 60 * 60
+
+# Periodic FAISS durability checkpoints during long bulk jobs so a crash or
+# OOM mid-job does not lose all vectors persisted to SQLite so far.
+CHECKPOINT_CHUNKS = 1000
+CHECKPOINT_SECONDS = 30.0
+# How often _process_bulk_job checks cancellation while awaiting an extraction
+# future, and the total cap spent waiting for in-flight futures on cancel.
+FUTURE_POLL_SECONDS = 0.5
+CANCEL_DRAIN_SECONDS = 5.0
 
 # What a job needs to run again after a restart is kept on its row (E7): the
 # kind and the arguments. A job over this many files keeps none, rather than
@@ -286,6 +295,13 @@ class UploadService:
         self._queues_lock = threading.Lock()
         # Cancellation flags
         self._cancel_flags: Dict[int, bool] = {}
+        # Jobs forcefully failed by the stall watchdog; if their thread wakes
+        # up later it must not overwrite the failed DB row.
+        self._stalled_jobs: set = set()
+        # Jobs asked to stop because the process is shutting down (marked
+        # interrupted/failed rather than user-cancelled so they stay runnable).
+        self._shutdown_jobs: set = set()
+        self._shutting_down = False
         # job_id -> monotonic time of its last progress, for running jobs:
         # the stall watchdog stops one that goes quiet (check_stalled_jobs).
         self._last_progress: Dict[int, float] = {}
@@ -306,6 +322,48 @@ class UploadService:
                 if queued.job_id == job_id:
                     return position
         return None
+
+    def _is_stalled(self, job_id: int) -> bool:
+        with self._lock:
+            return job_id in self._stalled_jobs
+
+    def _is_shutdown_stop(self, job_id: int) -> bool:
+        with self._lock:
+            return job_id in self._shutdown_jobs
+
+    def request_shutdown(self, timeout: float = 5.0) -> None:
+        """Stop dispatching queued jobs and ask running ones to checkpoint and exit.
+
+        Called during application shutdown before ``indexer_manager.save_all()``
+        so active worker threads flush their progress instead of being cut off
+        mid-write or keeping the process alive indefinitely. Pending jobs stay
+        ``pending`` in the database and are re-queued on next startup by
+        ``recover_orphaned_jobs()``.
+        """
+        with self._lock:
+            self._shutting_down = True
+            # Drop waiting jobs from memory so finishing threads cannot start
+            # them during shutdown; their DB rows stay pending for next start.
+            self._queue.clear()
+            running = list(self._active_threads.items())
+            for jid, _ in running:
+                self._cancel_flags[jid] = True
+                self._shutdown_jobs.add(jid)
+        try:
+            if not running:
+                return
+            logger.info(f"Waiting up to {timeout:.1f}s for {len(running)} active index job(s) to checkpoint...")
+            deadline = time.monotonic() + max(0.0, float(timeout))
+            for jid, thread in running:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                thread.join(timeout=remaining)
+                if thread.is_alive():
+                    logger.warning(f"Index job {jid} did not finish within shutdown timeout")
+        finally:
+            with self._lock:
+                self._shutting_down = False
 
     def _check_queue_capacity(self) -> None:
         """Refuse submission only when the waiting list itself is full.
@@ -347,10 +405,14 @@ class UploadService:
 
     def _watch_for_stalls(self) -> None:
         while True:
+            if self._shutting_down:
+                return
             timeout = int(settings.job_stall_timeout_seconds or 0)
             if not timeout:
                 return
             time.sleep(max(5.0, min(60.0, timeout / 4)))
+            if self._shutting_down:
+                return
             try:
                 self.check_stalled_jobs()
             except Exception as e:  # noqa: BLE001 - the watchdog must keep watching
@@ -378,6 +440,7 @@ class UploadService:
                        if now - self._last_progress.get(jid, now) > timeout]
             for jid in stalled:
                 self._cancel_flags[jid] = True
+                self._stalled_jobs.add(jid)
                 self._active_threads.pop(jid, None)
                 self._active_collections.pop(jid, None)
                 self._active_light.discard(jid)
@@ -526,6 +589,8 @@ class UploadService:
         """Start as many waiting jobs as the caps allow."""
         while True:
             with self._lock:
+                if self._shutting_down:
+                    return
                 picked = self._next_job()
                 if picked is None:
                     return
@@ -558,28 +623,33 @@ class UploadService:
         try:
             job.target(*job.args)
         except Exception as e:
-            logger.error(f"Index job {job.job_id} crashed: {e}", exc_info=True)
-            ops_counters.incr("jobs_failed", "index")
-            try:
-                app_db.update_upload_job(
-                    job.job_id, status="failed", error=str(e), current_file=None
-                )
-            except Exception:
-                logger.exception(f"Could not mark job {job.job_id} failed")
-            self._broadcast_event(ProgressEvent(
-                job_id=job.job_id,
-                event_type="job_error",
-                phase=UploadPhase.FAILED.value,
-                error=str(e),
-            ))
+            if not self._is_stalled(job.job_id):
+                logger.error(f"Index job {job.job_id} crashed: {e}", exc_info=True)
+                ops_counters.incr("jobs_failed", "index")
+                try:
+                    app_db.update_upload_job(
+                        job.job_id, status="failed", error=str(e), current_file=None
+                    )
+                except Exception:
+                    logger.exception(f"Could not mark job {job.job_id} failed")
+                self._broadcast_event(ProgressEvent(
+                    job_id=job.job_id,
+                    event_type="job_error",
+                    phase=UploadPhase.FAILED.value,
+                    error=str(e),
+                ))
         finally:
             with self._lock:
+                was_stalled = job.job_id in self._stalled_jobs
+                self._stalled_jobs.discard(job.job_id)
+                self._shutdown_jobs.discard(job.job_id)
                 self._active_threads.pop(job.job_id, None)
                 self._active_collections.pop(job.job_id, None)
                 self._active_light.discard(job.job_id)
                 self._cancel_flags.pop(job.job_id, None)
                 self._last_progress.pop(job.job_id, None)
-            self._dispatch()
+            if not was_stalled:
+                self._dispatch()
 
     def recover_orphaned_jobs(self) -> Dict[str, int]:
         """Close out jobs the last process left mid-flight. Call once at startup.
@@ -2270,26 +2340,77 @@ class UploadService:
                     f"{doc_metadata.total_chunks} chunks"
                 )
 
+            def cleanup_one(work: _BulkFileWork):
+                """Release quota reservation and remove any staged copy for one file."""
+                held = work.held_bytes
+                if held:
+                    work.held_bytes = 0
+                    storage_quota.release(collection_id, held)
+                if work.cleanup:
+                    try:
+                        work.cleanup()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            f"Cleanup failed for {work.display_name}: {cleanup_error}"
+                        )
+
             def discard(entries):
                 """Give back the staged copies of files that will not be indexed."""
                 for entry in entries:
-                    work = entry[1]
-                    storage_quota.release(collection_id, work.held_bytes)
-                    work.held_bytes = 0
-                    if work.cleanup:
-                        try:
-                            work.cleanup()
-                        except Exception as cleanup_error:
-                            logger.warning(
-                                f"Cleanup failed for {work.display_name}: {cleanup_error}"
-                            )
+                    cleanup_one(entry[1])
+
+            chunks_since_save = 0
+            last_save_at = time.monotonic()
+
+            def maybe_checkpoint(added_chunks: int):
+                """Periodically flush FAISS to disk during large jobs so a crash
+                or OOM never loses hours of already-committed SQLite chunks."""
+                nonlocal chunks_since_save, last_save_at
+                chunks_since_save += max(0, int(added_chunks))
+                if results["documents_processed"] <= 0:
+                    return
+                now = time.monotonic()
+                if chunks_since_save >= CHECKPOINT_CHUNKS or now - last_save_at >= CHECKPOINT_SECONDS:
+                    try:
+                        indexer.save_index()
+                        chunks_since_save = 0
+                        last_save_at = now
+                    except Exception as checkpoint_error:
+                        logger.warning(
+                            f"Checkpoint save failed mid-job {job_id}: {checkpoint_error}"
+                        )
 
             def finish_cancelled():
-                """Close the job out as cancelled. Indexed files are kept."""
+                """Close the job out as cancelled (or interrupted on shutdown).
+                Indexed files are kept and flushed to disk."""
                 if results["documents_processed"] > 0:
                     # Keep the on-disk FAISS index consistent with the chunk
                     # rows already committed to SQLite.
                     indexer.save_index()
+                if self._is_stalled(job_id):
+                    # Stall watchdog already failed the job and freed its slot;
+                    # do not overwrite the stall status or error.
+                    return
+                if self._is_shutdown_stop(job_id):
+                    logger.info(
+                        f"Job {job_id} paused for server shutdown after "
+                        f"{results['documents_processed']}/{total_files} files"
+                    )
+                    app_db.update_upload_job(
+                        job_id,
+                        status="failed",
+                        processed_files=resolved,
+                        current_file=None,
+                        error=INTERRUPTED_REASON,
+                        result_summary=json.dumps(results),
+                    )
+                    self._broadcast_event(ProgressEvent(
+                        job_id=job_id,
+                        event_type="job_error",
+                        phase=UploadPhase.FAILED.value,
+                        error=INTERRUPTED_REASON,
+                    ))
+                    return
                 logger.info(
                     f"Job {job_id} cancelled by user after "
                     f"{results['documents_processed']}/{total_files} files"
@@ -2371,16 +2492,26 @@ class UploadService:
                     logger.warning(
                         f"Bulk batch of {len(batch)} files failed ({e}); retrying per file"
                     )
-                    for idx, work, prep in batch:
+                    added_chunks = 0
+                    for i, (idx, work, prep) in enumerate(batch):
+                        if self._is_cancelled(job_id):
+                            discard(batch[i:])
+                            break
                         try:
                             meta = indexer.index_prepared_documents([prep])[0]
                             complete_file(idx, work, meta)
+                            added_chunks += meta.total_chunks
                         except Exception as file_error:
                             fail_file(idx, work, file_error)
+                    if added_chunks:
+                        maybe_checkpoint(added_chunks)
                     return
 
+                added_chunks = 0
                 for (idx, work, _), meta in zip(batch, metas):
                     complete_file(idx, work, meta)
+                    added_chunks += meta.total_chunks
+                maybe_checkpoint(added_chunks)
 
             # document id -> the first file of this job with those bytes
             claimed: Dict[str, str] = {}
@@ -2418,6 +2549,29 @@ class UploadService:
                         collection_id=collection_id, uploaded_by=uploaded_by,
                     )
 
+            def drain_cancelled_futures(entries):
+                """Clean up in-flight extraction futures within a bounded window.
+
+                Futures that are still running past the deadline get a done
+                callback so their staged copies and quota reservations are
+                still reclaimed the moment the worker returns.
+                """
+                executor.shutdown(wait=False, cancel_futures=True)
+                deadline = time.monotonic() + CANCEL_DRAIN_SECONDS
+                for _idx, work, future in entries:
+                    if future.cancel():
+                        cleanup_one(work)
+                        continue
+                    remaining = max(0.0, deadline - time.monotonic())
+                    try:
+                        future.result(timeout=remaining)
+                    except FutureTimeout:
+                        future.add_done_callback(lambda _f, w=work: cleanup_one(w))
+                        continue
+                    except Exception:
+                        pass
+                    cleanup_one(work)
+
             work_iter = iter(enumerate(works, 1))
             pending = deque()
 
@@ -2436,18 +2590,8 @@ class UploadService:
 
                 while pending:
                     if self._is_cancelled(job_id):
-                        # Staged-but-never-indexed files (in-flight futures and
-                        # the unflushed accumulator) get their cleanup hook so
-                        # cancelled jobs don't leave stray library copies.
-                        executor.shutdown(wait=False, cancel_futures=True)
-                        staged = []
-                        for idx, work, future in pending:
-                            try:
-                                future.result(timeout=30)
-                            except Exception:
-                                continue  # never staged; nothing to clean up
-                            staged.append((idx, work, None))
-                        discard(staged + batcher.drain())
+                        drain_cancelled_futures(list(pending))
+                        discard(batcher.drain())
                         finish_cancelled()
                         return
 
@@ -2470,17 +2614,37 @@ class UploadService:
                     )
                     logger.info(f"Indexing ({idx}/{total_files}): {work.display_name}")
 
+                    cancelled_while_waiting = False
                     try:
-                        index_path, prepared = future.result()
+                        while True:
+                            try:
+                                index_path, prepared = future.result(timeout=FUTURE_POLL_SECONDS)
+                                break
+                            except FutureTimeout:
+                                if self._is_cancelled(job_id):
+                                    cancelled_while_waiting = True
+                                    break
                     except Exception as e:
                         fail_file(idx, work, e)
                         continue
+
+                    if cancelled_while_waiting:
+                        pending.appendleft((idx, work, future))
+                        drain_cancelled_futures(list(pending))
+                        discard(batcher.drain())
+                        finish_cancelled()
+                        return
 
                     if prepared is None:
                         # Tabular file (structured-only path): flush what's
                         # pending first so completion events stay ordered,
                         # then index it through the single-file path.
                         persist_batch(batcher.drain())
+                        if self._is_cancelled(job_id):
+                            pending.appendleft((idx, work, future))
+                            drain_cancelled_futures(list(pending))
+                            finish_cancelled()
+                            return
                         try:
                             doc_metadata = indexer.index_document_with_progress(
                                 index_path,
@@ -2495,6 +2659,7 @@ class UploadService:
                             fail_file(idx, work, e)
                             continue
                         complete_file(idx, work, doc_metadata)
+                        maybe_checkpoint(doc_metadata.total_chunks)
                         continue
 
                     persist_batch(batcher.add((idx, work, prepared), len(prepared.chunks)))
@@ -2511,6 +2676,9 @@ class UploadService:
 
             if results["documents_processed"] > 0:
                 indexer.save_index()
+
+            if self._is_stalled(job_id):
+                return
 
             # A4: the new papers' records are read next, as a Library job of
             # their own, queued before this job reads as complete so the
@@ -2546,7 +2714,6 @@ class UploadService:
                 f"Bulk index job {job_id} failed (collection '{collection_id}', "
                 f"{type(e).__name__}): {e}"
             )
-            ops_counters.incr("jobs_failed", "index")
             error_code = getattr(e, "code", None)
             if error_code:
                 results["error_code"] = error_code
@@ -2557,19 +2724,21 @@ class UploadService:
                     indexer.save_index()
                 except Exception as save_error:
                     logger.error(f"Could not save index after job failure: {save_error}")
-            app_db.update_upload_job(
-                job_id,
-                status="failed",
-                phase=UploadPhase.FAILED.value,
-                error=str(e),
-                result_summary=json.dumps(results),
-            )
-            self._broadcast_event(ProgressEvent(
-                job_id=job_id,
-                event_type="job_error",
-                phase=UploadPhase.FAILED.value,
-                error=str(e),
-            ))
+            if not self._is_stalled(job_id):
+                ops_counters.incr("jobs_failed", "index")
+                app_db.update_upload_job(
+                    job_id,
+                    status="failed",
+                    phase=UploadPhase.FAILED.value,
+                    error=str(e),
+                    result_summary=json.dumps(results),
+                )
+                self._broadcast_event(ProgressEvent(
+                    job_id=job_id,
+                    event_type="job_error",
+                    phase=UploadPhase.FAILED.value,
+                    error=str(e),
+                ))
 
         finally:
             # Files staged but never committed (cancellation, or a crash

@@ -1,13 +1,13 @@
 <template>
   <article class="py-5 min-w-0">
     <div class="flex items-start gap-3">
-      <span class="text-sm text-base-content/70 tabular-nums pt-0.5 shrink-0">{{ index + 1 }}.</span>
+      <span class="font-mono text-xs text-base-content/55 tabular-nums pt-1 w-6 text-right shrink-0">{{ String(index + 1).padStart(2, '0') }}</span>
       <PagePreview :source="result" :href="href" class="hidden sm:block" />
       <div class="min-w-0 flex-1">
-        <h4 class="font-semibold text-base break-words">{{ displayName }}</h4>
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-sm text-base-content/75">
-          <span v-if="location">{{ location }}</span>
-          <span v-if="result.source_format" class="uppercase text-xs">{{ result.source_format }}</span>
+        <h4 class="font-semibold text-[15px] leading-snug break-words">{{ displayName }}</h4>
+        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-xs text-base-content/70">
+          <span v-if="location" class="font-mono text-primary">{{ location }}</span>
+          <span v-if="result.source_format" class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-base-200 border border-base-300/80">{{ result.source_format }}</span>
           <span v-if="showLabel(result.sensitivity)" class="badge badge-sm" :class="labelBadgeClass(result.sensitivity)">{{ result.sensitivity }}</span>
         </div>
         <SupersedeNote :source="result" />

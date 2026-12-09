@@ -1,24 +1,101 @@
 @import "tailwindcss";
-/* Self-hosted variable Inter: one font file, every weight, no CDN — the
-   app has to look the same air-gapped as it does online. */
+/* Self-hosted variable fonts: no CDN — Clio looks identical air-gapped as online.
+   Newsreader brings editorial/archival warmth to display titles & headings,
+   Inter keeps controls and reading crisp, and JetBrains Mono stamps folio metadata. */
 @import "@fontsource-variable/inter";
-/* Only the themes the Settings picker offers — "all" ships every DaisyUI
-   theme in the bundle for no benefit. `--default`/`--prefersdark` keep
-   light/dark following the OS scheme until the user picks explicitly. */
+@import "@fontsource-variable/newsreader";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Keep DaisyUI's curated themes alongside Clio's two signature archival themes. */
 @plugin "daisyui" {
-   themes: light --default, dark --prefersdark, cupcake, dracula, nord;
+  themes: light, dark, cupcake, dracula, nord;
+}
+
+/* ─── Signature Clio Themes ─────────────────────────────────────────── */
+/* Clio Parchment: warm sunlit vellum, deep iron-gall ink, Aegean slate-indigo
+   from Clio's mark, burnished Helicon brass, and a whisper of Tyrian plum. */
+@plugin "daisyui/theme" {
+  name: "clio";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: oklch(98.2% 0.008 82);
+  --color-base-200: oklch(95.4% 0.011 80);
+  --color-base-300: oklch(89.5% 0.015 78);
+  --color-base-content: oklch(23% 0.022 252);
+  --color-primary: oklch(36.5% 0.075 248);
+  --color-primary-content: oklch(98% 0.008 82);
+  --color-secondary: oklch(54% 0.098 68);
+  --color-secondary-content: oklch(98.5% 0.006 82);
+  --color-accent: oklch(46% 0.11 316);
+  --color-accent-content: oklch(98% 0.008 82);
+  --color-neutral: oklch(25.5% 0.024 250);
+  --color-neutral-content: oklch(95.5% 0.01 82);
+  --color-info: oklch(52% 0.09 235);
+  --color-info-content: oklch(98% 0.006 235);
+  --color-success: oklch(47% 0.095 156);
+  --color-success-content: oklch(98% 0.006 156);
+  --color-warning: oklch(68% 0.135 74);
+  --color-warning-content: oklch(24% 0.03 65);
+  --color-error: oklch(52% 0.155 24);
+  --color-error-content: oklch(98% 0.006 24);
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
+
+/* Clio Nocturne: deep Aegean obsidian slate with Helicon gilt brass primary
+   and warm vellum ink — authoritative night reading room, never cyber-neon. */
+@plugin "daisyui/theme" {
+  name: "clio-dark";
+  default: false;
+  prefersdark: true;
+  color-scheme: "dark";
+  --color-base-100: oklch(20.5% 0.020 252);
+  --color-base-200: oklch(17% 0.018 252);
+  --color-base-300: oklch(27.5% 0.024 250);
+  --color-base-content: oklch(92.5% 0.012 82);
+  --color-primary: oklch(76.5% 0.115 76);
+  --color-primary-content: oklch(18% 0.022 252);
+  --color-secondary: oklch(68% 0.075 215);
+  --color-secondary-content: oklch(17% 0.02 250);
+  --color-accent: oklch(72% 0.088 45);
+  --color-accent-content: oklch(17% 0.02 250);
+  --color-neutral: oklch(26% 0.022 250);
+  --color-neutral-content: oklch(92.5% 0.012 82);
+  --color-info: oklch(70% 0.10 225);
+  --color-info-content: oklch(18% 0.02 225);
+  --color-success: oklch(68% 0.11 158);
+  --color-success-content: oklch(18% 0.02 158);
+  --color-warning: oklch(78% 0.13 78);
+  --color-warning-content: oklch(20% 0.03 70);
+  --color-error: oklch(66% 0.15 24);
+  --color-error-content: oklch(18% 0.02 24);
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
 }
 
 /* ─── Type & surface tokens ─────────────────────────────────────────── */
-/* The design language is theme-agnostic (see .impeccable.md): it comes
-   from type, rhythm and restraint, never from a palette. These tokens are
-   the only global opinions — a real typeface with its optical features on,
-   tight tracking at display sizes, and one radius scale used everywhere. */
+/* Clio's visual voice works across every theme: Newsreader optical serif for
+   editorial titles & brand wordmark, Inter for quiet clarity, JetBrains Mono
+   for folio citations and metadata stamps. */
 @theme {
+  --font-serif: "Newsreader Variable", "Newsreader", Georgia, "Times New Roman", serif;
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system,
     "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas,
-    "Liberation Mono", monospace;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono",
+    SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --radius-field: 0.5rem;
   --radius-box: 0.75rem;
 }
@@ -41,7 +118,87 @@ html {
    should win everywhere (type, focus) and never set sizes or radii on
    bare elements — a `button { font: inherit }` here would flatten every
    .btn-xs to body size. */
-h1, h2, h3 { letter-spacing: -0.01em; }
+h1, h2, h3 { letter-spacing: -0.012em; }
+
+/* Signature Clio display serif & archival chrome primitives */
+.clio-display {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  letter-spacing: -0.02em;
+  font-variation-settings: "opsz" 28;
+}
+
+.clio-wordmark {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  font-variation-settings: "opsz" 20;
+}
+
+/* Razor-thin woven codex headband across the top of the app shell */
+.clio-top-rule {
+  height: 2.5px;
+  flex-shrink: 0;
+  background: linear-gradient(
+    90deg,
+    var(--color-primary) 0%,
+    var(--color-secondary) 48%,
+    var(--color-accent) 82%,
+    color-mix(in oklch, var(--color-primary) 45%, transparent) 100%
+  );
+}
+
+/* Framed archival medallion for Clio's mark on empty states */
+.clio-medallion {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1rem;
+  background: radial-gradient(
+    circle at 30% 20%,
+    color-mix(in oklch, var(--color-secondary) 14%, var(--color-base-100)),
+    var(--color-base-100) 70%
+  );
+  border: 1px solid color-mix(in oklch, var(--color-base-content) 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklch, var(--color-base-100) 80%, transparent),
+    0 6px 20px -10px color-mix(in oklch, var(--color-primary) 35%, transparent);
+}
+
+/* Tactile writing / search instrument composer frame */
+.clio-composer {
+  background-color: var(--color-base-100);
+  border: 1px solid color-mix(in oklch, var(--color-base-content) 18%, transparent);
+  box-shadow:
+    0 1px 2px color-mix(in oklch, var(--color-base-content) 6%, transparent),
+    0 8px 24px -16px color-mix(in oklch, var(--color-primary) 22%, transparent);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.clio-composer:focus-within {
+  border-color: color-mix(in oklch, var(--color-primary) 75%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklch, var(--color-primary) 13%, transparent),
+    0 10px 28px -14px color-mix(in oklch, var(--color-primary) 28%, transparent);
+}
+
+/* Archival search passage highlight: warm brass/ochre wash instead of neon yellow */
+mark {
+  background-color: color-mix(in oklch, var(--color-secondary) 22%, transparent);
+  color: inherit;
+  border-radius: 0.2rem;
+  padding: 0.02em 0.2em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  box-shadow: inset 0 -1.5px 0 color-mix(in oklch, var(--color-secondary) 65%, transparent);
+}
+[data-theme="clio-dark"] mark {
+  background-color: color-mix(in oklch, var(--color-primary) 22%, transparent);
+  box-shadow: inset 0 -1.5px 0 color-mix(in oklch, var(--color-primary) 70%, transparent);
+}
 
 /* Focus is the one affordance that must be visible in every theme. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -131,8 +288,8 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   margin-bottom: 0.5rem;
 }
 .chat-markdown > :first-child { margin-top: 0; }
-.chat-markdown h1 { font-size: 1.15rem; }
-.chat-markdown h2 { font-size: 1.05rem; }
+.chat-markdown h1 { font-family: var(--font-serif); font-size: 1.25rem; font-weight: 600; }
+.chat-markdown h2 { font-family: var(--font-serif); font-size: 1.125rem; font-weight: 600; }
 .chat-markdown h3 { font-size: 0.975rem; }
 .chat-markdown h4 { font-size: 0.9rem; color: color-mix(in oklch, var(--color-base-content) 80%, transparent); }
 .chat-markdown p { margin: 0; }
@@ -430,6 +587,7 @@ html, body { overscroll-behavior-y: none; }
 .brand-art {
   background: center / contain no-repeat var(--brand-art-light);
 }
+[data-theme="clio-dark"] .brand-art,
 [data-theme="dark"] .brand-art,
 [data-theme="dracula"] .brand-art {
   background-image: var(--brand-art-dark);
@@ -604,19 +762,24 @@ html, body { overscroll-behavior-y: none; }
    "[Source N]" so a selection copied out of an answer still says what it cites. */
 .cite-ref {
   display: inline;
-  margin-left: 0.2em;
-  padding: 0.05em 0.35em;
+  margin-left: 0.22em;
+  padding: 0.06em 0.38em;
   border-radius: 0.3125rem;
-  font-size: 0.8em;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 0.74em;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
   color: var(--color-primary);
-  background-color: color-mix(in oklch, var(--color-primary) 12%, transparent);
-  transition: background-color 120ms ease;
+  border: 1px solid color-mix(in oklch, var(--color-primary) 26%, transparent);
+  background-color: color-mix(in oklch, var(--color-primary) 9%, transparent);
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.cite-ref:hover { background-color: color-mix(in oklch, var(--color-primary) 24%, transparent); }
+.cite-ref:hover {
+  border-color: color-mix(in oklch, var(--color-primary) 55%, transparent);
+  background-color: color-mix(in oklch, var(--color-primary) 18%, transparent);
+}
 .cite-ref + .cite-ref { margin-left: 0.15em; }
 
 /* Composer: the field grows with the message and stops at a reading height. */

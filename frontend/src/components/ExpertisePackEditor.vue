@@ -12,6 +12,26 @@
         </button>
       </div>
 
+      <!-- Optional starter template selector (create mode only) -->
+      <div v-if="isNew" class="form-control">
+        <label class="label pb-1" for="pack-template">
+          <span class="label-text font-medium">Start from a template</span>
+          <span class="label-text-alt text-base-content/50">optional — fills the fields below so you can edit them</span>
+        </label>
+        <select
+          id="pack-template"
+          v-model="selectedTemplateId"
+          class="select select-bordered select-sm w-full"
+          data-testid="pack-template-select"
+          @change="applySelectedTemplate"
+        >
+          <option value="">Blank instructions</option>
+          <option v-for="tpl in INSTRUCTION_TEMPLATES" :key="tpl.id" :value="tpl.id">
+            {{ tpl.category }} — {{ tpl.name }}
+          </option>
+        </select>
+      </div>
+
       <!-- Name -->
       <div class="form-control">
         <label class="label pb-1" for="pack-name">
@@ -127,11 +147,16 @@ import { aiText } from '../utils/terminology'
 import { X, Save, Trash2 } from 'lucide-vue-next'
 import { useExpertiseStore } from '../stores/expertiseStore'
 import { useUiStore } from '../stores/uiStore'
+import { INSTRUCTION_TEMPLATES } from '../utils/instructionTemplates'
 
 const props = defineProps({
   pack: {
     type: Object,
     default: null,   // null = creating new
+  },
+  template: {
+    type: Object,
+    default: null,   // optional starter template when creating new
   },
 })
 
@@ -140,27 +165,42 @@ const emit = defineEmits(['save', 'cancel', 'delete'])
 const store = useExpertiseStore()
 
 const isNew = computed(() => !props.pack)
+const selectedTemplateId = ref(props.pack ? '' : (props.template?.id ?? ''))
 
+const seed = props.pack || props.template
 const form = ref({
-  name: props.pack?.name ?? '',
-  description: props.pack?.description ?? '',
-  body: props.pack?.body ?? '',
+  name: seed?.name ?? '',
+  description: seed?.description ?? '',
+  body: seed?.body ?? '',
 })
 
 const errors = ref({ name: '', body: '' })
 const saving = ref(false)
 const saveError = ref('')
 
-// Keep form in sync if parent swaps the pack prop
-watch(() => props.pack, (p) => {
+// Keep form in sync if parent swaps the pack or starter template prop
+watch(() => [props.pack, props.template], ([p, tpl]) => {
+  const next = p || tpl
+  selectedTemplateId.value = p ? '' : (tpl?.id ?? '')
   form.value = {
-    name: p?.name ?? '',
-    description: p?.description ?? '',
-    body: p?.body ?? '',
+    name: next?.name ?? '',
+    description: next?.description ?? '',
+    body: next?.body ?? '',
   }
   errors.value = { name: '', body: '' }
   saveError.value = ''
 })
+
+function applySelectedTemplate() {
+  const tpl = INSTRUCTION_TEMPLATES.find(t => t.id === selectedTemplateId.value)
+  form.value = {
+    name: tpl?.name ?? '',
+    description: tpl?.description ?? '',
+    body: tpl?.body ?? '',
+  }
+  errors.value = { name: '', body: '' }
+  saveError.value = ''
+}
 
 // 403 means the server's admin gate refused: say so plainly rather than
 // showing a bare "Request failed with status code 403".

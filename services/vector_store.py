@@ -82,6 +82,29 @@ def fuse_scores(semantic: Dict[str, float], keyword: Dict[str, float], chunk_ids
     }
 
 
+def _normalize_vectors(vectors: np.ndarray) -> np.ndarray:
+    """L2-normalize a 2D embedding matrix without letting zero-norm rows inject NaN."""
+    arr = np.asarray(vectors, dtype=np.float32)
+    if arr.size == 0:
+        return arr
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Embedding model returned non-finite (NaN or Inf) vector values")
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    safe_norms = np.where(norms > 0.0, norms, 1.0)
+    return (arr / safe_norms).astype(np.float32, copy=False)
+
+
+def _normalize_query(vector: np.ndarray) -> np.ndarray:
+    """L2-normalize a 1D query vector safely for FAISS cosine similarity."""
+    arr = np.asarray(vector, dtype=np.float32).reshape(1, -1)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Query embedding contains non-finite (NaN or Inf) values")
+    norm = float(np.linalg.norm(arr))
+    if norm > 0.0:
+        arr = arr / norm
+    return arr.astype(np.float32, copy=False)
+
+
 class VectorStore:
     """
     FAISS-based vector store with SQLite metadata storage.
@@ -456,10 +479,12 @@ class VectorStore:
     def close(self):
         """Close the vector store and release resources."""
         logger.info("Closing vector store...")
-        # Clear references to allow garbage collection
-        self._closed = True
-        self._index = None
-        self.metadata_store = None
+        # Acquire the index lock so closing cannot race an in-flight FAISS
+        # read, write, or save.
+        with self._index_lock:
+            self._closed = True
+            self._index = None
+            self.metadata_store = None
 
     def add_chunks(self, chunks: List[ChunkMetadata], embeddings: Optional[np.ndarray]):
         """
@@ -478,10 +503,10 @@ class VectorStore:
         if len(chunks) == 0:
             return
 
-        # Normalize embeddings for cosine similarity
+        # Normalize embeddings for cosine similarity (safe against zero-norm / NaN)
         embeddings_normalized = None
         if embeddings is not None:
-            embeddings_normalized = embeddings / np.linalg.norm(embeddings, axis=1, keepdims=True)
+            embeddings_normalized = _normalize_vectors(embeddings)
 
         # Re-indexed chunk_ids get a fresh row id from INSERT OR REPLACE, so
         # evict any existing vectors for them first to avoid orphaned ids.
@@ -502,7 +527,7 @@ class VectorStore:
                     [chunk.chunk_id for chunk in chunks]
                 )
                 ids = np.asarray([id_by_chunk[chunk.chunk_id] for chunk in chunks], dtype=np.int64)
-                self.index.add_with_ids(embeddings_normalized.astype(np.float32), ids)
+                self.index.add_with_ids(embeddings_normalized, ids)
 
         # Add to BM25 index for keyword search
         bm25_docs = [(chunk.chunk_id, chunk.text) for chunk in chunks]
@@ -537,7 +562,7 @@ class VectorStore:
 
     def add_vectors(self, row_ids: List[int], embeddings: np.ndarray) -> None:
         """Give existing chunks their vectors, skipping any deleted meanwhile."""
-        normalized = embeddings / np.linalg.norm(embeddings, axis=1, keepdims=True)
+        normalized = _normalize_vectors(embeddings)
         with self._index_lock:
             present = self.metadata_store.get_chunks_by_rowids(row_ids)
             keep = [i for i, row_id in enumerate(row_ids) if row_id in present]
@@ -545,7 +570,7 @@ class VectorStore:
                 return
             ids = np.asarray([row_ids[i] for i in keep], dtype=np.int64)
             self.index.remove_ids(ids)
-            self.index.add_with_ids(normalized[keep].astype(np.float32), ids)
+            self.index.add_with_ids(normalized[keep], ids)
             self._dirty = True
 
     def searchable_chunks(self) -> int:
@@ -606,8 +631,7 @@ class VectorStore:
             return []
 
         # Normalize query for cosine similarity
-        query_normalized = query_embedding / np.linalg.norm(query_embedding)
-        query_normalized = query_normalized.reshape(1, -1).astype(np.float32)
+        query_normalized = _normalize_query(query_embedding)
 
         # FAISS labels are the chunks' SQLite row ids.
         allowed_ids: Optional[set] = None
@@ -694,8 +718,7 @@ class VectorStore:
         semantic_hits: List[tuple] = []
         vector_limit = min(candidate_limit, self.index.ntotal)
         if vector_limit:
-            query_normalized = query_embedding / np.linalg.norm(query_embedding)
-            query_normalized = query_normalized.reshape(1, -1).astype(np.float32)
+            query_normalized = _normalize_query(query_embedding)
             with stage_timing.stage("vector_search"):
                 semantic_sims, semantic_labels = self._top_matches(query_normalized, vector_limit, allowed_ids)
             semantic_hits = [

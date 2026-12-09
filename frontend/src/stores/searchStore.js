@@ -1,6 +1,7 @@
 import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useCollectionStore } from './collectionStore'
+import { summarizeSearchHits } from '../utils/sourceHighlight'
 
 export const useSearchStore = defineStore('search', () => {
   // Search state
@@ -23,12 +24,24 @@ export const useSearchStore = defineStore('search', () => {
   const lastQuery = ref('')
   const searched = ref(false)
   const lastOptions = ref(null)
+  const lastCollectionId = ref('')
+  // Optional single-source filter picked from the Find source-highlight map.
+  const activeSourceFilter = ref('')
   // Set by another tab that hands a question over to Find (Ask with no model
   // connected): the Find tab runs the query once when it opens.
   const runOnOpen = ref(false)
 
   // Support for multiple AI providers
   const aiResponses = ref([])  // Array of {provider, synthesis, aiUsage}
+
+  // Per-source hit summary for the active collection: drives both the visual
+  // source-highlight grid in Find and live hit indicators in the Sources panel.
+  const matchedSourcesById = computed(() => {
+    const currentId = getCurrentCollectionId()
+    if (!results.value.length) return new Map()
+    if (lastCollectionId.value && lastCollectionId.value !== currentId) return new Map()
+    return summarizeSearchHits(results.value)
+  })
 
   // Search cache - now collection-aware
   const CACHE_KEY = 'clio_search_cache_v2'  // New key to avoid conflicts with old cache
@@ -44,6 +57,8 @@ export const useSearchStore = defineStore('search', () => {
     lastQuery.value = data.query || ''
     searched.value = true
     lastOptions.value = data.options || null
+    lastCollectionId.value = data.collectionId || getCurrentCollectionId()
+    activeSourceFilter.value = ''
 
     // AI responses (one per provider)
     if (data.aiResponses && data.aiResponses.length > 0) {
@@ -228,6 +243,12 @@ export const useSearchStore = defineStore('search', () => {
     searched.value = false
     lastQuery.value = ''
     lastOptions.value = null
+    lastCollectionId.value = ''
+    activeSourceFilter.value = ''
+  }
+
+  function setActiveSourceFilter(sourceId) {
+    activeSourceFilter.value = sourceId || ''
   }
 
   function setQuery(newQuery) {
@@ -247,6 +268,9 @@ export const useSearchStore = defineStore('search', () => {
     results,
     lastQuery,
     lastOptions,
+    lastCollectionId,
+    activeSourceFilter,
+    matchedSourcesById,
     searched,
     aiResponses,
     runOnOpen,
@@ -254,6 +278,7 @@ export const useSearchStore = defineStore('search', () => {
     // Actions
     setSearchResults,
     clearResults,
+    setActiveSourceFilter,
     setQuery,
     setTopK,
     // Cache functions

@@ -82,4 +82,17 @@ describe('Saved instructions are admin-written', () => {
     expect(toasts.at(-1).message).toContain('Only an administrator')
     expect(toasts.at(-1).type).toBe('error')
   })
+
+  it('hides starter templates from non-administrators and lets administrators pre-fill the editor', async () => {
+    const nonAdmin = await mountLibrary({ admin: false, packs: [] })
+    expect(nonAdmin.find('[data-testid="instruction-templates"]').exists()).toBe(false)
+
+    const admin = await mountLibrary({ admin: true, packs: [] })
+    expect(admin.find('[data-testid="instruction-templates"]').exists()).toBe(true)
+    await admin.get('[data-testid="use-template-operating-experience"]').trigger('click')
+    await flushPromises()
+
+    expect(admin.get('#pack-name').element.value).toBe('Operating experience (OE) review')
+    expect(admin.get('#pack-body').element.value).toContain('Operating Experience (OE) Review')
+  })
 })

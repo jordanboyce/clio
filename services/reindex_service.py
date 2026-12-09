@@ -12,6 +12,8 @@ import os
 import logging
 import asyncio
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Optional, List, Callable, Dict, Any, Tuple
 from services.app_database import app_db
@@ -28,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 _EXTENSION_RE = re.compile(r"^\.[a-z0-9][a-z0-9_+\-]{0,19}$")
 MAX_REINDEX_EXTENSIONS = 20
+# Periodic FAISS checkpoints during full re-index so a mid-run crash never
+# leaves SQLite populated with zero vectors on disk.
+REINDEX_CHECKPOINT_DOCS = 50
+REINDEX_CHECKPOINT_SECONDS = 30.0
 # Spreadsheets are indexed into the table store, not as chunks, so they only
 # come back through a full re-index of the collection.
 _TABULAR_EXTENSIONS = frozenset({".csv", ".tsv", ".xlsx", ".xlsm", ".xls"})
@@ -248,6 +254,14 @@ class ReindexService:
         self.reload_callback: Optional[Callable[[str], None]] = None  # Takes collection_id
         # asyncio keeps only a weak reference to tasks; hold them until done.
         self._tasks: set = set()
+        # Guards check-then-create so concurrent start calls cannot launch two
+        # re-indexes at once.
+        self._start_lock = threading.Lock()
+        # Cooperative cancellation flags keyed by job_id.
+        self._cancel_flags: Dict[int, bool] = {}
+        self._cancel_lock = threading.Lock()
+        # Tracks how many documents were processed before a cancel.
+        self._processed_counts: Dict[int, int] = {}
         # job id -> what it is doing inside the current file. Lives here, not
         # on the job row: it changes per embedding batch, means nothing once
         # the job ends, and a large PDF is minutes of work on one progress step.
@@ -264,6 +278,48 @@ class ReindexService:
             "chunks_processed": chunks_done, "chunks_total": chunks_total,
         }
 
+    def cancel_requested(self, job_id: int) -> bool:
+        with self._cancel_lock:
+            return bool(self._cancel_flags.get(job_id))
+
+    def _is_cancelled(self, job_id: int) -> bool:
+        with self._cancel_lock:
+            return bool(self._cancel_flags.get(job_id))
+
+    def cancel_reindex(self, job_id: Optional[int] = None) -> str:
+        """Ask the active re-index job to stop at the next file boundary.
+
+        Returns ``"cancelling"`` if the job is live and will stop cleanly,
+        ``"cancelled"`` if an orphaned DB row was closed out directly, or
+        ``""`` when no matching active job exists.
+        """
+        target_id = job_id if job_id is not None else self.current_job_id
+        if target_id is None:
+            return ""
+        with self._cancel_lock:
+            if self.is_running and self.current_job_id == target_id:
+                self._cancel_flags[target_id] = True
+                logger.info(f"Cancellation requested for re-index job {target_id}")
+                return "cancelling"
+        # Not running in memory: if the DB row is still active (e.g. pending
+        # or orphaned), mark it cancelled directly so it cannot block future runs.
+        row = app_db.get_reindex_job(target_id)
+        if row and row.get("status") in ("pending", "running"):
+            with self._cancel_lock:
+                self._cancel_flags[target_id] = True
+            app_db.update_reindex_job(
+                target_id, status="cancelled", current_file=None,
+                error="Cancelled before finishing",
+            )
+            return "cancelled"
+        return ""
+
+    def request_shutdown(self) -> None:
+        """Ask any running re-index job to stop cleanly at the next file boundary."""
+        with self._cancel_lock:
+            if self.is_running and self.current_job_id is not None:
+                self._cancel_flags[self.current_job_id] = True
+
     def _reindex_documents(self, job_id: int, indexer: DocumentIndexer, vector_store: VectorStore,
                            document_list: List[Dict[str, Any]],
                            decisions: Optional[Dict[str, Dict[str, Any]]] = None) -> List[str]:
@@ -274,11 +330,17 @@ class ReindexService:
         """
         total_docs = len(document_list)
         failures: List[str] = []
+        processed = 0
+        docs_since_save = 0
+        last_save_at = time.monotonic()
 
         def report(phase: str, progress: int, detail: Optional[str], chunks_done: int, chunks_total: int) -> None:
             self._set_live(job_id, phase, detail, progress, chunks_done, chunks_total)
 
         for idx, doc_info in enumerate(document_list, 1):
+            if self._is_cancelled(job_id):
+                logger.info(f"Re-index job {job_id} stopping at file {idx}/{total_docs} after cancellation")
+                break
             doc_path = doc_info["path"]
             source_type = doc_info.get("source_type", "upload")
 
@@ -299,6 +361,8 @@ class ReindexService:
                 _restore_decisions(vector_store.metadata_store, metadata.document_id,
                                    (decisions or {}).get(doc_info.get("document_id") or metadata.document_id))
 
+                processed += 1
+                docs_since_save += 1
                 logger.info(
                     f"Indexed {doc_path.name}: "
                     f"{metadata.total_pages} pages, {metadata.total_chunks} chunks"
@@ -308,6 +372,18 @@ class ReindexService:
                 logger.error(f"Failed to process {doc_path.name}: {e}")
                 failures.append(f"{doc_path.name}: {e}")
 
+            now = time.monotonic()
+            if docs_since_save >= REINDEX_CHECKPOINT_DOCS or (
+                docs_since_save > 0 and now - last_save_at >= REINDEX_CHECKPOINT_SECONDS
+            ):
+                try:
+                    vector_store.save()
+                    docs_since_save = 0
+                    last_save_at = now
+                except Exception as save_err:
+                    logger.warning(f"Re-index job {job_id} checkpoint save failed: {save_err}")
+
+        self._processed_counts[job_id] = processed
         return failures
 
     @staticmethod
@@ -377,24 +453,25 @@ class ReindexService:
             RuntimeError: If a re-indexing job is already running, or a delete
                 job is at work on this collection
         """
-        # Check if already running
-        active_job = app_db.get_active_reindex_job()
-        if active_job:
-            raise RuntimeError(
-                f"Re-indexing job {active_job['id']} is already running"
-            )
-        _refuse_while_removing(collection_id)
-        _refuse_while_adding(collection_id)
+        with self._start_lock:
+            # Check if already running
+            active_job = app_db.get_active_reindex_job()
+            if active_job:
+                raise RuntimeError(
+                    f"Re-indexing job {active_job['id']} is already running"
+                )
+            _refuse_while_removing(collection_id)
+            _refuse_while_adding(collection_id)
 
-        # Create job record with collection info
-        config_snapshot = {
-            "collection_id": collection_id,
-            "embedding_model": embedding_model,
-            "chunk_size": chunk_size,
-            "chunk_overlap": chunk_overlap,
-        }
+            # Create job record with collection info
+            config_snapshot = {
+                "collection_id": collection_id,
+                "embedding_model": embedding_model,
+                "chunk_size": chunk_size,
+                "chunk_overlap": chunk_overlap,
+            }
 
-        job_id = app_db.create_reindex_job(config_snapshot)
+            job_id = app_db.create_reindex_job(config_snapshot)
 
         self._spawn(
             self._run_collection_reindex,
@@ -443,24 +520,26 @@ class ReindexService:
         """
         wanted = normalize_reindex_extensions(extensions)
 
-        active_job = app_db.get_active_reindex_job()
-        if active_job:
-            raise RuntimeError(
-                f"Re-indexing job {active_job['id']} is already running"
-            )
-        _refuse_while_removing(collection_id)
+        with self._start_lock:
+            active_job = app_db.get_active_reindex_job()
+            if active_job:
+                raise RuntimeError(
+                    f"Re-indexing job {active_job['id']} is already running"
+                )
+            _refuse_while_removing(collection_id)
+            _refuse_while_adding(collection_id)
 
-        if indexer_provider is None or documents_dir is None:
-            from services.indexer_manager import indexer_manager
-            indexer_provider = indexer_provider or indexer_manager.get_indexer
-            documents_dir = documents_dir or indexer_manager.get_documents_path(collection_id)
+            if indexer_provider is None or documents_dir is None:
+                from services.indexer_manager import indexer_manager
+                indexer_provider = indexer_provider or indexer_manager.get_indexer
+                documents_dir = documents_dir or indexer_manager.get_documents_path(collection_id)
 
-        config_snapshot = {
-            "collection_id": collection_id,
-            "extensions": wanted,
-            "scope": "extensions",
-        }
-        job_id = app_db.create_reindex_job(config_snapshot)
+            config_snapshot = {
+                "collection_id": collection_id,
+                "extensions": wanted,
+                "scope": "extensions",
+            }
+            job_id = app_db.create_reindex_job(config_snapshot)
 
         self._spawn(
             self._run_extension_reindex,
@@ -497,10 +576,18 @@ class ReindexService:
             chunk_overlap: Overlap size
             embedding_dim: Embedding dimensions
         """
+        vector_store: Optional[VectorStore] = None
         try:
             self.is_running = True
             self.current_job_id = job_id
             self.current_collection_id = collection_id
+
+            if self._is_cancelled(job_id):
+                app_db.update_reindex_job(
+                    job_id, status="cancelled", processed_documents=0,
+                    current_file=None, error="Cancelled before starting",
+                )
+                return
 
             # Update job status
             app_db.update_reindex_job(job_id, status="running")
@@ -572,6 +659,13 @@ class ReindexService:
             total_docs = len(document_list)
             app_db.update_reindex_job(job_id, total_documents=total_docs)
 
+            if self._is_cancelled(job_id):
+                app_db.update_reindex_job(
+                    job_id, status="cancelled", processed_documents=0,
+                    current_file=None, error="Cancelled before clearing the existing index",
+                )
+                return
+
             if total_docs == 0:
                 # Nothing to rebuild: an empty collection may take the new
                 # model at once, since no vectors carry the old one.
@@ -613,6 +707,29 @@ class ReindexService:
             logger.info("Saving re-indexed data to disk...")
             self._set_live(job_id, "saving", "Saving the new index")
             vector_store.save()
+
+            if self._is_cancelled(job_id):
+                # Keep REINDEX_PENDING on disk so the next re-index seamlessly
+                # picks up the documents not yet reached.
+                processed = self._processed_counts.get(job_id, 0)
+                if self.reload_callback:
+                    try:
+                        self.reload_callback(collection_id)
+                    except Exception as e:
+                        logger.error(f"Failed to reload indexer after cancelled re-index: {e}")
+                app_db.update_reindex_job(
+                    job_id,
+                    status="cancelled",
+                    processed_documents=processed,
+                    current_file=None,
+                    error=(
+                        f"Stopped after {processed} of {total_docs} file(s). "
+                        f"Run re-index again to finish the rest."
+                    ),
+                )
+                logger.info(f"Re-indexing job {job_id} for collection {collection_id} cancelled at {processed}/{total_docs}")
+                return
+
             # Every source was either put back or named as a failure below.
             _clear_pending(indexes_dir)
             # B8: the new vectors are on disk; only now does the collection's
@@ -640,10 +757,18 @@ class ReindexService:
             )
 
         finally:
+            if vector_store is not None:
+                try:
+                    vector_store.close()
+                except Exception as close_err:
+                    logger.debug(f"Closing temporary reindex vector store failed: {close_err}")
             self.is_running = False
             self.current_job_id = None
             self.current_collection_id = None
             self._live.pop(job_id, None)
+            self._processed_counts.pop(job_id, None)
+            with self._cancel_lock:
+                self._cancel_flags.pop(job_id, None)
 
     def _run_extension_reindex(
         self,
@@ -676,7 +801,15 @@ class ReindexService:
 
             from services import data_controls
 
+            if self._is_cancelled(job_id):
+                app_db.update_reindex_job(
+                    job_id, status="cancelled", processed_documents=0,
+                    current_file=None, error="Cancelled before starting",
+                )
+                return
+
             app_db.update_reindex_job(job_id, status="running")
+            self._set_live(job_id, "preparing", "Checking embedding model and sources")
 
             indexer = indexer_provider(collection_id)
             # A model that cannot embed would fail every file after it was
@@ -712,15 +845,26 @@ class ReindexService:
             # embedding provider mid-job (data_controls.keeping_local, the
             # same guard the full re-index holds).
             failures: List[str] = []
+            processed = 0
+            cancelled = False
             with data_controls.keeping_local(collection_id, data_controls.holds_local_only(collection_id)):
                 for idx, doc_info in enumerate(document_list, 1):
+                    if self._is_cancelled(job_id):
+                        cancelled = True
+                        break
                     doc_path = doc_info["path"]
                     app_db.update_reindex_job(
                         job_id, current_file=doc_path.name, processed_documents=idx - 1
                     )
+                    self._set_live(
+                        job_id, "embedding",
+                        f"Re-indexing {doc_path.name} ({idx}/{total_docs})",
+                        progress=0,
+                    )
                     try:
                         with collection_write_lock(collection_id):
                             self.replace_document(indexer, doc_info, collection_id)
+                        processed += 1
                         logger.info(f"Re-indexed ({idx}/{total_docs}): {doc_path.name}")
                     except Exception as e:
                         logger.error(f"Failed to re-index {doc_path.name}: {e}")
@@ -728,9 +872,21 @@ class ReindexService:
 
             _safe_restore_supersede_marks(metadata_store, supersede_marks)
 
+            self._set_live(job_id, "saving", "Saving the updated index", progress=100)
             indexer.save_index()
 
-            if failures:
+            if cancelled:
+                app_db.update_reindex_job(
+                    job_id,
+                    status="cancelled",
+                    processed_documents=processed,
+                    current_file=None,
+                    error=(
+                        f"Stopped after re-indexing {processed} of {total_docs} file(s). "
+                        f"Unreached files kept their previous index entries."
+                    ),
+                )
+            elif failures:
                 shown = "; ".join(failures[:5]) + (
                     f"; and {len(failures) - 5} more" if len(failures) > 5 else "")
                 app_db.update_reindex_job(
@@ -755,6 +911,9 @@ class ReindexService:
             self.is_running = False
             self.current_job_id = None
             self.current_collection_id = None
+            self._live.pop(job_id, None)
+            with self._cancel_lock:
+                self._cancel_flags.pop(job_id, None)
 
     def replace_document(
         self, indexer: DocumentIndexer, doc_info: Dict[str, Any], collection_id: str

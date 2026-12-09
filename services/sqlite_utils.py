@@ -17,7 +17,9 @@ def sqlite_connect(database, **kwargs) -> sqlite3.Connection:
     busy_timeout is set first so the journal_mode upgrade itself waits
     instead of failing if another connection holds the lock.
     """
+    kwargs.setdefault("timeout", 15.0)
     conn = sqlite3.connect(database, **kwargs)
-    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn

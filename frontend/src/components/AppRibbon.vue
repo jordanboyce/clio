@@ -211,8 +211,22 @@ function onDrop(target) {
 }
 .ribbon-btn.has-label { width: 100%; justify-content: flex-start; gap: 0.6rem; padding: 0 0.5rem; font-size: 0.8125rem; }
 .ribbon-divider { align-self: center; width: 1.5rem; margin: 0.2rem 0; border-top: 1px solid var(--color-base-300); }
-.ribbon-btn:hover { color: var(--color-base-content); background-color: color-mix(in oklch, var(--color-base-content) 9%, transparent); }
-.ribbon-btn.is-active { color: var(--color-base-content); background-color: color-mix(in oklch, var(--color-base-content) 14%, transparent); }
+.ribbon-btn:hover { color: var(--color-base-content); background-color: color-mix(in oklch, var(--color-base-content) 8%, transparent); }
+.ribbon-btn.is-active {
+  color: var(--color-primary);
+  background-color: color-mix(in oklch, var(--color-primary) 11%, transparent);
+  font-weight: 500;
+}
+.ribbon-btn.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.35rem;
+  bottom: 0.35rem;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background-color: var(--color-primary);
+}
 .ribbon-btn.is-drop-target { box-shadow: 0 -2px 0 0 var(--color-primary); }
 .ribbon-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
 /* Tooltip to the right, like Obsidian's ribbon. */

@@ -8,6 +8,7 @@ vi.mock('../../utils/http', () => ({ default: http }))
 import ExportCollectionModal from '../ExportCollectionModal.vue'
 import ImportCollectionModal from '../ImportCollectionModal.vue'
 import { useCollectionStore } from '../../stores/collectionStore'
+import { useSelectionStore } from '../../stores/selectionStore'
 
 const model = { model: 'bge-small', label: 'bge-small · on this machine · 384 dimensions', recorded: true }
 
@@ -346,3 +347,134 @@ describe('Import dialog', () => {
     expect(wrapper.text()).toContain('Choose another file')
   })
 })
+
+describe('Export dialog, portable & data', () => {
+  const bundle = { documents: 3, chunks: 90, quarantined_excluded: 0, embedding: model, vectors_included: true, sources_bytes: 0 }
+  const portableBase = {
+    name: 'Handbooks',
+    documents: 3,
+    total_documents: 3,
+    passages: 90,
+    text_bytes: 48 * 1024,
+    held_excluded: 1,
+    scoped: false,
+    markings: null,
+    graph: { nodes: 3, edges: 4 },
+    skill: { available: true, reason: '' },
+  }
+
+  async function openPortable(portableData = portableBase) {
+    http.get.mockImplementation((url) => {
+      if (url.includes('/export/portable/preview')) {
+        const scoped = url.includes('document_ids=')
+        return Promise.resolve({
+          data: typeof portableData === 'function' ? portableData(url) : { ...portableData, scoped, documents: scoped ? 2 : portableData.documents },
+        })
+      }
+      return Promise.resolve({ data: bundle })
+    })
+    const wrapper = mount(ExportCollectionModal)
+    wrapper.vm.open({ id: 'c1', name: 'Handbooks' })
+    await flushPromises()
+    await wrapper.get('[data-testid="export-tab-portable"]').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('loads portable preview and builds URLs for vault, knowledge graph, dataset, and agent skill', async () => {
+    const wrapper = await openPortable()
+    expect(http.get).toHaveBeenCalledWith('/api/collections/c1/export/portable/preview')
+    expect(wrapper.get('[data-testid="portable-summary"]').text()).toContain('3 sources')
+    expect(wrapper.get('[data-testid="portable-summary"]').text()).toContain('4 graph links')
+    expect(wrapper.get('[data-testid="portable-summary"]').text()).toContain('1 held left out')
+
+    const download = () => wrapper.get('[data-testid="portable-download"]')
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/portable?format=markdown_vault&include_frontmatter=true&include_graph=true')
+
+    // Toggle vault front matter off
+    const checkboxes = wrapper.findAll('[data-testid="portable-vault-options"] input[type="checkbox"]')
+    await checkboxes[0].setValue(false)
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/portable?format=markdown_vault&include_frontmatter=false&include_graph=true')
+
+    // Knowledge graph JSON -> GraphML
+    await wrapper.get('[data-testid="portable-card-graph"]').trigger('click')
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/portable?format=graph_json')
+    await wrapper.get('[data-testid="portable-graph-graphml"]').trigger('click')
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/portable?format=graph_graphml')
+
+    // Dataset JSONL -> CSV
+    await wrapper.get('[data-testid="portable-card-dataset"]').trigger('click')
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/portable?format=jsonl')
+    await wrapper.get('[data-testid="portable-dataset-csv"]').trigger('click')
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/portable?format=csv')
+
+    // Standalone agent skill
+    await wrapper.get('[data-testid="portable-card-skill"]').trigger('click')
+    expect(download().attributes('href')).toBe('/api/collections/c1/export/skill')
+  })
+
+  it('scopes portable preview and download to the active source selection when toggled', async () => {
+    const selection = useSelectionStore()
+    selection.set(['d1', 'd2'], 'c1')
+
+    const wrapper = await openPortable()
+    expect(wrapper.find('[data-testid="portable-scope"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="portable-scope-selected"]').trigger('click')
+    await flushPromises()
+
+    expect(http.get).toHaveBeenCalledWith('/api/collections/c1/export/portable/preview?document_ids=d1%2Cd2')
+    expect(wrapper.get('[data-testid="portable-summary"]').text()).toContain('2 sources')
+    expect(wrapper.get('[data-testid="portable-download"]').attributes('href'))
+      .toBe('/api/collections/c1/export/portable?format=markdown_vault&include_frontmatter=true&include_graph=true&document_ids=d1%2Cd2')
+  })
+
+  it('disables the standalone agent skill card and shows markings for local-only data', async () => {
+    const wrapper = await openPortable({
+      ...portableBase,
+      markings: { local_only: true, collection: { label: 'CUI' }, documents: [] },
+      skill: { available: false, reason: 'Blocked: this collection holds sources marked local only.' },
+    })
+    expect(wrapper.get('[data-testid="portable-card-skill"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="portable-card-skill"]').text()).toContain('local only')
+    expect(wrapper.get('[data-testid="portable-markings"]').text()).toContain('local-only data')
+    expect(wrapper.get('[data-testid="portable-markings"]').text()).toContain('CUI')
+  })
+
+  it('previews output structure across formats and supports opening directly scoped to selection', async () => {
+    const selection = useSelectionStore()
+    selection.set(['d1', 'd2'], 'c1')
+
+    const withSamples = {
+      ...portableBase,
+      slug: 'handbooks',
+      documents: 2,
+      scoped: true,
+      samples: {
+        vault_files: ['handbooks/sources/salt-loop.md', 'handbooks/sources/safety-guide.md'],
+        csv_headers: ['filename', 'title', 'year'],
+        csv_rows: [['salt-loop.pdf', 'Salt Loop', '2024']],
+        jsonl_sample: { source: 'salt-loop.pdf', page: 1, text: 'Coolant temperature limits…' },
+      },
+    }
+    http.get.mockImplementation(() => Promise.resolve({ data: withSamples }))
+
+    const wrapper = mount(ExportCollectionModal)
+    wrapper.vm.open({ id: 'c1', name: 'Handbooks' }, { mode: 'portable', scoped: true })
+    await flushPromises()
+
+    expect(http.get).toHaveBeenCalledWith('/api/collections/c1/export/portable/preview?document_ids=d1%2Cd2')
+    const preview = wrapper.get('[data-testid="portable-output-preview"]')
+    expect(preview.text()).toContain('handbooks/INDEX.md')
+    expect(preview.text()).toContain('handbooks/sources/salt-loop.md')
+
+    // Switch to CSV dataset and verify sample table updates live
+    await wrapper.get('[data-testid="portable-card-dataset"]').trigger('click')
+    await wrapper.get('[data-testid="portable-dataset-csv"]').trigger('click')
+    expect(preview.text()).toContain('Salt Loop')
+
+    // Switch to JSONL and verify sample JSON renders
+    await wrapper.get('[data-testid="portable-dataset-jsonl"]').trigger('click')
+    expect(preview.text()).toContain('Coolant temperature limits')
+  })
+})
+

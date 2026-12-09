@@ -1238,7 +1238,7 @@ class SQLiteBackend(DatabaseBackend):
                 updates.append(f"{field} = ?")
                 params.append(kwargs[field])
         status = kwargs.get("status")
-        if status in ("completed", "failed"):
+        if status in ("completed", "failed", "cancelled"):
             updates.append("completed_at = ?")
             params.append(utcnow().isoformat())
         if not updates:

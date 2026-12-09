@@ -8,8 +8,8 @@
     :class="divider ? 'pb-5 mb-6 border-b border-base-300/60' : 'mb-4'"
   >
     <div class="min-w-0">
-      <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>{{ title }}</h1>
-      <p v-if="subtitle || $slots.default" class="mt-1.5 text-[13px] leading-snug text-base-content/65 max-w-3xl">
+      <h1 class="clio-display text-[26px] leading-[1.15] font-medium" tabindex="-1" data-main-focus>{{ title }}</h1>
+      <p v-if="subtitle || $slots.default" class="mt-1 text-[13px] leading-snug text-base-content/65 max-w-3xl">
         <slot>{{ subtitle }}</slot>
       </p>
     </div>

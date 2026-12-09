@@ -18,11 +18,14 @@ an index holds — see `embedding_signature`.
 """
 
 import functools
+import http.client
 import json
 import logging
+import socket
 import time
 import os
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
@@ -33,6 +36,56 @@ logger = logging.getLogger(__name__)
 
 # One shared batch size for document embedding. Callers must not re-batch.
 EMBED_BATCH_SIZE = 32
+
+# Transient HTTP codes and socket errors worth a short retry when calling a
+# remote embedding service (Ollama, OpenAI, OpenRouter, vLLM). Auth errors,
+# bad requests, and unreachable hosts still fail immediately.
+_TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+_REMOTE_EMBED_MAX_ATTEMPTS = 3
+_REMOTE_EMBED_BACKOFF_SECONDS = (0.5, 1.5)
+_REMOTE_EMBED_RETRY_AFTER_CAP = 5.0
+
+
+def _retry_delay_for(exc: Exception, attempt: int) -> Optional[float]:
+    """Seconds to wait before retrying ``exc``, or None if it is not transient."""
+    if attempt >= _REMOTE_EMBED_MAX_ATTEMPTS:
+        return None
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code not in _TRANSIENT_HTTP_STATUS:
+            return None
+        retry_after = exc.headers.get("Retry-After") if exc.headers else None
+        if retry_after:
+            try:
+                return max(0.1, min(_REMOTE_EMBED_RETRY_AFTER_CAP, float(retry_after)))
+            except ValueError:
+                pass
+        return _REMOTE_EMBED_BACKOFF_SECONDS[min(attempt - 1, len(_REMOTE_EMBED_BACKOFF_SECONDS) - 1)]
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionResetError, BrokenPipeError,
+                        http.client.RemoteDisconnected)):
+        return _REMOTE_EMBED_BACKOFF_SECONDS[min(attempt - 1, len(_REMOTE_EMBED_BACKOFF_SECONDS) - 1)]
+    if isinstance(exc, urllib.error.URLError) and isinstance(
+        exc.reason, (TimeoutError, socket.timeout, ConnectionResetError, BrokenPipeError)
+    ):
+        return _REMOTE_EMBED_BACKOFF_SECONDS[min(attempt - 1, len(_REMOTE_EMBED_BACKOFF_SECONDS) - 1)]
+    return None
+
+
+def _call_with_retry(fn: Callable, label: str):
+    """Run a remote embedding call with short backoff on transient failures."""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return fn()
+        except Exception as exc:
+            delay = _retry_delay_for(exc, attempt)
+            if delay is None:
+                raise
+            logger.warning(
+                f"{label} embedding call hit transient error ({exc}); "
+                f"retrying in {delay:.1f}s (attempt {attempt + 1}/{_REMOTE_EMBED_MAX_ATTEMPTS})"
+            )
+            time.sleep(delay)
 
 
 # ── Local backends ──────────────────────────────────────────────────────────
@@ -693,14 +746,18 @@ class OllamaEmbeddingService:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = urllib.request.Request(
-            f"{self.base_url}/api/embed",
-            data=payload,
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode())
+
+        def _request():
+            req = urllib.request.Request(
+                f"{self.base_url}/api/embed",
+                data=payload,
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return json.loads(resp.read().decode())
+
+        data = _call_with_retry(_request, "Ollama")
         embeddings = data.get("embeddings")
         if not embeddings:
             raise ValueError(f"Ollama /api/embed returned no embeddings: {data}")
@@ -1019,14 +1076,18 @@ class OpenAICompatibleEmbeddingService:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = urllib.request.Request(
-            f"{self.base_url}/embeddings",
-            data=payload,
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode())
+
+        def _request():
+            req = urllib.request.Request(
+                f"{self.base_url}/embeddings",
+                data=payload,
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return json.loads(resp.read().decode())
+
+        data = _call_with_retry(_request, self.label)
         items = data.get("data")
         if not items:
             raise ValueError(f"{self.label} returned no embeddings: {str(data)[:300]}")

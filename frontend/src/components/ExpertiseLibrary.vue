@@ -31,8 +31,9 @@
     <ExpertisePackEditor
       v-if="editing"
       :pack="editingPack"
+      :template="draftTemplate"
       @save="onSave"
-      @cancel="editing = false"
+      @cancel="cancelEdit"
       @delete="onDelete"
     />
 
@@ -107,6 +108,43 @@
           </div>
         </div>
       </div>
+
+      <!-- Optional workflow starter templates (admins only; expanded when empty) -->
+      <details
+        v-if="canEdit && !store.loading && !store.error"
+        class="mt-6 rounded-xl border border-base-300 bg-base-100"
+        :open="store.packs.length === 0"
+        data-testid="instruction-templates"
+      >
+        <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium text-base-content/80 hover:text-base-content flex items-center justify-between gap-2">
+          <span>Starter templates</span>
+          <span class="text-xs font-normal text-base-content/55">Optional workflows you can edit before saving</span>
+        </summary>
+        <div class="px-4 pb-4 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div
+            v-for="tpl in INSTRUCTION_TEMPLATES"
+            :key="tpl.id"
+            class="rounded-lg border border-base-300 bg-base-200/40 p-3.5 flex flex-col gap-2"
+            :data-testid="`instruction-template-${tpl.id}`"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-[10px] uppercase tracking-wider font-medium text-base-content/50">{{ tpl.category }}</p>
+                <h4 class="font-semibold text-sm leading-snug mt-0.5">{{ tpl.name }}</h4>
+              </div>
+            </div>
+            <p class="text-xs text-base-content/65 leading-relaxed flex-1">{{ tpl.description }}</p>
+            <div class="pt-1">
+              <button
+                type="button"
+                class="btn btn-outline btn-xs"
+                :data-testid="`use-template-${tpl.id}`"
+                @click="startFromTemplate(tpl)"
+              >Use template</button>
+            </div>
+          </div>
+        </div>
+      </details>
     </div>
 
     <!-- Delete confirmation modal -->
@@ -142,6 +180,7 @@ import { useUserStore } from '../stores/userStore'
 import { useUiStore } from '../stores/uiStore'
 import ExpertisePackEditor from './ExpertisePackEditor.vue'
 import { formatDate as formatDay } from '../utils/format'
+import { INSTRUCTION_TEMPLATES } from '../utils/instructionTemplates'
 import PageHeader from './PageHeader.vue'
 
 const store = useExpertiseStore()
@@ -156,6 +195,7 @@ const savedWarning = ref('')
 
 const editing = ref(false)
 const editingPack = ref(null)   // null = creating new
+const draftTemplate = ref(null) // optional starter template when creating new
 const deletingPack = ref(null)
 const deleting = ref(false)
 const deleteModal = ref(null)
@@ -164,12 +204,26 @@ onMounted(() => store.fetchPacks())
 
 function startCreate() {
   editingPack.value = null
+  draftTemplate.value = null
+  editing.value = true
+}
+
+function startFromTemplate(tpl) {
+  editingPack.value = null
+  draftTemplate.value = tpl
   editing.value = true
 }
 
 function startEdit(pack) {
   editingPack.value = pack
+  draftTemplate.value = null
   editing.value = true
+}
+
+function cancelEdit() {
+  editing.value = false
+  editingPack.value = null
+  draftTemplate.value = null
 }
 
 function confirmDelete(pack) {
@@ -195,6 +249,7 @@ async function doDelete() {
 async function onSave(saved) {
   editing.value = false
   editingPack.value = null
+  draftTemplate.value = null
   savedWarning.value = saved?.warning?.message
     ? `"${saved.name}" was saved. ${saved.warning.message}`
     : ''
@@ -210,6 +265,7 @@ function describeError(err, fallback) {
 function onDelete() {
   editing.value = false
   editingPack.value = null
+  draftTemplate.value = null
 }
 
 const formatDate = (iso) => formatDay(iso, '')

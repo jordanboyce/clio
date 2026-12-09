@@ -652,6 +652,7 @@ def get_upload_status(job_id: int) -> UploadJobResponse:
         job_type=job_status.get("job_type", "upload"),
         queue_position=job_status.get("queue_position"),
         cancel_requested=job_status.get("cancel_requested", False),
+        can_rerun=job_status.get("can_rerun", False),
     )
 
 
@@ -860,7 +861,17 @@ def rerun_upload_job(job_id: int):
         new_id = upload_service.rerun_job(job_id)
     except (ValueError, RuntimeError) as e:  # nothing left, or the waiting list is full
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    return {"job_id": new_id, "rerun_of": job_id, "status": "pending"}
+    fresh = upload_service.get_job_status(new_id) or {}
+    return {
+        "job_id": new_id,
+        "rerun_of": job_id,
+        "status": fresh.get("status", "pending"),
+        "collection_id": fresh.get("collection_id", job["collection_id"]),
+        "total_files": fresh.get("total_files", 0),
+        "processed_files": fresh.get("processed_files", 0),
+        "job_type": fresh.get("job_type", job.get("job_type", "index")),
+        "queue_position": fresh.get("queue_position"),
+    }
 
 
 @router.post(

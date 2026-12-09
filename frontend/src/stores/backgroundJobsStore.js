@@ -203,6 +203,15 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
         // Outcome, kept for finished jobs
         indexedFiles: job.resultSummary?.documents_processed ?? null,
         failedFiles: failed,
+        retryableFailed: failed
+          .map(f => ({
+            key: `${job.jobId}:${f.filename}`,
+            collectionId: job.collectionId,
+            filename: f.filename,
+            retry: f.retry || null,
+            retryPath: f.retry ? null : (sourcePaths.get(job.jobId)?.get(f.filename) || null),
+          }))
+          .filter(f => f.retry || f.retryPath),
         // Read without trouble, and nothing in them to search: not failures.
         nothingToIndex: nothingToIndex(job.resultSummary),
         // Stable identifier of why the job failed (e.g. embedding_mismatch),
@@ -242,9 +251,11 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
         phaseDetail: reindex.phase_detail,
         chunksProcessed: reindex.chunks_processed || 0,
         chunksTotal: reindex.chunks_total || 0,
+        cancelRequested: Boolean(reindex.cancel_requested),
         failedFiles: [],
+        retryableFailed: [],
         skippedFiles: [],
-        cancellable: false,
+        cancellable: isActiveStatus(reindex.status),
       })
     }
 
@@ -258,6 +269,14 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
   })
 
   const finishedJobs = computed(() => allJobs.value.filter(j => !isActiveStatus(j.status)))
+
+  const connectionMode = computed(() => {
+    const ui = useUiStore()
+    if (ui.offline) return 'offline'
+    if (Object.keys(eventSources.value).length > 0) return 'live'
+    if (hasActiveJobs.value) return 'polling'
+    return 'idle'
+  })
 
   // The sources a running delete job in this collection has yet to reach, as
   // far as this tab knows: { everything, ids }. A tab that did not start the
@@ -489,6 +508,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
       job.error = fresh.error
       job.completedAt = fresh.completed_at
       job.status = fresh.status
+      job.canRerun = Boolean(fresh.can_rerun)
       job.currentFile = null
       job.queuePosition = null
       job.cancelRequested = false
@@ -574,8 +594,23 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     const ui = useUiStore()
     if (job.status === 'completed') {
       ui.notify('Re-index complete', 'success')
+    } else if (job.status === 'cancelled') {
+      ui.notify(job.error || 'Re-index stopped', 'warning', { duration: 7000 })
     } else if (job.status === 'failed') {
       ui.notify(`Re-index failed: ${job.error || 'unknown error'}`, 'error', { duration: 9000 })
+    }
+  }
+
+  // Jobs whose SSE stream errored out stay on polling instead of thrashing.
+  const sseFallbackJobIds = new Set()
+
+  function promoteSSEStreams() {
+    if (Object.keys(eventSources.value).length >= MAX_SSE_STREAMS) return
+    for (const job of uploadJobs.value) {
+      if (Object.keys(eventSources.value).length >= MAX_SSE_STREAMS) break
+      if (!isActiveStatus(job.status)) continue
+      if (eventSources.value[job.jobId] || sseFallbackJobIds.has(job.jobId)) continue
+      startSSEStream(job.jobId)
     }
   }
 
@@ -594,6 +629,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     const onTerminal = (e) => {
       onEvent(e)
       closeSSEStream(jobId)
+      promoteSSEStreams()
       stopPollingIfNoActiveJobs()
     }
 
@@ -606,9 +642,11 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     }
 
     eventSource.onerror = () => {
-      // Includes normal end-of-stream. Close and let polling carry on;
-      // polling stops by itself once nothing is active.
+      // Includes normal end-of-stream. Close, fall back to polling for this
+      // job, and promote another queued/running job if a slot freed up.
+      sseFallbackJobIds.add(jobId)
       closeSSEStream(jobId)
+      promoteSSEStreams()
       if (hasActiveJobs.value) startPolling()
     }
 
@@ -632,8 +670,10 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
 
   function removeUploadJob(jobId) {
     closeSSEStream(jobId)
+    sseFallbackJobIds.delete(jobId)
     dismissedJobIds.value.add(jobId)
     uploadJobs.value = uploadJobs.value.filter(j => j.jobId !== jobId)
+    promoteSSEStreams()
     stopPollingIfNoActiveJobs()
   }
 
@@ -643,6 +683,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     uploadJobs.value = uploadJobs.value.filter(job => {
       if (isActiveStatus(job.status)) return true
       closeSSEStream(job.jobId)
+      sseFallbackJobIds.delete(job.jobId)
       dismissedJobIds.value.add(job.jobId)
       return false
     })
@@ -665,12 +706,43 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
         job.currentFile = null
         job.queuePosition = null
         closeSSEStream(jobId)
+        promoteSSEStreams()
         onJobFinished(job)
         stopPollingIfNoActiveJobs()
       }
       return response.data
     } catch (err) {
       if (job) job.cancelRequested = false
+      throw err
+    }
+  }
+
+  async function cancelReindexJob(jobId = null) {
+    if (reindexJob.value) {
+      reindexJob.value = { ...reindexJob.value, cancel_requested: true }
+    }
+    try {
+      const response = await http.post('/api/reindex/cancel', null, {
+        params: jobId ? { job_id: jobId } : undefined,
+      })
+      if (response.data.status === 'cancelled' && reindexJob.value) {
+        reindexJob.value = {
+          ...reindexJob.value,
+          status: 'cancelled',
+          cancel_requested: false,
+          current_file: null,
+          error: response.data.message || 'Cancelled',
+        }
+        announceReindex(reindexJob.value)
+        stopPollingIfNoActiveJobs()
+      } else {
+        startPolling()
+      }
+      return response.data
+    } catch (err) {
+      if (reindexJob.value) {
+        reindexJob.value = { ...reindexJob.value, cancel_requested: false }
+      }
       throw err
     }
   }
@@ -784,7 +856,10 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && pollPaused) {
         pollPaused = false
-        if (hasActiveJobs.value) startPolling()
+        if (hasActiveJobs.value) {
+          pollAllJobs()
+          startPolling()
+        }
       }
     })
   }
@@ -795,7 +870,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
   async function checkActiveJobs() {
     try {
       const reindexResponse = await http.get('/api/reindex/status')
-      if (reindexResponse.data && isActiveStatus(reindexResponse.data.status)) {
+      if (reindexResponse.data && (isActiveStatus(reindexResponse.data.status) || reindexJob.value?.id === reindexResponse.data.id)) {
         setReindexJob(reindexResponse.data)
       }
     } catch {
@@ -806,7 +881,10 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
       const response = await http.get('/documents/jobs', { params: { limit: 15 } })
       for (const job of response.data || []) {
         if (dismissedJobIds.value.has(job.job_id)) continue
-        if (uploadJobs.value.some(j => j.jobId === job.job_id)) continue
+        if (uploadJobs.value.some(j => j.jobId === job.job_id)) {
+          updateUploadJob(job)
+          continue
+        }
         const record = addUploadJob(job)
         // History restored at startup is already known, so it does not
         // toast. A job restored while still running keeps its flags clear:
@@ -822,7 +900,10 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
       try {
         const active = await http.get('/documents/upload/active')
         for (const job of active.data || []) {
-          if (uploadJobs.value.some(j => j.jobId === job.job_id)) continue
+          if (uploadJobs.value.some(j => j.jobId === job.job_id)) {
+            updateUploadJob(job)
+            continue
+          }
           addUploadJob(job)
         }
       } catch {
@@ -835,6 +916,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
   function cleanup() {
     stopPolling()
     closeAllSSEStreams()
+    sseFallbackJobIds.clear()
   }
 
   // Public method to refresh jobs from the server (e.g., after starting a new job)
@@ -847,8 +929,15 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     const response = await http.post(`/documents/upload/${jobId}/rerun`)
     const old = uploadJobs.value.find(j => j.jobId === jobId)
     if (old) old.canRerun = false
-    addUploadJob({ job_id: response.data.job_id, collection_id: old?.collectionId, status: 'pending',
-      total_files: 0, processed_files: 0, job_type: old?.jobType })
+    addUploadJob({
+      job_id: response.data.job_id,
+      collection_id: response.data.collection_id ?? old?.collectionId,
+      status: response.data.status || 'pending',
+      total_files: response.data.total_files ?? 0,
+      processed_files: response.data.processed_files ?? 0,
+      job_type: response.data.job_type ?? old?.jobType,
+      queue_position: response.data.queue_position ?? null,
+    })
     startPolling()
     return response.data
   }
@@ -863,6 +952,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     activeJobCount,
     allJobs,
     finishedJobs,
+    connectionMode,
 
     // Helpers
     isActiveStatus,
@@ -887,6 +977,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     removeUploadJob,
     clearFinishedJobs,
     cancelUploadJob,
+    cancelReindexJob,
     rerunUploadJob,
     setReindexJob,
     clearReindexJob,

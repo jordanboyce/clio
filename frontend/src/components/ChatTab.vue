@@ -225,13 +225,19 @@
           <!-- out-in: the two states swap rather than drawing over each other. -->
           <Transition name="rise" mode="out-in" appear>
             <div v-if="hasAnyProvider && documentCount > 0" class="w-full max-w-xl">
-              <h3 class="text-[22px] leading-tight font-semibold tracking-tight text-base-content/90">
-                {{ collectionStore.currentCollection?.name || 'Your collection' }}
-              </h3>
-              <p class="mt-1 text-sm text-base-content/55">
-                <span class="tabular-nums">{{ documentCount.toLocaleString() }}</span> {{ documentCount === 1 ? 'source' : 'sources' }} ready.
-                Ask a question, then open its citations to check the evidence.
-              </p>
+              <div class="flex items-center gap-3 mb-2">
+                <span class="clio-medallion !w-10 !h-10 !rounded-xl shrink-0" aria-hidden="true">
+                  <span class="brand-art brand-art-mark h-5 w-5"></span>
+                </span>
+                <div class="min-w-0">
+                  <h3 class="clio-display text-[25px] leading-tight font-medium text-base-content/95 truncate">
+                    {{ collectionStore.currentCollection?.name || 'Your collection' }}
+                  </h3>
+                  <p class="mt-0.5 text-sm text-base-content/60">
+                    <span class="font-mono text-xs tabular-nums">{{ documentCount.toLocaleString() }}</span> {{ documentCount === 1 ? 'source' : 'sources' }} ready · Ask a question and verify every citation.
+                  </p>
+                </div>
+              </div>
               <div class="mt-6" aria-live="polite">
                 <p v-if="isSampleCollection" class="side-label text-base-content/45 mb-1.5">Try a question</p>
                 <p v-else-if="starters.length || startersLoading" class="side-label text-base-content/45 mb-1.5">From your sources</p>
