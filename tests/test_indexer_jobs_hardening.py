@@ -408,3 +408,215 @@ def test_request_shutdown_drains_and_allows_subsequent_jobs(isolated_jobs_db):
     next_id = app_db.create_upload_job("c1", 1, job_type="index")
     svc._submit(_QueuedJob(job_id=next_id, collection_id="c1", target=ran_after.set, args=()))
     assert ran_after.wait(2.0)
+
+
+def _seed_legacy_collection(tmp_path, filenames=("paper-a.md", "paper-b.md")):
+    import sqlite3
+    from services.chunker import TextChunker
+    from services.document_extractor import DocumentExtractor
+    from services.indexing.indexer import DocumentIndexer
+    from services.vector_store import VectorStore
+
+    class _Embedder:
+        model_name = "fake-embed"
+        embedding_dim = 8
+
+        def __init__(self):
+            self.seen = []
+
+        def embed_texts(self, texts, progress_callback=None):
+            self.seen.extend(texts)
+            vecs = np.ones((len(texts), 8), dtype=np.float32)
+            return vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
+
+        def embed_query(self, text):
+            v = np.ones(8, dtype=np.float32)
+            return v / np.linalg.norm(v)
+
+    docs = tmp_path / "documents"
+    idx = tmp_path / "indexes"
+    docs.mkdir()
+    embedder = _Embedder()
+    ix = DocumentIndexer(
+        vector_store=VectorStore(idx, embedding_dim=8),
+        embedding_service=embedder,
+        document_extractor=DocumentExtractor(),
+        text_chunker=TextChunker(1000, 200),
+    )
+    for name in filenames:
+        path = docs / name
+        path.write_text(f"# Overview\n\nContent inside {name} about reactor safety.\n", encoding="utf-8")
+        ix.index_document(path, name, collection_id="c1")
+    ix.save_index()
+    ix.vector_store.close()
+    # Simulate a pre-recipe-2 collection (like the user's RAG papers collection)
+    with sqlite3.connect(idx / "metadata.db") as conn:
+        conn.execute("DELETE FROM index_info WHERE key = 'recipe'")
+    return docs, idx, _Embedder
+
+
+def test_reindex_rebuilds_from_stored_text_when_originals_missing(isolated_jobs_db, tmp_path, monkeypatch):
+    from services import reindex_service as rs
+    from services.indexing import embedding_text
+    from services.vector_store import VectorStore
+
+    docs, idx, EmbedderCls = _seed_legacy_collection(tmp_path)
+    # Remove every original file from disk — mirrors imported/relocated collections
+    for f in list(docs.iterdir()):
+        f.unlink()
+    assert list(docs.iterdir()) == []
+
+    embedder = EmbedderCls()
+    monkeypatch.setattr(rs, "create_embedding_service", lambda collection_model=None, **k: embedder)
+    service = rs.ReindexService()
+    job_id = app_db.create_reindex_job("c1")
+    service._run_collection_reindex(
+        job_id=job_id,
+        collection_id="c1",
+        documents_dir=docs,
+        indexes_dir=idx,
+        embedding_model="fake-embed",
+        chunk_size=1000,
+        chunk_overlap=200,
+        embedding_dim=8,
+    )
+
+    row = app_db.get_reindex_job(job_id)
+    assert row["status"] == "completed", row.get("error")
+    assert row["processed_documents"] == 2
+
+    store = VectorStore(idx, embedding_dim=8)
+    try:
+        assert store.metadata_store.get_index_info()["recipe"] == embedding_text.CURRENT_RECIPE
+        names = {d["filename"] for d in store.metadata_store.list_documents()}
+        assert names == {"paper-a.md", "paper-b.md"}
+        assert store.metadata_store.get_total_chunks() == 2
+        assert any(t.startswith("paper a\n") for t in embedder.seen)
+        assert any(t.startswith("paper b\n") for t in embedder.seen)
+        hits = store.search(embedder.embed_query("reactor safety"), top_k=2)
+        assert len(hits) == 2
+    finally:
+        store.close()
+
+
+def test_reindex_skip_strategy_skips_unrecoverable_and_rebuilds_rest(isolated_jobs_db, tmp_path, monkeypatch):
+    from services import reindex_service as rs
+    from services.vector_store import VectorStore
+
+    docs, idx, EmbedderCls = _seed_legacy_collection(tmp_path, filenames=("present.md", "saved-only.md"))
+    # Delete saved-only.md from disk (still has saved chunks)
+    (docs / "saved-only.md").unlink()
+    # Add an unrecoverable ghost document row with zero saved chunks and no file on disk
+    store = VectorStore(idx, embedding_dim=8)
+    store.metadata_store.add_document(
+        "ghost-doc",
+        "empty-gone.pdf",
+        0,
+        0,
+        "2026-01-01T00:00:00",
+    )
+    store.close()
+
+    embedder = EmbedderCls()
+    monkeypatch.setattr(rs, "create_embedding_service", lambda collection_model=None, **k: embedder)
+    service = rs.ReindexService()
+
+    # Default stored_text strategy refuses to silently drop empty-gone.pdf and omits raw disk paths
+    j1 = app_db.create_reindex_job("c1")
+    service._run_collection_reindex(
+        job_id=j1, collection_id="c1", documents_dir=docs, indexes_dir=idx,
+        embedding_model="fake-embed", chunk_size=1000, chunk_overlap=200, embedding_dim=8,
+        missing_strategy="stored_text",
+    )
+    r1 = app_db.get_reindex_job(j1)
+    assert r1["status"] == "failed"
+    assert "empty-gone.pdf" in r1["error"]
+    assert str(tmp_path) not in r1["error"]
+
+    # Skip strategy skips empty-gone.pdf and rebuilds present.md + saved-only.md
+    j2 = app_db.create_reindex_job("c1")
+    service._run_collection_reindex(
+        job_id=j2, collection_id="c1", documents_dir=docs, indexes_dir=idx,
+        embedding_model="fake-embed", chunk_size=1000, chunk_overlap=200, embedding_dim=8,
+        missing_strategy="skip",
+    )
+    r2 = app_db.get_reindex_job(j2)
+    assert r2["status"] == "completed", r2.get("error")
+    assert r2["processed_documents"] == 2
+    rebuilt = VectorStore(idx, embedding_dim=8)
+    try:
+        assert {d["filename"] for d in rebuilt.metadata_store.list_documents()} == {"present.md", "saved-only.md"}
+    finally:
+        rebuilt.close()
+
+
+def test_reindex_fail_strategy_aborts_before_clearing(isolated_jobs_db, tmp_path, monkeypatch):
+    from services import reindex_service as rs
+    from services.vector_store import VectorStore
+
+    docs, idx, EmbedderCls = _seed_legacy_collection(tmp_path, filenames=("only.md",))
+    (docs / "only.md").unlink()
+
+    embedder = EmbedderCls()
+    monkeypatch.setattr(rs, "create_embedding_service", lambda collection_model=None, **k: embedder)
+    service = rs.ReindexService()
+
+    job_id = app_db.create_reindex_job("c1")
+    service._run_collection_reindex(
+        job_id=job_id, collection_id="c1", documents_dir=docs, indexes_dir=idx,
+        embedding_model="fake-embed", chunk_size=1000, chunk_overlap=200, embedding_dim=8,
+        missing_strategy="fail",
+    )
+    row = app_db.get_reindex_job(job_id)
+    assert row["status"] == "failed"
+    assert "only.md" in row["error"]
+    assert str(tmp_path) not in row["error"]
+    # Original index must still be untouched
+    store = VectorStore(idx, embedding_dim=8)
+    try:
+        assert store.metadata_store.get_total_chunks() == 1
+    finally:
+        store.close()
+
+
+def test_reindex_preflight_and_embedding_health_report_missing_counts(tmp_path, monkeypatch):
+    from api import collections as api
+    import api.deps as deps
+    from services.chunker import TextChunker
+    from services.document_extractor import DocumentExtractor
+    from services.indexing.indexer import DocumentIndexer
+    from services.vector_store import VectorStore
+
+    docs, idx, EmbedderCls = _seed_legacy_collection(tmp_path, filenames=("keep.md", "moved.md"))
+    (docs / "moved.md").unlink()
+
+    ix = DocumentIndexer(
+        vector_store=VectorStore(idx, embedding_dim=8),
+        embedding_service=EmbedderCls(),
+        document_extractor=DocumentExtractor(),
+        text_chunker=TextChunker(1000, 200),
+    )
+    try:
+        monkeypatch.setattr(api.indexer_manager, "get_indexer", lambda cid: ix)
+        monkeypatch.setattr(api.indexer_manager, "get_documents_path", lambda cid: docs)
+        monkeypatch.setattr(api.collection_service, "get_collection", lambda cid: {"id": cid, "embedding_model": "fake-embed"})
+        monkeypatch.setattr(deps, "require_collection_access", lambda *a, **k: "owner")
+        monkeypatch.setattr("services.embedder.ensure_embedding_ready", lambda service: None)
+
+        preflight = api.get_collection_reindex_preflight("c1", user_id="u")
+        assert preflight["total_sources"] == 2
+        assert preflight["on_disk"] == 1
+        assert preflight["missing_files"] == 1
+        assert preflight["missing_with_text"] == 1
+        assert preflight["missing_no_text"] == 0
+        assert preflight["can_reindex_from_text"] is True
+        assert preflight["missing_examples"] == ["moved.md"]
+
+        health = asyncio.run(api.get_collection_embedding_health("c1", user_id="u"))
+        assert health["recipe_upgrade"] is True
+        assert health["missing_files"] == 1
+        assert health["missing_with_text"] == 1
+        assert health["missing_no_text"] == 0
+    finally:
+        ix.vector_store.close()
+

@@ -93,4 +93,39 @@ describe('Find with an AI answer', () => {
     expect(w.text()).toContain('model offline')
     expect(w.find('[role="alert"]').exists()).toBe(false)
   })
+
+  it('places the AI answer above the compact source map and surfaces server ai_error', async () => {
+    const w = await searchWithAnswer()
+
+    // While waiting for the answer, an in-place answer skeleton sits above the source map
+    expect(w.find('[data-testid="find-ai-answer-pending"]').exists()).toBe(true)
+
+    releaseAnswer.resolve({
+      data: {
+        results: passages,
+        synthesis: 'Laptops must be returned to IT. [Source 1]',
+        ai_usage: { features_used: ['synthesis'] },
+      },
+    })
+    await flushPromises()
+
+    const answerEl = w.get('[data-testid="find-ai-answer-section"]').element
+    const mapEl = w.get('[data-testid="source-highlight-grid"]').element
+    // Node.DOCUMENT_POSITION_FOLLOWING === 4 -> mapEl follows answerEl in DOM order
+    expect(answerEl.compareDocumentPosition(mapEl) & 4).toBe(4)
+    expect(w.get('[data-testid="source-highlight-grid"]').classes()).toContain('is-compact')
+  })
+
+  it('surfaces server ai_error clearly when synthesis cannot run', async () => {
+    const w = await searchWithAnswer()
+    releaseAnswer.resolve({
+      data: {
+        results: passages,
+        synthesis: null,
+        ai_error: 'This collection holds local-only data — choose a local model.',
+      },
+    })
+    await flushPromises()
+    expect(w.get('[data-testid="find-provider-warning"]').text()).toContain('local-only data')
+  })
 })

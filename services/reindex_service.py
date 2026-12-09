@@ -149,12 +149,102 @@ REINDEX_PENDING = "reindex-pending.json"
 REINDEX_LOCAL_ONLY = "reindex-local-only"
 
 
+MISSING_STRATEGIES = frozenset({"stored_text", "skip", "fail"})
+
+
+def _resolve_document_path(doc: Dict[str, Any], documents_dir: Path) -> Tuple[Optional[Path], Path]:
+    """Locate a document's file on disk, trying both its recorded source_path
+    and the collection's documents directory before declaring it missing.
+
+    Returns ``(found_path_or_None, expected_path)``.
+    """
+    from services.governance import document_file
+
+    filename = doc.get("filename") or ""
+    source_type = doc.get("source_type") or "upload"
+    source_path = doc.get("source_path")
+    stored = document_file(documents_dir, {"filename": filename})
+
+    if source_type == "local_reference" and source_path:
+        primary = Path(source_path)
+        if primary.exists():
+            return primary, primary
+        if stored.exists():
+            return stored, primary
+        return None, primary
+
+    if stored.exists():
+        return stored, stored
+
+    # Folder-synced or moved files may still exist at their original source_path.
+    if source_path and source_type != "url" and not str(source_path).startswith(("http://", "https://")):
+        alt = Path(source_path)
+        if alt.exists():
+            return alt, stored
+
+    return None, stored
+
+
+def inspect_collection_reindex(metadata_store: MetadataStore, documents_dir: Path) -> Dict[str, Any]:
+    """Pre-flight check describing how each source in a collection can be re-indexed.
+
+    Distinguishes sources whose files are on disk, missing files whose extracted
+    passages are still in metadata.db (rebuildable without the original file),
+    and truly unrecoverable sources (missing file AND zero stored passages).
+    """
+    doc_list = metadata_store.list_documents()
+    on_disk = 0
+    missing_with_text = 0
+    missing_no_text = 0
+    missing_examples: List[str] = []
+    unrecoverable_examples: List[str] = []
+
+    for doc in doc_list:
+        doc_id = doc.get("document_id")
+        filename = doc.get("filename") or doc_id or "unknown"
+        found, _expected = _resolve_document_path(doc, documents_dir)
+        if found is not None:
+            on_disk += 1
+            continue
+        has_chunks = False
+        if doc_id and hasattr(metadata_store, "get_chunks_by_document"):
+            try:
+                has_chunks = bool(metadata_store.get_chunks_by_document(doc_id))
+            except Exception:  # noqa: BLE001
+                has_chunks = False
+        if has_chunks:
+            missing_with_text += 1
+            if len(missing_examples) < 8:
+                missing_examples.append(filename)
+        else:
+            missing_no_text += 1
+            if len(unrecoverable_examples) < 8:
+                unrecoverable_examples.append(filename)
+            if len(missing_examples) < 8:
+                missing_examples.append(filename)
+
+    return {
+        "total_sources": len(doc_list),
+        "on_disk": on_disk,
+        "missing_files": missing_with_text + missing_no_text,
+        "missing_with_text": missing_with_text,
+        "missing_no_text": missing_no_text,
+        "missing_examples": missing_examples,
+        "unrecoverable_examples": unrecoverable_examples,
+        "can_reindex_from_text": missing_with_text > 0,
+    }
+
+
 def _write_pending(indexes_dir: Path, document_list: List[Dict[str, Any]],
                    decisions: Dict[str, Dict[str, Any]], local_only: bool) -> None:
     if local_only:
         (indexes_dir / REINDEX_LOCAL_ONLY).write_text("", encoding="utf-8")
+    serialized_docs = []
+    for doc in document_list:
+        entry = {**doc, "path": str(doc["path"]) if doc.get("path") is not None else None}
+        serialized_docs.append(entry)
     payload = {
-        "documents": [{**doc, "path": str(doc["path"])} for doc in document_list],
+        "documents": serialized_docs,
         "decisions": decisions,
         "local_only": bool(local_only),
     }
@@ -167,8 +257,14 @@ def _read_pending(indexes_dir: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Di
     """What an interrupted re-index of this collection had still to do: (documents, decisions, local only)."""
     try:
         payload = json.loads((indexes_dir / REINDEX_PENDING).read_text(encoding="utf-8"))
-        documents = [{**doc, "path": Path(doc["path"])} for doc in payload.get("documents") or []
-                     if isinstance(doc, dict) and doc.get("path")]
+        documents = []
+        for doc in payload.get("documents") or []:
+            if not isinstance(doc, dict):
+                continue
+            if doc.get("path"):
+                documents.append({**doc, "path": Path(doc["path"])})
+            elif doc.get("stored_fallback") and doc.get("stored_chunks"):
+                documents.append({**doc, "path": None})
         decisions = {k: v for k, v in (payload.get("decisions") or {}).items() if isinstance(v, dict)}
         return documents, decisions, bool(payload.get("local_only")) or (indexes_dir / REINDEX_LOCAL_ONLY).exists()
     except FileNotFoundError:
@@ -320,6 +416,107 @@ class ReindexService:
             if self.is_running and self.current_job_id is not None:
                 self._cancel_flags[self.current_job_id] = True
 
+    def _reindex_from_stored_chunks(
+        self,
+        indexer: DocumentIndexer,
+        vector_store: VectorStore,
+        doc_info: Dict[str, Any],
+        decisions: Optional[Dict[str, Dict[str, Any]]],
+        report: Callable[[str, int, Optional[str], int, int], None],
+    ):
+        """Rebuild a source's vectors and keyword entries from its saved passages
+        when the original file is not on disk (e.g. bundle imported without
+        originals, or moved folder)."""
+        from models.schemas import ChunkMetadata, DocumentMetadata
+        from services.clock import utcnow
+
+        raw_chunks = doc_info.get("stored_chunks") or []
+        if not raw_chunks:
+            raise FileNotFoundError("the file is not on disk and has no saved passages to rebuild from")
+
+        stored_doc = doc_info.get("stored_doc") or {}
+        document_id = doc_info.get("document_id") or raw_chunks[0]["document_id"]
+        filename = doc_info.get("filename") or stored_doc.get("filename") or raw_chunks[0]["filename"]
+
+        valid_fields = set(ChunkMetadata.model_fields)
+        chunks = [
+            ChunkMetadata(**{k: v for k, v in row.items() if k in valid_fields})
+            for row in raw_chunks
+        ]
+        num_chunks = len(chunks)
+        report("embedding", 0, f"Re-embedding {num_chunks} saved passages for {filename}", 0, num_chunks)
+
+        def _embed_progress(done: int, total: int):
+            report(
+                "embedding",
+                min(100, int(done / total * 100)) if total else 100,
+                f"Embedded {done}/{total} passages",
+                done,
+                total,
+            )
+
+        embeddings = indexer._embed(
+            indexer._texts_to_embed(chunks),
+            progress_callback=_embed_progress,
+        )
+        report(
+            "saving", 0,
+            f"Saving {num_chunks} passages for {filename}",
+            num_chunks, num_chunks,
+        )
+        vector_store.add_chunks(chunks, embeddings)
+
+        num_pages = int(
+            stored_doc.get("num_pages")
+            or max((c.page_number for c in chunks), default=1)
+        )
+        indexed_at = stored_doc.get("upload_timestamp") or utcnow().isoformat()
+        source_format = (
+            stored_doc.get("source_format")
+            or chunks[0].source_format
+            or Path(filename).suffix.lower().lstrip(".")
+            or "txt"
+        )
+        extraction_method = stored_doc.get("extraction_method") or chunks[0].extraction_method or "text"
+        vector_store.metadata_store.add_document(
+            document_id=document_id,
+            filename=filename,
+            num_pages=num_pages,
+            num_chunks=num_chunks,
+            upload_timestamp=indexed_at,
+            source_format=source_format,
+            extraction_method=extraction_method,
+            embedding_model=indexer.embedding_service.model_name,
+            chunk_size=indexer.text_chunker.chunk_size,
+            chunk_overlap=indexer.text_chunker.chunk_overlap,
+            injection_warnings=stored_doc.get("injection_warnings"),
+            uploaded_by=stored_doc.get("uploaded_by"),
+            content_hash=stored_doc.get("content_hash"),
+            sensitivity=stored_doc.get("sensitivity"),
+            policy_status=stored_doc.get("policy_status") or "clear",
+            policy_flags=stored_doc.get("policy_flags"),
+            file_size=stored_doc.get("file_size"),
+        )
+        _restore_source(vector_store.metadata_store, document_id, doc_info)
+        _restore_decisions(
+            vector_store.metadata_store,
+            document_id,
+            (decisions or {}).get(document_id) or stored_doc,
+        )
+        report("saving", 100, f"Saved {num_chunks} passages", num_chunks, num_chunks)
+        return DocumentMetadata(
+            document_id=document_id,
+            filename=filename,
+            total_pages=num_pages,
+            total_chunks=num_chunks,
+            indexed_at=indexed_at,
+            source_format=source_format,
+            extraction_method=extraction_method,
+            embedding_model=indexer.embedding_service.model_name,
+            chunk_size=indexer.text_chunker.chunk_size,
+            chunk_overlap=indexer.text_chunker.chunk_overlap,
+        )
+
     def _reindex_documents(self, job_id: int, indexer: DocumentIndexer, vector_store: VectorStore,
                            document_list: List[Dict[str, Any]],
                            decisions: Optional[Dict[str, Dict[str, Any]]] = None) -> List[str]:
@@ -341,36 +538,55 @@ class ReindexService:
             if self._is_cancelled(job_id):
                 logger.info(f"Re-index job {job_id} stopping at file {idx}/{total_docs} after cancellation")
                 break
-            doc_path = doc_info["path"]
+            doc_path = doc_info.get("path")
+            stored_fallback = bool(doc_info.get("stored_fallback"))
+            display_name = (
+                doc_info.get("filename")
+                or (doc_path.name if doc_path is not None else None)
+                or doc_info.get("document_id")
+                or f"source-{idx}"
+            )
             source_type = doc_info.get("source_type", "upload")
 
-            app_db.update_reindex_job(job_id, current_file=doc_path.name, processed_documents=idx - 1)
-            self._set_live(job_id, "extracting", f"Reading {doc_path.name}")
-            logger.info(f"Re-indexing ({idx}/{total_docs}): {doc_path.name} (source_type={source_type})")
+            app_db.update_reindex_job(job_id, current_file=display_name, processed_documents=idx - 1)
+            if stored_fallback:
+                self._set_live(job_id, "embedding", f"Re-embedding saved text for {display_name}")
+                logger.info(
+                    f"Re-indexing ({idx}/{total_docs}) from stored passages: {display_name} "
+                    f"(source_type={source_type})"
+                )
+            else:
+                self._set_live(job_id, "extracting", f"Reading {display_name}")
+                logger.info(f"Re-indexing ({idx}/{total_docs}): {display_name} (source_type={source_type})")
 
             try:
-                if not doc_path.exists():
-                    raise FileNotFoundError("the file is no longer there")
+                if stored_fallback:
+                    metadata = self._reindex_from_stored_chunks(
+                        indexer, vector_store, doc_info, decisions, report
+                    )
+                else:
+                    if doc_path is None or not doc_path.exists():
+                        raise FileNotFoundError("the file is no longer there")
 
-                metadata = indexer.index_document_with_progress(
-                    doc_path, doc_path.name, progress_callback=report,
-                )
+                    metadata = indexer.index_document_with_progress(
+                        doc_path, doc_path.name, progress_callback=report,
+                    )
 
-                _restore_source(vector_store.metadata_store, metadata.document_id, doc_info)
-                # By the id it had: a file read in place may have changed since.
-                _restore_decisions(vector_store.metadata_store, metadata.document_id,
-                                   (decisions or {}).get(doc_info.get("document_id") or metadata.document_id))
+                    _restore_source(vector_store.metadata_store, metadata.document_id, doc_info)
+                    # By the id it had: a file read in place may have changed since.
+                    _restore_decisions(vector_store.metadata_store, metadata.document_id,
+                                       (decisions or {}).get(doc_info.get("document_id") or metadata.document_id))
 
                 processed += 1
                 docs_since_save += 1
                 logger.info(
-                    f"Indexed {doc_path.name}: "
+                    f"Indexed {display_name}: "
                     f"{metadata.total_pages} pages, {metadata.total_chunks} chunks"
                 )
 
             except Exception as e:
-                logger.error(f"Failed to process {doc_path.name}: {e}")
-                failures.append(f"{doc_path.name}: {e}")
+                logger.error(f"Failed to process {display_name}: {e}")
+                failures.append(f"{display_name}: {e}")
 
             now = time.monotonic()
             if docs_since_save >= REINDEX_CHECKPOINT_DOCS or (
@@ -431,28 +647,20 @@ class ReindexService:
         chunk_overlap: int,
         embedding_dim: int = 384,
         relabel_to: Optional[str] = None,
+        missing_strategy: str = "stored_text",
     ) -> int:
         """Start a re-indexing job for a specific collection.
 
         ``relabel_to`` names a new model for the collection: its record is
         changed only after the index rebuilt with that model is saved (B8).
-
-        Args:
-            collection_id: Collection to reindex
-            documents_dir: Directory containing documents to index
-            indexes_dir: Directory for storing indexes
-            embedding_model: Embedding model to use
-            chunk_size: Chunk size for text splitting
-            chunk_overlap: Overlap between chunks
-            embedding_dim: Embedding dimensions
-
-        Returns:
-            Job ID for tracking progress
-
-        Raises:
-            RuntimeError: If a re-indexing job is already running, or a delete
-                job is at work on this collection
+        ``missing_strategy`` controls how sources whose original files are not
+        on disk are handled: ``"stored_text"`` (default — re-embeds saved
+        passages from metadata.db), ``"skip"`` (re-embeds saved passages when
+        present and skips unrecoverable sources), or ``"fail"`` (abort before
+        clearing if any original file is missing).
         """
+        if missing_strategy not in MISSING_STRATEGIES:
+            raise ValueError(f"Unknown missing_strategy '{missing_strategy}'")
         with self._start_lock:
             # Check if already running
             active_job = app_db.get_active_reindex_job()
@@ -469,6 +677,7 @@ class ReindexService:
                 "embedding_model": embedding_model,
                 "chunk_size": chunk_size,
                 "chunk_overlap": chunk_overlap,
+                "missing_strategy": missing_strategy,
             }
 
             job_id = app_db.create_reindex_job(config_snapshot)
@@ -484,6 +693,7 @@ class ReindexService:
             chunk_overlap=chunk_overlap,
             embedding_dim=embedding_dim,
             relabel_to=relabel_to,
+            missing_strategy=missing_strategy,
         )
 
         return job_id
@@ -563,6 +773,7 @@ class ReindexService:
         chunk_overlap: int,
         embedding_dim: int,
         relabel_to: Optional[str] = None,
+        missing_strategy: str = "stored_text",
     ):
         """Run the re-indexing process for a collection in background.
 
@@ -576,6 +787,8 @@ class ReindexService:
             chunk_overlap: Overlap size
             embedding_dim: Embedding dimensions
         """
+        import inspect
+
         vector_store: Optional[VectorStore] = None
         try:
             self.is_running = True
@@ -638,25 +851,47 @@ class ReindexService:
             )
             indexer.collection_id = collection_id
 
-            # Get list of documents from metadata store (includes local references)
-            # This ensures we reindex ALL documents, not just those in the documents_dir
-            document_list = self._get_documents_to_reindex(
-                vector_store.metadata_store,
-                documents_dir
-            )
+            # Get list of documents from metadata store (includes local references
+            # and, under missing_strategy='stored_text'|'skip', stored-text
+            # fallback entries for sources whose original files are not on disk).
+            sig_params = inspect.signature(self._get_documents_to_reindex).parameters
+            if "allow_stored_fallback" in sig_params:
+                document_list = self._get_documents_to_reindex(
+                    vector_store.metadata_store,
+                    documents_dir,
+                    allow_stored_fallback=(missing_strategy in ("stored_text", "skip")),
+                    skip_missing=(missing_strategy == "skip"),
+                )
+            else:
+                document_list = self._get_documents_to_reindex(
+                    vector_store.metadata_store,
+                    documents_dir,
+                )
 
             # What an interrupted re-index had not reached is not in the
             # index any more, so it is not in that list. It is in the record
             # that run left.
             left_documents, left_decisions, left_local_only = _read_pending(indexes_dir)
-            listed = {str(doc["path"]) for doc in document_list}
-            carried = [doc for doc in left_documents if str(doc["path"]) not in listed]
+
+            def _doc_key(doc: Dict[str, Any]) -> str:
+                if doc.get("document_id"):
+                    return f"id:{doc['document_id']}"
+                return f"path:{doc.get('path') or ''}"
+
+            listed = {_doc_key(doc) for doc in document_list}
+            carried = [doc for doc in left_documents if _doc_key(doc) not in listed]
             if carried:
                 logger.warning(f"Re-index of {collection_id}: taking up {len(carried)} source(s) an "
                                f"interrupted re-index had not reached")
                 document_list.extend(carried)
 
             total_docs = len(document_list)
+            stored_count = sum(1 for doc in document_list if doc.get("stored_fallback"))
+            if stored_count:
+                logger.info(
+                    f"Re-index of {collection_id}: {stored_count}/{total_docs} source(s) will be "
+                    f"rebuilt from stored text because their original files are not on disk"
+                )
             app_db.update_reindex_job(job_id, total_documents=total_docs)
 
             if self._is_cancelled(job_id):
@@ -697,6 +932,14 @@ class ReindexService:
             was_local_only = data_controls.holds_local_only(collection_id) or left_local_only
             _write_pending(indexes_dir, document_list, decisions, was_local_only)
             vector_store.clear_index()
+
+            # A full re-index always upgrades the collection to the current
+            # indexing recipe (even if an older recipe number was recorded).
+            from services.indexing import embedding_text
+            if hasattr(vector_store.metadata_store, "set_index_info"):
+                embedding_text.write_recipe(vector_store.metadata_store, embedding_text.CURRENT_RECIPE)
+            if hasattr(indexer, "_recipe"):
+                indexer._recipe = embedding_text.CURRENT_RECIPE
 
             with data_controls.keeping_local(collection_id, was_local_only):
                 failures = self._reindex_documents(job_id, indexer, vector_store, document_list, decisions)
@@ -1001,33 +1244,27 @@ class ReindexService:
         documents_dir: Path,
         extensions: list[str] | None = None,
         strict: bool = False,
+        allow_stored_fallback: bool = False,
+        skip_missing: bool = False,
     ) -> List[Dict[str, Any]]:
         """Get list of documents to reindex from metadata store.
 
-        This includes both:
+        This includes:
         - Stored copies in documents_dir: uploads, pasted text, links, synced
           files and agent notes, each listed with its own source_type and
           source_path so the re-index can put them back
         - Local references (source_type='local_reference' with source_path)
-
-        Args:
-            metadata_store: MetadataStore instance to query
-            documents_dir: Directory containing uploaded documents
-            extensions: Optional extensions to filter by (e.g. ['.acme', '.cfgx']);
-                matched case-insensitively against each file's last suffix
-            strict: Do not fall back to scanning documents_dir when the
-                metadata store cannot be read. A scoped re-index needs each
-                document's id; guessing from the directory could miss entries.
-
-        Returns:
-            List of dicts with 'path', 'document_id', 'source_type', 'source_path'
+        - When ``allow_stored_fallback`` is True, sources whose original file
+          is missing on disk but whose extracted passages still live in
+          metadata.db (re-embedded from stored text instead of failing).
         """
         documents = []
         seen_paths = set()
+        seen_doc_ids = set()
         wanted = {e.strip().lower() if e.startswith(".") else f".{e.strip().lower()}"
                   for e in extensions} if extensions else None
-        # Files the metadata lists but that are not on disk. The caller clears
-        # the index before re-adding, so skipping these would delete them.
+        # Files the metadata lists that cannot be read from disk (or rebuilt
+        # from stored text when allow_stored_fallback is on).
         missing: List[str] = []
 
         # Get all documents from metadata store
@@ -1050,33 +1287,48 @@ class ReindexService:
                     if file_ext not in wanted:
                         continue
 
-                if source_type == "local_reference" and source_path:
-                    # Local reference - use source_path
-                    path = Path(source_path)
-                    if not path.exists():
-                        missing.append(f"{filename} (expected at {path})")
-                    elif str(path) not in seen_paths:
+                found_path, expected_path = _resolve_document_path(doc, documents_dir)
+                if found_path is not None:
+                    if str(found_path) not in seen_paths:
                         documents.append({
-                            "path": path,
+                            "path": found_path,
                             "document_id": doc_id,
-                            "source_type": source_type,
-                            "source_path": source_path
-                        })
-                        seen_paths.add(str(path))
-                else:
-                    # A stored copy, or orphan chunks - use documents_dir
-                    from services.governance import document_file
-                    path = document_file(documents_dir, {"filename": filename})
-                    if not path.exists():
-                        missing.append(f"{filename} (expected at {path})")
-                    elif str(path) not in seen_paths:
-                        documents.append({
-                            "path": path,
-                            "document_id": doc_id,
+                            "filename": filename,
                             "source_type": source_type,
                             "source_path": source_path,
                         })
-                        seen_paths.add(str(path))
+                        seen_paths.add(str(found_path))
+                        if doc_id:
+                            seen_doc_ids.add(doc_id)
+                    continue
+
+                if allow_stored_fallback and doc_id and hasattr(metadata_store, "get_chunks_by_document"):
+                    try:
+                        stored_chunks = metadata_store.get_chunks_by_document(doc_id)
+                    except Exception:  # noqa: BLE001
+                        stored_chunks = []
+                    if stored_chunks:
+                        if doc_id not in seen_doc_ids:
+                            stored_doc = (
+                                metadata_store.get_document_info(doc_id)
+                                if hasattr(metadata_store, "get_document_info")
+                                else None
+                            ) or dict(doc)
+                            documents.append({
+                                "path": None,
+                                "document_id": doc_id,
+                                "filename": filename,
+                                "source_type": source_type,
+                                "source_path": source_path,
+                                "stored_fallback": True,
+                                "stored_chunks": stored_chunks,
+                                "stored_doc": stored_doc,
+                            })
+                            seen_doc_ids.add(doc_id)
+                        continue
+
+                if not skip_missing:
+                    missing.append(filename or str(expected_path))
 
         except Exception as e:
             if strict:
@@ -1107,17 +1359,24 @@ class ReindexService:
                         documents.append({
                             "path": f,
                             "document_id": None,
+                            "filename": f.name,
                             "source_type": "upload",
                             "source_path": None
                         })
                         seen_paths.add(str(f))
 
         if missing:
-            shown = "; ".join(missing[:5]) + (f"; and {len(missing) - 5} more" if len(missing) > 5 else "")
+            shown = ", ".join(missing[:5]) + (f", and {len(missing) - 5} more" if len(missing) > 5 else "")
+            if allow_stored_fallback:
+                raise RuntimeError(
+                    f"Re-index stopped before changing anything: {len(missing)} source file(s) "
+                    f"are not on disk and have no saved text to rebuild from ({shown}). "
+                    f"Re-upload them or re-index skipping unavailable sources."
+                )
             raise RuntimeError(
                 f"Re-index stopped before changing anything: {len(missing)} source file(s) "
-                f"could not be found, and re-indexing would remove them from the collection. "
-                f"Missing: {shown}"
+                f"could not be found on disk ({shown}). Re-index from saved text to keep them, "
+                f"or re-upload the original files."
             )
 
         logger.info(f"Found {len(documents)} documents to reindex")

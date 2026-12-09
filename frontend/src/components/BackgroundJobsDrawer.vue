@@ -226,8 +226,82 @@
             </div>
 
             <!-- Error message -->
-            <div v-if="job.error" class="text-xs text-error leading-relaxed bg-error/8 border border-error/20 rounded-md px-2.5 py-1.5">
+            <div v-if="job.error" class="text-xs text-error leading-relaxed bg-error/8 border border-error/20 rounded-md px-2.5 py-1.5 break-words max-h-32 overflow-y-auto">
               {{ job.error }}
+            </div>
+
+            <!-- Re-index recovery guidance -->
+            <div
+              v-if="reindexRecovery(job)"
+              class="rounded-lg border border-base-300 bg-base-100/80 px-2.5 py-2 space-y-2 text-xs"
+              data-testid="reindex-recovery"
+            >
+              <p class="text-base-content/75 leading-snug">{{ reindexRecovery(job).hint }}</p>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  v-if="reindexRecovery(job).kind === 'cancelled'"
+                  type="button"
+                  class="btn btn-xs btn-primary gap-1"
+                  :disabled="recoveringReindex"
+                  data-testid="reindex-recover-resume"
+                  @click="handleRecoverReindex(job, 'stored_text')"
+                >
+                  <RotateCcw :size="12" />
+                  Resume re-index
+                </button>
+                <template v-else-if="reindexRecovery(job).kind === 'missing'">
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-primary gap-1"
+                    :disabled="recoveringReindex"
+                    data-testid="reindex-recover-stored"
+                    @click="handleRecoverReindex(job, 'stored_text')"
+                  >
+                    <RotateCcw :size="12" />
+                    Rebuild from saved text
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-outline gap-1"
+                    :disabled="recoveringReindex"
+                    data-testid="reindex-recover-skip"
+                    @click="handleRecoverReindex(job, 'skip')"
+                  >
+                    Skip unavailable &amp; re-index
+                  </button>
+                </template>
+                <template v-else-if="reindexRecovery(job).kind === 'provider'">
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-outline"
+                    data-testid="reindex-recover-providers"
+                    @click="openProviderSettings"
+                  >
+                    Provider settings
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-primary gap-1"
+                    :disabled="recoveringReindex"
+                    data-testid="reindex-recover-retry"
+                    @click="handleRecoverReindex(job, 'stored_text')"
+                  >
+                    <RotateCcw :size="12" />
+                    Try re-index again
+                  </button>
+                </template>
+                <button
+                  v-else
+                  type="button"
+                  class="btn btn-xs btn-primary gap-1"
+                  :disabled="recoveringReindex"
+                  data-testid="reindex-recover-retry"
+                  @click="handleRecoverReindex(job, 'stored_text')"
+                >
+                  <RotateCcw :size="12" />
+                  Try re-index again
+                </button>
+              </div>
             </div>
 
             <!-- Embedding mismatch recovery card -->
@@ -596,6 +670,54 @@ async function handleRetryFailed(job) {
   } finally {
     retryingJobId.value = null
   }
+}
+
+const recoveringReindex = ref(false)
+
+function reindexRecovery(job) {
+  if (job.type !== 'reindex' || !job.collectionId) return null
+  if (job.status === 'cancelled') {
+    return {
+      kind: 'cancelled',
+      hint: 'Progress was saved before stopping. Resuming picks up from the remaining sources.',
+    }
+  }
+  if (job.status !== 'failed') return null
+  const msg = String(job.error || '')
+  if (/not on disk|could not be found|missing|no saved text/i.test(msg)) {
+    return {
+      kind: 'missing',
+      hint: 'Original files are missing from disk. Rebuild search vectors from saved text, or skip unavailable sources and continue.',
+    }
+  }
+  if (/ollama|model|api key|reach|unavailable|401|403|404|timeout|connection|provider/i.test(msg)) {
+    return {
+      kind: 'provider',
+      hint: 'The embedding provider could not be reached. Check provider settings, then try again.',
+    }
+  }
+  return {
+    kind: 'generic',
+    hint: 'Review the error above, then retry. Sources with saved text will rebuild cleanly.',
+  }
+}
+
+async function handleRecoverReindex(job, missingStrategy = 'stored_text') {
+  if (!job.collectionId) return
+  recoveringReindex.value = true
+  try {
+    await jobsStore.startCollectionReindex(job.collectionId, { missingStrategy })
+    ui.notify('Re-indexing started', 'info')
+  } catch (err) {
+    ui.toastError(err, 'Could not start re-indexing')
+  } finally {
+    recoveringReindex.value = false
+  }
+}
+
+function openProviderSettings() {
+  ui.openSettings('providers')
+  emit('close')
 }
 
 function handleDismiss(job) {

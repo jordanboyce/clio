@@ -84,6 +84,7 @@ async def search_documents(
         ai_service = None
         ai_options = search_request.ai
         ai_provider_used = None
+        ai_error = None
 
         if ai_options:
             try:
@@ -99,6 +100,7 @@ async def search_documents(
                     resolved_key = resolve_ai_key(ai_options.provider, x_ai_key, x_ai_base_url)
                     if not resolved_key and ai_options.provider != "openai_compatible":
                         logger.warning(f"AI key required for provider: {ai_options.provider}")
+                        ai_error = f"API key required for {ai_options.provider}."
                     else:
                         extra = {}
                         model = x_ai_model or x_anthropic_model or x_openai_model
@@ -111,6 +113,7 @@ async def search_documents(
                         ai_provider_used = ai_options.provider
             except Exception as e:
                 logger.warning(f"Failed to create AI service: {e}")
+                ai_error = f"Could not connect to {ai_options.provider}: {e}"
 
         # The AI steps send result passages to the model. Where the collection
         # holds local-only data and the model is outside, search still answers,
@@ -122,6 +125,7 @@ async def search_documents(
                 logger.info(f"Search of {collection_id}: AI steps skipped, the collection holds local-only data")
                 ai_service = None
                 ai_provider_used = None
+                ai_error = "This collection holds local-only data — choose a local model to generate an AI answer."
 
         # Build collection overview so AI synthesis can answer meta-questions
         # like "how many sources are in this collection?"
@@ -238,6 +242,7 @@ async def search_documents(
             synthesis=search_result.get("synthesis"),
             ai_usage=search_result.get("ai_usage"),
             retrieval=search_result.get("retrieval"),
+            ai_error=ai_error or search_result.get("ai_error"),
         )
 
     except EmbeddingUnavailable:

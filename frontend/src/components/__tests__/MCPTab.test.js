@@ -279,4 +279,26 @@ describe('Agents in this browser (WebMCP)', () => {
     expect(card.find('input[type="checkbox"]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('tests the live MCP endpoint from the Connect tab and shows readiness details', async () => {
+    http.get.mockImplementation(async (path) => ({ data: {
+      '/api/collections': { collections: [{ id: 'default', name: 'Default' }] },
+      '/api/mcp/config': { enable_mcp: true },
+      '/api/mcp/tokens': { tokens: [] },
+      '/api/mcp/health': {
+        ok: true, enabled: true, tools_count: 24, visible_collections: 2,
+        ask_available: true, latency_ms: 4,
+      },
+    }[path] }))
+    const wrapper = mount(MCPTab, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-test-connection"]').trigger('click')
+    await flushPromises()
+    const result = wrapper.get('[data-testid="mcp-health-result"]')
+    expect(result.text()).toContain('Endpoint ready')
+    expect(result.text()).toContain('24 tools')
+    expect(result.text()).toContain('2 collections')
+    expect(result.text()).toContain('Ask ready')
+    wrapper.unmount()
+  })
 })

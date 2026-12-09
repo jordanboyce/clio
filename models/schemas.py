@@ -360,6 +360,10 @@ class SearchResponse(BaseModel):
         description="How the query was actually retrieved: the strategy 'auto' resolved to, "
                     "the semantic weight used, why, and whether results were reranked",
     )
+    ai_error: Optional[str] = Field(
+        None,
+        description="Concise reason an AI answer could not be generated when requested",
+    )
 
 
 class DocumentListResponse(BaseModel):

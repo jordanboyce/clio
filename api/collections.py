@@ -156,6 +156,14 @@ async def start_collection_reindex(collection_id: str, body: Optional[dict] = No
         if relabel_to:
             _check_embedding_model_choice(relabel_to, "re-index a collection")
 
+        from services.reindex_service import MISSING_STRATEGIES
+        missing_strategy = ((body or {}).get("missing_strategy") or "stored_text").strip().lower()
+        if missing_strategy not in MISSING_STRATEGIES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"missing_strategy must be one of: {', '.join(sorted(MISSING_STRATEGIES))}",
+            )
+
         # Start re-indexing (the job resolves provider + dimension itself)
         job_id = await reindex_service.start_collection_reindex(
             collection_id=collection_id,
@@ -165,6 +173,7 @@ async def start_collection_reindex(collection_id: str, body: Optional[dict] = No
             chunk_size=collection["chunk_size"],
             chunk_overlap=collection["chunk_overlap"],
             relabel_to=relabel_to,
+            missing_strategy=missing_strategy,
         )
         if relabel_to:
             from services import audit
@@ -175,6 +184,7 @@ async def start_collection_reindex(collection_id: str, body: Optional[dict] = No
             "job_id": job_id,
             "status": "started",
             "collection_id": collection_id,
+            "missing_strategy": missing_strategy,
             "message": f"Re-indexing job started for collection '{collection_id}'"
         }
 
@@ -191,6 +201,31 @@ async def start_collection_reindex(collection_id: str, body: Optional[dict] = No
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to start re-indexing: {str(e)}"
         )
+
+
+@router.get(
+    "/api/collections/{collection_id}/reindex-preflight",
+    summary="Check which sources can be re-indexed from disk vs saved text",
+    tags=["collections"],
+)
+def get_collection_reindex_preflight(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    """Inspect a collection before re-indexing so the UI can tell the person
+    when original files are missing and whether Clio can rebuild from saved text."""
+    from api.deps import require_collection_access
+    from services.reindex_service import inspect_collection_reindex
+
+    require_collection_access(collection_id, user_id, owner=True)
+    if not collection_service.get_collection(collection_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Collection '{collection_id}' not found",
+        )
+    indexer = indexer_manager.get_indexer(collection_id)
+    documents_dir = indexer_manager.get_documents_path(collection_id)
+    return {
+        "collection_id": collection_id,
+        **inspect_collection_reindex(indexer.vector_store.metadata_store, documents_dir),
+    }
 
 
 class ReindexExtensionsRequest(BaseModel):
@@ -578,6 +613,24 @@ async def get_collection_embedding_health(collection_id: str, user_id: str = Dep
     except HTTPException:
         can_reindex = False
 
+    def _attach_missing_counts(payload: dict, indexer_obj=None) -> dict:
+        if not can_reindex:
+            return payload
+        try:
+            from services.reindex_service import inspect_collection_reindex
+            idx = indexer_obj or indexer_manager.get_indexer(collection_id)
+            preflight = inspect_collection_reindex(
+                idx.vector_store.metadata_store,
+                indexer_manager.get_documents_path(collection_id),
+            )
+            if preflight["missing_files"] > 0:
+                payload["missing_files"] = preflight["missing_files"]
+                payload["missing_with_text"] = preflight["missing_with_text"]
+                payload["missing_no_text"] = preflight["missing_no_text"]
+        except Exception:  # noqa: BLE001 - advisory only
+            pass
+        return payload
+
     def probe() -> dict:
         indexer = indexer_manager.get_indexer(collection_id)
         ensure_embedding_ready(indexer.embedding_service)
@@ -591,6 +644,7 @@ async def get_collection_embedding_health(collection_id: str, user_id: str = Dep
             if store.get_total_chunks() > 0 and indexer.index_recipe < embedding_text.CURRENT_RECIPE:
                 out.update(recipe=indexer.index_recipe, recipe_upgrade=True, can_reindex=can_reindex,
                            chunks=store.get_total_chunks())
+                _attach_missing_counts(out, indexer)
         except Exception:  # noqa: BLE001 - advisory only
             pass
         return out
@@ -598,13 +652,17 @@ async def get_collection_embedding_health(collection_id: str, user_id: str = Dep
     try:
         return await asyncio.to_thread(probe)
     except EmbeddingDimensionMismatch as e:
-        return {"ok": False, "collection_id": collection_id, "code": e.code, "message": str(e),
-                "model": e.model_name, "model_dim": e.model_dim, "index_dim": e.index_dim,
-                "fix": "reindex", "can_reindex": can_reindex}
+        return await asyncio.to_thread(_attach_missing_counts, {
+            "ok": False, "collection_id": collection_id, "code": e.code, "message": str(e),
+            "model": e.model_name, "model_dim": e.model_dim, "index_dim": e.index_dim,
+            "fix": "reindex", "can_reindex": can_reindex,
+        })
     except EmbeddingModelMismatch as e:
-        return {"ok": False, "collection_id": collection_id, "code": e.code, "message": str(e),
-                "model": e.model_name, "stored_model": e.stored_model,
-                "fix": "reindex", "can_reindex": can_reindex}
+        return await asyncio.to_thread(_attach_missing_counts, {
+            "ok": False, "collection_id": collection_id, "code": e.code, "message": str(e),
+            "model": e.model_name, "stored_model": e.stored_model,
+            "fix": "reindex", "can_reindex": can_reindex,
+        })
     except EmbeddingUnavailable as e:
         out = {"ok": False, "collection_id": collection_id, "code": e.code, "message": str(e), "fix": "model"}
         # B8: a collection recorded with a local model this server does not
@@ -614,6 +672,7 @@ async def get_collection_embedding_health(collection_id: str, user_id: str = Dep
         if settings.embedding_provider == "local" and own and own != settings.embedding_model:
             out.update(fix="copy", collection_model=own, server_model=settings.embedding_model,
                        can_copy=True, can_reindex=can_reindex)
+            await asyncio.to_thread(_attach_missing_counts, out)
         return out
 
 

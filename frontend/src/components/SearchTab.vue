@@ -85,7 +85,10 @@
     </div>
 
     <p v-if="notice" role="status" class="text-sm text-base-content/75 mt-3">{{ notice }}</p>
-    <p v-if="providerWarnings" role="status" class="text-sm text-base-content/80 mt-3">{{ providerWarnings }}</p>
+    <div v-if="providerWarnings" role="status" class="flex flex-wrap items-center gap-2 text-sm text-base-content/85 mt-3 rounded-lg border border-warning/35 bg-warning/8 px-3 py-2" data-testid="find-provider-warning">
+      <span class="flex-1 min-w-0">{{ providerWarnings }}</span>
+      <button type="button" class="btn btn-xs btn-ghost text-primary" @click="ui.openSettings('providers')">Provider settings</button>
+    </div>
 
     <!-- Results area (scrollable) -->
     <div class="flex-1 overflow-y-auto min-h-0 space-y-5 mt-4 pr-1 scroll-quiet" :aria-busy="loading">
@@ -133,7 +136,81 @@
       <button class="link link-primary min-h-11" @click="refreshSearch">Refresh</button>
     </div>
 
-    <!-- Visual source-highlight map (matching sources light up in place) -->
+    <!-- Primary focal point: AI answer with inline cited sources -->
+    <section v-if="synthesizedAnswers.length" aria-label="Synthesized answers" class="space-y-4" data-testid="find-ai-answer-section">
+      <article v-for="(aiResponse, index) in synthesizedAnswers" :key="index" class="clio-answer-card rounded-xl border border-primary/30 bg-base-100 shadow-sm p-4 sm:p-6 min-w-0">
+        <header class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-base-300/70">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <Sparkles :size="16" class="text-primary shrink-0" aria-hidden="true" />
+              <h3 class="clio-display text-xl font-semibold leading-tight">Answer</h3>
+            </div>
+            <p class="text-xs text-base-content/70 mt-1">
+              {{ getProviderDisplayNameLocal(aiResponse.provider) }} · Based on {{ countOf(sourceCount, 'matching source') }}
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              v-if="matchedSourceIds.length"
+              type="button"
+              class="btn btn-ghost btn-sm min-h-10 gap-1.5"
+              data-testid="answer-continue-in-ask"
+              @click="askAboutMatches(matchedSourceIds)"
+            >
+              <MessageSquare :size="14" aria-hidden="true" />
+              <span>Continue in Ask</span>
+            </button>
+            <button class="btn btn-ghost btn-sm min-h-10" @click="copyAnswer(aiResponse, index)"><Copy :size="15" />{{ copiedAnswer === index ? 'Copied' : 'Copy answer' }}</button>
+          </div>
+        </header>
+        <AnswerEvidence :content="aiResponse.synthesis" :sources="aiResponse.results || searchStore.results" />
+      </article>
+    </section>
+
+    <!-- In-place AI answer skeleton while passages are already visible -->
+    <section
+      v-else-if="loading && passagesFirst && localSynthesize && selectedProviders.length"
+      aria-label="Preparing answer"
+      class="rounded-xl border border-primary/25 bg-primary/5 p-4 sm:p-5 space-y-2.5"
+      data-testid="find-ai-answer-pending"
+    >
+      <div class="flex items-center gap-2 text-sm font-medium">
+        <span class="loading loading-spinner loading-xs text-primary" aria-hidden="true"></span>
+        <span>{{ aiText('Writing answer with citations') }}</span>
+        <span class="text-xs font-normal text-base-content/60">· {{ countOf(sourceCount, 'matching source') }}</span>
+      </div>
+      <div class="space-y-1.5" aria-hidden="true">
+        <div class="skeleton h-3 w-11/12 rounded"></div>
+        <div class="skeleton h-3 w-4/5 rounded"></div>
+        <div class="skeleton h-3 w-3/5 rounded"></div>
+      </div>
+    </section>
+
+    <!-- Quiet inline prompt when results are shown without an AI answer -->
+    <div
+      v-else-if="searchStore.results.length && !loading && !providerWarnings && !configuredProviderIds.length"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/45 px-3.5 py-2 text-xs text-base-content/75"
+      data-testid="find-connect-ai-hint"
+    >
+      <span>{{ aiText('Connect an AI model to synthesize a cited answer above these passages.') }}</span>
+      <button type="button" class="btn btn-xs btn-primary btn-soft gap-1" @click="ui.openSettings('providers')">
+        <Sparkles :size="12" aria-hidden="true" />
+        <span>Connect a model</span>
+      </button>
+    </div>
+    <div
+      v-else-if="searchStore.results.length && !loading && !providerWarnings && !localSynthesize && selectedProviders.length"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/45 px-3.5 py-2 text-xs text-base-content/75"
+      data-testid="find-generate-answer-hint"
+    >
+      <span>{{ aiText('AI answer is turned off for this search.') }}</span>
+      <button type="button" class="btn btn-xs btn-primary btn-soft gap-1" @click="enableAndGenerateAnswer">
+        <Sparkles :size="12" aria-hidden="true" />
+        <span>{{ aiText('Generate AI answer') }}</span>
+      </button>
+    </div>
+
+    <!-- Supporting visual source-highlight map (compact beneath the AI answer) -->
     <SourceHighlightGrid
       v-if="searchStore.results.length"
       :collection-sources="collectionSources"
@@ -141,6 +218,7 @@
       :results="searchStore.results"
       :active-source-id="searchStore.activeSourceFilter"
       :selected-ids="selectionStore.currentIds"
+      :compact="synthesizedAnswers.length > 0 || (loading && passagesFirst && localSynthesize)"
       @filter-source="onFilterSource"
       @toggle-select="(id) => selectionStore.toggle(id)"
       @select-matched="(ids) => selectionStore.set(ids)"
@@ -149,19 +227,6 @@
       @open-graph="openMatchesOnGraph"
       @export-matches="exportMatches"
     />
-
-    <section v-if="synthesizedAnswers.length" aria-label="Synthesized answers" class="space-y-5">
-      <article v-for="(aiResponse, index) in synthesizedAnswers" :key="index" class="rounded-xl border border-base-300 bg-base-200/40 p-4 sm:p-6 min-w-0">
-        <header class="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <div>
-            <h3 class="text-lg font-semibold">Answer</h3>
-            <p class="text-sm text-base-content/75 mt-1">{{ getProviderDisplayNameLocal(aiResponse.provider) }} · Based on retrieved passages</p>
-          </div>
-          <button class="btn btn-ghost btn-sm min-h-11" @click="copyAnswer(aiResponse, index)"><Copy :size="15" />{{ copiedAnswer === index ? 'Copied' : 'Copy answer' }}</button>
-        </header>
-        <AnswerEvidence :content="aiResponse.synthesis" :sources="aiResponse.results || searchStore.results" />
-      </article>
-    </section>
 
     <!-- Slash command output (takes the place of results when a / command was run) -->
     <div
@@ -277,7 +342,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { aiText } from '../utils/terminology'
 import http from '../utils/http'
-import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon } from 'lucide-vue-next'
+import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon, MessageSquare, Sparkles } from 'lucide-vue-next'
 import { countOf, formatAgo } from '../utils/format'
 import PageHeader from './PageHeader.vue'
 import { answerWithReferences } from '../utils/answerEvidence'
@@ -340,7 +405,19 @@ const notice = ref('')
 const providerWarnings = ref('')
 const copiedAnswer = ref(null)
 const synthesizedAnswers = computed(() => searchStore.aiResponses.filter(response => response.synthesis))
-const sourceCount = computed(() => new Set(searchStore.results.map(result => result.document_id || result.filename)).size)
+const matchedSourceIds = computed(() => {
+  const seen = new Set()
+  const ids = []
+  for (const result of searchStore.results) {
+    const id = result.document_id || result.filename
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return ids
+})
+const sourceCount = computed(() => matchedSourceIds.value.length)
 
 // Active single-source filter selected from SourceHighlightGrid.
 const activeFilterSource = computed(() => {
@@ -814,7 +891,13 @@ const executeSearch = async () => {
             ...body,
             ai: { provider: getAPIProviderName(provider), rerank: options.rerank, synthesize: options.synthesize },
           }, { headers, signal, timeout: 0 })
-          return { provider, results: response.data.results, synthesis: response.data.synthesis, aiUsage: response.data.ai_usage }
+          return {
+            provider,
+            results: response.data.results,
+            synthesis: response.data.synthesis,
+            aiUsage: response.data.ai_usage,
+            aiError: response.data.ai_error || null,
+          }
         } catch (err) {
           if (signal.aborted) throw err
           return { provider, error: err?.message || 'Request failed' }
@@ -832,7 +915,11 @@ const executeSearch = async () => {
       const missingAnswers = options.synthesize ? successful.filter(result => !result.synthesis) : []
       providerWarnings.value = [
         ...failed.map(result => `${getProviderDisplayName(result.provider)} could not complete this search.`),
-        ...missingAnswers.map(result => aiText(`${getProviderDisplayName(result.provider)} returned passages without an AI answer.`)),
+        ...missingAnswers.map(result => (
+          result.aiError
+            ? aiText(`No AI answer from ${getProviderDisplayName(result.provider)}: ${result.aiError}`)
+            : aiText(`${getProviderDisplayName(result.provider)} returned passages without an AI answer.`)
+        )),
       ].join(' ')
       searchStore.setSearchResults({
         query, topK, collectionId, options,
@@ -857,6 +944,13 @@ const executeSearch = async () => {
       abortController = null
     }
   }
+}
+
+const enableAndGenerateAnswer = async () => {
+  if (loading.value || !selectedProviders.value.length) return
+  localSynthesize.value = true
+  if (searchStore.lastQuery) searchStore.setQuery(searchStore.lastQuery)
+  await executeSearch()
 }
 </script>
 

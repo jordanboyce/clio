@@ -170,4 +170,39 @@ describe('BackgroundJobsDrawer & store hardening', () => {
       items: ['tok/scan.pdf'],
     })
   })
+
+  it('offers one-click recovery on failed or cancelled re-index jobs', async () => {
+    const jobs = useBackgroundJobsStore()
+    jobs.setReindexJob({
+      id: 31, collection_id: 'inl-ops', status: 'failed', total_documents: 10, processed_documents: 0,
+      error: 'Re-index stopped before changing anything: 10 source file(s) could not be found.',
+    })
+
+    const w = mount(BackgroundJobsDrawer, { props: { open: true } })
+    expect(w.get('[data-testid="reindex-recovery"]').text()).toContain('Rebuild search vectors from saved text')
+
+    http.post.mockResolvedValueOnce({ data: { job_id: 32 } })
+    await w.get('[data-testid="reindex-recover-stored"]').trigger('click')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/collections/inl-ops/reindex', { missing_strategy: 'stored_text' })
+
+    // Skip-unavailable option sends missing_strategy: 'skip'
+    jobs.setReindexJob({
+      id: 33, collection_id: 'inl-ops', status: 'failed', total_documents: 10, processed_documents: 0,
+      error: '1 source file has no saved text and is missing from disk.',
+    })
+    await flushPromises()
+    http.post.mockResolvedValueOnce({ data: { job_id: 34 } })
+    await w.get('[data-testid="reindex-recover-skip"]').trigger('click')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/collections/inl-ops/reindex', { missing_strategy: 'skip' })
+
+    // Cancelled re-index offers Resume re-index
+    jobs.setReindexJob({
+      id: 35, collection_id: 'inl-ops', status: 'cancelled', total_documents: 10, processed_documents: 4,
+      error: 'Cancelled',
+    })
+    await flushPromises()
+    expect(w.get('[data-testid="reindex-recover-resume"]').text()).toContain('Resume re-index')
+  })
 })

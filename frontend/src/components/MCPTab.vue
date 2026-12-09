@@ -13,17 +13,53 @@
       </p>
     </header>
 
-    <!-- Enable toggle -->
+    <!-- Enable toggle + live endpoint self-check -->
     <div class="card bg-base-200">
-      <div class="card-body py-4">
-        <div class="flex items-center justify-between">
-          <div>
+      <div class="card-body py-4 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
             <span class="font-semibold text-sm">Agent access (MCP)</span>
-            <span :class="mcpSettings.enable_mcp ? 'badge badge-success badge-sm ml-2' : 'badge badge-ghost badge-sm ml-2'">
+            <span :class="mcpSettings.enable_mcp ? 'badge badge-success badge-sm' : 'badge badge-ghost badge-sm'">
               {{ mcpSettings.enable_mcp ? 'Enabled' : 'Disabled' }}
             </span>
           </div>
-          <input v-if="userStore.adminConsole" v-model="mcpSettings.enable_mcp" aria-label="Turn on agent access (MCP)" type="checkbox" class="toggle toggle-primary" @change="saveMcpToggle" />
+          <div class="flex items-center gap-2">
+            <button
+              v-if="mcpSettings.enable_mcp"
+              type="button"
+              class="btn btn-xs btn-outline gap-1.5"
+              :disabled="mcpHealthChecking"
+              data-testid="mcp-test-connection"
+              @click="checkMcpHealth"
+            >
+              <span v-if="mcpHealthChecking" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+              <Plug v-else :size="12" aria-hidden="true" />
+              <span>{{ mcpHealthChecking ? 'Testing…' : 'Test connection' }}</span>
+            </button>
+            <input v-if="userStore.adminConsole" v-model="mcpSettings.enable_mcp" aria-label="Turn on agent access (MCP)" type="checkbox" class="toggle toggle-primary" @change="saveMcpToggle" />
+          </div>
+        </div>
+        <div
+          v-if="mcpHealth"
+          class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs rounded-lg border px-2.5 py-1.5"
+          :class="mcpHealth.ok ? 'border-success/35 bg-success/8 text-base-content' : 'border-error/35 bg-error/8 text-error'"
+          role="status"
+          data-testid="mcp-health-result"
+        >
+          <span
+            class="inline-block w-2 h-2 rounded-full shrink-0"
+            :class="mcpHealth.ok ? 'bg-success' : 'bg-error'"
+            aria-hidden="true"
+          ></span>
+          <template v-if="mcpHealth.ok">
+            <span class="font-medium">Endpoint ready</span>
+            <span class="text-base-content/70">
+              · {{ mcpHealth.tools_count }} tools · {{ mcpHealth.visible_collections }} {{ mcpHealth.visible_collections === 1 ? 'collection' : 'collections' }}
+              <template v-if="mcpHealth.ask_available"> · Ask ready</template>
+              · {{ mcpHealth.latency_ms }}ms
+            </span>
+          </template>
+          <span v-else>{{ mcpHealth.reason || 'Could not reach the MCP endpoint.' }}</span>
         </div>
       </div>
     </div>
@@ -713,7 +749,21 @@ const mcpLoading = ref(false)
 const mcpSaving = ref(false)
 const mcpError = ref('')
 const mcpStatus = ref('')
+const mcpHealth = ref(null)
+const mcpHealthChecking = ref(false)
 const mcpCollections = ref([])
+
+async function checkMcpHealth() {
+  mcpHealthChecking.value = true
+  try {
+    const resp = await http.get('/api/mcp/health', { quiet: true })
+    mcpHealth.value = resp.data
+  } catch (err) {
+    mcpHealth.value = { ok: false, reason: err?.message || 'Could not reach the MCP endpoint.' }
+  } finally {
+    mcpHealthChecking.value = false
+  }
+}
 // What the recipes are built from. Collections ticked (none = the agent
 // chooses), how the credential is written, the transport, the server name,
 // and which of the client's documented formats to show.

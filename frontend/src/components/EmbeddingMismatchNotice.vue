@@ -87,11 +87,18 @@
           use <span class="font-mono">{{ health.model }}</span>. Re-indexing rebuilds every source with one model;
           your files are kept.
         </p>
-        <div v-if="health.can_reindex" class="flex items-center gap-2 pt-0.5">
+        <p v-if="health.missing_with_text > 0" class="text-xs opacity-80" data-testid="reindex-stored-text-note">
+          Original files for {{ health.missing_with_text }} source{{ health.missing_with_text === 1 ? '' : 's' }} aren't on disk — re-indexing will rebuild search vectors from their saved text.
+        </p>
+        <p v-if="health.missing_no_text > 0" class="text-xs text-warning font-medium" data-testid="reindex-unrecoverable-note">
+          {{ health.missing_no_text }} source{{ health.missing_no_text === 1 ? '' : 's' }} have neither original files on disk nor saved text.
+        </p>
+        <div v-if="health.can_reindex" class="flex flex-wrap items-center gap-2 pt-0.5">
           <button v-if="!confirming" class="btn btn-warning btn-xs" :disabled="busy" @click="confirming = true">Re-index collection</button>
           <template v-else>
             <span class="text-xs">Rebuild every source now?</span>
             <button class="btn btn-warning btn-xs" :disabled="busy" data-testid="confirm-reindex" @click="startReindex()">Yes, re-index</button>
+            <button v-if="health.missing_no_text > 0" class="btn btn-outline btn-xs" :disabled="busy" data-testid="reindex-skip-unavailable" @click="startReindex(null, 'skip')">Re-index available sources</button>
             <button class="btn btn-ghost btn-xs" :disabled="busy" @click="confirming = false">Cancel</button>
           </template>
         </div>
@@ -107,7 +114,13 @@
           source with the current model; your files are kept. Search still works on the
           existing index meanwhile.
         </p>
-        <div v-if="health.can_reindex" class="flex items-center gap-2 pt-0.5">
+        <p v-if="health.missing_with_text > 0" class="text-xs opacity-80" data-testid="reindex-stored-text-note">
+          Original files for {{ health.missing_with_text }} source{{ health.missing_with_text === 1 ? '' : 's' }} aren't on disk — re-indexing will rebuild search vectors from their saved text.
+        </p>
+        <p v-if="health.missing_no_text > 0" class="text-xs text-warning font-medium" data-testid="reindex-unrecoverable-note">
+          {{ health.missing_no_text }} source{{ health.missing_no_text === 1 ? '' : 's' }} have neither original files on disk nor saved text.
+        </p>
+        <div v-if="health.can_reindex" class="flex flex-wrap items-center gap-2 pt-0.5">
           <template v-if="!confirming">
             <button class="btn btn-warning btn-xs" :disabled="busy" @click="confirming = true">
               Re-index collection
@@ -118,6 +131,9 @@
             <button class="btn btn-warning btn-xs" :disabled="busy" data-testid="confirm-reindex" @click="startReindex()">
               <span v-if="busy" class="loading loading-spinner loading-xs" />
               Yes, re-index
+            </button>
+            <button v-if="health.missing_no_text > 0" class="btn btn-outline btn-xs" :disabled="busy" data-testid="reindex-skip-unavailable" @click="startReindex(null, 'skip')">
+              Re-index available sources
             </button>
             <button class="btn btn-ghost btn-xs" :disabled="busy" @click="confirming = false">Cancel</button>
           </template>
@@ -144,10 +160,25 @@
       about as long as adding these {{ (health.chunks || 0).toLocaleString() }} passages did, and
       search finds less until it finishes.
     </p>
+    <p v-if="health.missing_with_text > 0" class="text-xs text-base-content/75" data-testid="reindex-stored-text-note">
+      Original files for {{ health.missing_with_text }} source{{ health.missing_with_text === 1 ? '' : 's' }} aren't on disk — re-indexing will rebuild search vectors from their saved text.
+    </p>
+    <p v-if="health.missing_no_text > 0" class="text-xs text-warning font-medium" data-testid="reindex-unrecoverable-note">
+      {{ health.missing_no_text }} source{{ health.missing_no_text === 1 ? '' : 's' }} have neither original files on disk nor saved text.
+    </p>
     <div class="flex flex-wrap items-center gap-2 pt-0.5">
       <button class="btn btn-primary btn-xs" :disabled="busy" data-testid="recipe-upgrade-start" @click="startReindex()">
         <span v-if="busy" class="loading loading-spinner loading-xs" />
         Re-index now
+      </button>
+      <button
+        v-if="health.missing_no_text > 0"
+        class="btn btn-outline btn-xs"
+        :disabled="busy"
+        data-testid="reindex-skip-unavailable"
+        @click="startReindex(null, 'skip')"
+      >
+        Re-index available sources
       </button>
       <button class="btn btn-ghost btn-xs" :disabled="busy" data-testid="recipe-upgrade-later" @click="declineUpgrade">Not now</button>
     </div>
@@ -250,12 +281,17 @@ async function copyToCurrentModel() {
 
 // `model`: re-index with another model (B8); the collection's record changes
 // only once the new vectors are saved.
-async function startReindex(model = null) {
+async function startReindex(model = null, missingStrategy = null) {
   busy.value = true
   error.value = ''
   try {
     const url = `/api/collections/${props.collectionId}/reindex`
-    const { data } = model ? await http.post(url, { embedding_model: model }) : await http.post(url)
+    const payload = {}
+    if (model) payload.embedding_model = model
+    if (missingStrategy) payload.missing_strategy = missingStrategy
+    const { data } = Object.keys(payload).length
+      ? await http.post(url, payload)
+      : await http.post(url)
     jobs.setReindexJob({
       id: data.job_id,
       collection_id: props.collectionId,

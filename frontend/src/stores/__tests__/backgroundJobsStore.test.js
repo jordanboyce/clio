@@ -250,4 +250,18 @@ describe('what the drawer shows', () => {
 
     expect(useUiStore().toasts.map(t => t.message)).toEqual(['Re-index failed: 1 of 2 file(s) could not be re-indexed'])
   })
+
+  it('truncates oversized re-index errors in toasts and points to Background jobs', async () => {
+    jobs.setReindexJob({ id: 4, status: 'running', total_documents: 10, processed_documents: 0 })
+    const longError = 'Re-index stopped before changing anything: ' + 'missing-paper.pdf; '.repeat(20)
+    http.get.mockResolvedValue({
+      data: { id: 4, status: 'failed', total_documents: 10, processed_documents: 0, error: longError },
+    })
+
+    await jobs.pollAllJobs()
+
+    const msg = useUiStore().toasts[0].message
+    expect(msg.length).toBeLessThan(260)
+    expect(msg).toContain('Open Background jobs for recovery options.')
+  })
 })

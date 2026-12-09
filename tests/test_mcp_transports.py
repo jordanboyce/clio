@@ -82,3 +82,46 @@ def test_calls_over_http_show_up_in_the_connect_tab_activity(client):
         ("tool", "health_check", "claude-code 9.9.9", True),
     ]
     assert client.get("/api/mcp/activity", params={"after": feed["latest"]}).json()["entries"] == []
+
+
+def test_mcp_health_endpoint_reports_live_tools_and_disabled_state(client, monkeypatch):
+    import config
+
+    resp = client.get("/api/mcp/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["enabled"] is True
+    assert body["tools_count"] > 0
+    assert body["endpoint"].endswith("/mcp")
+    assert body["legacy_sse_endpoint"].endswith("/mcp/sse")
+    assert body["latency_ms"] >= 1
+
+    monkeypatch.setattr(config.settings, "enable_mcp", False)
+    disabled = client.get("/api/mcp/health").json()
+    assert disabled["ok"] is False
+    assert disabled["enabled"] is False
+    assert "disabled" in disabled["reason"].lower()
+
+
+def test_search_surfaces_ai_error_when_synthesis_cannot_run(client, monkeypatch):
+    from api import search as search_api
+
+    class BrokenProvider:
+        FAST_MODEL = "missing-llm"
+        QUALITY_MODEL = "missing-llm"
+
+        def complete(self, *a, **k):
+            raise RuntimeError("model 'missing-llm' not found")
+
+    monkeypatch.setattr(search_api, "create_provider", lambda *a, **k: BrokenProvider())
+    resp = client.post(
+        "/search?collection_id=default",
+        json={"query": "anything", "top_k": 3, "ai": {"provider": "ollama", "rerank": False, "synthesize": True}},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["synthesis"] is None
+    assert body["ai_error"] is not None
+    assert "missing-llm" in body["ai_error"]
+

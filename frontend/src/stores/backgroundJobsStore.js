@@ -597,7 +597,11 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     } else if (job.status === 'cancelled') {
       ui.notify(job.error || 'Re-index stopped', 'warning', { duration: 7000 })
     } else if (job.status === 'failed') {
-      ui.notify(`Re-index failed: ${job.error || 'unknown error'}`, 'error', { duration: 9000 })
+      const raw = String(job.error || 'unknown error').replace(/\s+/g, ' ').trim()
+      const detail = raw.length > 170
+        ? `${raw.slice(0, 169).trimEnd()}… Open Background jobs for recovery options.`
+        : raw
+      ui.notify(`Re-index failed: ${detail}`, 'error', { duration: 9000 })
     }
   }
 
@@ -755,6 +759,28 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
   function clearReindexJob() {
     reindexJob.value = null
     stopPollingIfNoActiveJobs()
+  }
+
+  async function startCollectionReindex(collectionId, { embeddingModel = null, missingStrategy = null } = {}) {
+    const url = `/api/collections/${collectionId}/reindex`
+    const payload = {}
+    if (embeddingModel) payload.embedding_model = embeddingModel
+    if (missingStrategy) payload.missing_strategy = missingStrategy
+    const response = Object.keys(payload).length
+      ? await http.post(url, payload)
+      : await http.post(url)
+    const data = response.data
+    setReindexJob({
+      id: data.job_id,
+      collection_id: collectionId,
+      status: 'pending',
+      total_documents: 0,
+      processed_documents: 0,
+      current_file: null,
+      started_at: new Date().toISOString(),
+    })
+    startPolling()
+    return data
   }
 
   // A job with a stream is still polled now and then: a proxy that buffers
@@ -978,6 +1004,7 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     clearFinishedJobs,
     cancelUploadJob,
     cancelReindexJob,
+    startCollectionReindex,
     rerunUploadJob,
     setReindexJob,
     clearReindexJob,

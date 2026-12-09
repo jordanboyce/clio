@@ -61,6 +61,77 @@ async def get_mcp_catalog(user_id: Optional[str] = Depends(get_current_user_id))
 
 
 @router.get(
+    "/api/mcp/health",
+    summary="Verify embedded MCP server readiness and live tool catalog",
+    tags=["mcp"],
+)
+async def get_mcp_health(request: Request, user_id: Optional[str] = Depends(get_current_user_id)):
+    """Live self-check for the Connect tab so users can confirm MCP is enabled,
+    its tool registry responds cleanly, and see how many collections and tools
+    are reachable."""
+    import time
+    from config import settings
+    from services import mcp_oauth
+    from services.collection_service import collection_service
+    from services.mcp_server import mcp_catalog
+
+    t0 = time.perf_counter()
+    origin = str(request.base_url).rstrip("/")
+    enabled = bool(settings.enable_mcp)
+    if not enabled:
+        return {
+            "ok": False,
+            "enabled": False,
+            "endpoint": f"{origin}/mcp",
+            "legacy_sse_endpoint": f"{origin}/mcp/sse",
+            "reason": "MCP server is disabled in settings.",
+            "tools_count": 0,
+            "resources_count": 0,
+            "prompts_count": 0,
+            "ask_available": False,
+            "oauth_enabled": bool(mcp_oauth.summary(request).get("enabled")),
+            "visible_collections": 0,
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
+
+    try:
+        catalog = await mcp_catalog()
+        tools = catalog.get("tools") or []
+        resources = catalog.get("resources") or []
+        prompts = catalog.get("prompts") or []
+        visible = collection_service.get_all_collections(user_id)
+        return {
+            "ok": True,
+            "enabled": True,
+            "endpoint": f"{origin}/mcp",
+            "legacy_sse_endpoint": f"{origin}/mcp/sse",
+            "tools_count": len(tools),
+            "resources_count": len(resources),
+            "prompts_count": len(prompts),
+            "ask_available": any(t.get("name") == "ask" for t in tools),
+            "oauth_enabled": bool(mcp_oauth.summary(request).get("enabled")),
+            "visible_collections": len(visible),
+            "latency_ms": max(1, int((time.perf_counter() - t0) * 1000)),
+        }
+    except Exception as exc:
+        logger.warning(f"MCP health check failed: {exc}")
+        return {
+            "ok": False,
+            "enabled": True,
+            "endpoint": f"{origin}/mcp",
+            "legacy_sse_endpoint": f"{origin}/mcp/sse",
+            "reason": str(exc),
+            "tools_count": 0,
+            "resources_count": 0,
+            "prompts_count": 0,
+            "ask_available": False,
+            "oauth_enabled": False,
+            "visible_collections": 0,
+            "latency_ms": max(1, int((time.perf_counter() - t0) * 1000)),
+        }
+
+
+@router.get(
     "/api/mcp/activity",
     summary="Recent MCP calls, for checking that a client is connected",
     tags=["mcp"],

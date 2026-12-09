@@ -1346,6 +1346,7 @@ class DocumentIndexer:
         ai_active = ai_service and ai_options
         ai_usage = AIUsage() if ai_active else None
         synthesis = None
+        ai_error = None
 
         # A local cross-encoder reranker (if enabled) runs for EVERY caller,
         # including MCP search which passes no ai_service. Resolve it up front so
@@ -1600,6 +1601,7 @@ class DocumentIndexer:
                     ai_usage.total_output_tokens += usage["output_tokens"]
             except Exception as e:
                 logger.warning(f"Synthesis failed: {e}")
+                ai_error = str(e).strip() or "Synthesis failed"
 
         logger.info(f"Found {len(results)} results")
 
@@ -1607,6 +1609,7 @@ class DocumentIndexer:
             "results": results,
             "synthesis": synthesis,
             "ai_usage": ai_usage,
+            "ai_error": ai_error,
             "retrieval": {
                 "requested": "auto" if plan else mode.value,
                 "mode": mode.value,

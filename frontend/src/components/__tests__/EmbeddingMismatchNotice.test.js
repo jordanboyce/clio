@@ -230,4 +230,20 @@ describe('the offer to re-index an older collection', () => {
     const w = await mountNotice()
     expect(w.find('[data-testid="recipe-upgrade-notice"]').exists()).toBe(false)
   })
+
+  it('explains when original files are missing and offers skip-unavailable when needed', async () => {
+    http.get.mockResolvedValue({
+      data: { ...old, missing_files: 10, missing_with_text: 9, missing_no_text: 1 },
+    })
+    http.post.mockResolvedValueOnce({ data: { job_id: 14 } })
+    const w = await mountNotice()
+
+    expect(w.get('[data-testid="reindex-stored-text-note"]').text()).toContain('9 sources')
+    expect(w.get('[data-testid="reindex-stored-text-note"]').text()).toContain('saved text')
+    expect(w.get('[data-testid="reindex-unrecoverable-note"]').text()).toContain('1 source')
+
+    await w.get('[data-testid="reindex-skip-unavailable"]').trigger('click')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/collections/docs/reindex', { missing_strategy: 'skip' })
+  })
 })

@@ -2,6 +2,7 @@
   <section
     v-if="model.tiles.length > 0"
     class="source-highlight-section no-print"
+    :class="{ 'is-compact': compact }"
     aria-label="Matching sources map"
     data-testid="source-highlight-grid"
   >
@@ -376,6 +377,7 @@ const props = defineProps({
   activeSourceId: { type: String, default: '' },
   selectedIds: { type: Array, default: () => [] },
   maxTiles: { type: Number, default: 24 },
+  compact: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
@@ -736,5 +738,35 @@ onBeforeUnmount(() => {
 
 @media (pointer: coarse) {
   .tile-select-check { opacity: 0.85; }
+}
+
+.source-highlight-section.is-compact .source-map-canvas {
+  padding-top: 0.9rem;
+  padding-bottom: 0.7rem;
+}
+
+.source-highlight-section.is-compact .source-tile {
+  padding: 0.45rem 0.5rem;
+  gap: 0.35rem;
+}
+
+.source-highlight-section.is-compact .mini-page {
+  width: 1.55rem;
+  height: 1.9rem;
+  padding: 0.28rem 0.22rem 0.22rem;
+  gap: 0.16rem;
+}
+
+.source-highlight-section.is-compact .mini-page::after {
+  width: 0.35rem;
+  height: 0.35rem;
+}
+
+.source-highlight-section.is-compact .tile-hit-badge {
+  top: 0.25rem;
+  right: 0.25rem;
+  min-width: 1.05rem;
+  height: 1rem;
+  font-size: 9px;
 }
 </style>
