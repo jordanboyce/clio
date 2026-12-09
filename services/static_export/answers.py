@@ -43,6 +43,10 @@ MAX_QUESTION = 300
 MAX_ANSWER = 4000
 MAX_CITATIONS = 12
 MAX_ANSWERS = 200
+MAX_FOLLOWUPS = 4
+MAX_FOLLOWUP_CHARS = 200
+MAX_TAGS = 6
+MAX_TAG_CHARS = 40
 EXCERPT = 240
 
 # From scripts/answer_threshold.py on tests/fixtures/static_answers.json
@@ -71,7 +75,25 @@ def _save(collection_id: str, rows: List[Dict[str, Any]]) -> None:
     app_db.set_config(_SETTINGS.format(collection_id), {"answers": rows})
 
 
-def _clean(question: Any, answer: Any, citations: Any) -> Dict[str, Any]:
+def _clean_list(items: Any, *, max_items: int, max_chars: int) -> List[str]:
+    out: List[str] = []
+    seen = set()
+    for raw in (items or []):
+        text = " ".join(str(raw or "").split())
+        if not text:
+            continue
+        text = text[:max_chars].strip()
+        key = text.lower()
+        if text and key not in seen:
+            seen.add(key)
+            out.append(text)
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _clean(question: Any, answer: Any, citations: Any,
+           followups: Any = None, tags: Any = None) -> Dict[str, Any]:
     q = " ".join(str(question or "").split())
     a = str(answer or "").strip()
     cites = [str(c).strip() for c in (citations or []) if str(c).strip()]
@@ -81,15 +103,23 @@ def _clean(question: Any, answer: Any, citations: Any) -> Dict[str, Any]:
         raise StaticExportError(f"An answer needs 1 to {MAX_ANSWER} characters.", "answer")
     if not cites or len(cites) > MAX_CITATIONS or len(set(cites)) != len(cites):
         raise StaticExportError(f"An answer cites 1 to {MAX_CITATIONS} different passages.", "answer")
-    return {"question": q, "answer": a, "citations": cites}
+    entry: Dict[str, Any] = {"question": q, "answer": a, "citations": cites}
+    clean_followups = _clean_list(followups, max_items=MAX_FOLLOWUPS, max_chars=MAX_FOLLOWUP_CHARS)
+    clean_tags = _clean_list(tags, max_items=MAX_TAGS, max_chars=MAX_TAG_CHARS)
+    if clean_followups:
+        entry["followups"] = clean_followups
+    if clean_tags:
+        entry["tags"] = clean_tags
+    return entry
 
 
-def add_answer(collection_id: str, question: str, answer: str, citations: List[str], *, actor: str) -> Dict[str, Any]:
+def add_answer(collection_id: str, question: str, answer: str, citations: List[str], *, actor: str,
+               followups: Optional[List[str]] = None, tags: Optional[List[str]] = None) -> Dict[str, Any]:
     """Save an answer to publish. It waits for approval; editing it does too."""
     rows = _load(collection_id)
     if len(rows) >= MAX_ANSWERS:
         raise StaticExportError(f"A collection can publish at most {MAX_ANSWERS} answers.", "answer")
-    row = {"id": uuid.uuid4().hex[:12], **_clean(question, answer, citations), "created_by": actor,
+    row = {"id": uuid.uuid4().hex[:12], **_clean(question, answer, citations, followups, tags), "created_by": actor,
            "created_at": _now(), "approved_by": None, "approved_at": None}
     _save(collection_id, rows + [row])
     return row
@@ -116,7 +146,15 @@ def remove_answer(collection_id: str, answer_id: str) -> None:
 def carried(collection_id: str) -> Optional[List[Dict[str, Any]]]:
     """For a bundle: the answers, without who approved them."""
     rows = _load(collection_id)
-    return [{k: r.get(k) for k in ("question", "answer", "citations")} for r in rows] or None
+    out = []
+    for r in rows:
+        item = {k: r.get(k) for k in ("question", "answer", "citations")}
+        if r.get("followups"):
+            item["followups"] = r["followups"]
+        if r.get("tags"):
+            item["tags"] = r["tags"]
+        out.append(item)
+    return out or None
 
 
 def restore(collection_id: str, rows: Any) -> int:
@@ -124,7 +162,9 @@ def restore(collection_id: str, rows: Any) -> int:
     kept = []
     for r in rows if isinstance(rows, list) else []:
         try:
-            kept.append({"id": uuid.uuid4().hex[:12], **_clean(r.get("question"), r.get("answer"), r.get("citations")),
+            kept.append({"id": uuid.uuid4().hex[:12],
+                         **_clean(r.get("question"), r.get("answer"), r.get("citations"),
+                                  r.get("followups"), r.get("tags")),
                          "created_by": "import", "created_at": _now(), "approved_by": None, "approved_at": None})
         except (StaticExportError, AttributeError):
             continue
@@ -236,7 +276,8 @@ def _embed(model: Optional[str], texts: List[str]) -> Optional[List[List[float]]
         return None
 
 
-def _write(ctx: ExportContext) -> Dict[str, Any]:
+def collect_ready(ctx: ExportContext, *, embed: bool = True) -> Dict[str, Any]:
+    """Build the verified, approved answers payload strictly from exported passages."""
     rows = _load(ctx.collection_id)
     exported_passages = {p["id"]: p for p in ctx.passages}
     exported_docs = {d["id"] for d in ctx.documents}
@@ -245,8 +286,8 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
              and all(c in exported_passages for c in r["citations"])]
     ready.sort(key=lambda r: (r["approved_at"], r["id"]))
     titles = {d["id"]: d.get("title") or d.get("name") for d in ctx.documents}
-    model = _model(ctx.survey) if ctx.semantic else None
-    vectors = _embed(model, [r["question"] for r in ready]) if model in THRESHOLDS else None
+    model = _model(ctx.survey) if (embed and ctx.semantic) else None
+    vectors = _embed(model, [r["question"] for r in ready]) if (model in THRESHOLDS and ready) else None
     published = []
     for i, r in enumerate(ready):
         cites = []
@@ -255,12 +296,24 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
             text = " ".join((p["text"] or "").split())
             cites.append({"n": n, "id": c, "document_id": p["document_id"], "page": p["page"],
                           "text": text[:EXCERPT] + ("…" if len(text) > EXCERPT else "")})
-        published.append({"id": r["id"], "question": r["question"], "answer": r["answer"],
-                          "written": (r["approved_at"] or "")[:10],
-                          "sources": sorted({titles[c["document_id"]] for c in cites}),
-                          "citations": cites, "vector": vectors[i] if vectors else None})
-    data = {"label": LABEL, "model": model if vectors else None,
+        item: Dict[str, Any] = {
+            "id": r["id"], "question": r["question"], "answer": r["answer"],
+            "written": (r["approved_at"] or "")[:10],
+            "sources": sorted({titles[c["document_id"]] for c in cites}),
+            "citations": cites, "vector": vectors[i] if vectors else None,
+        }
+        if r.get("followups"):
+            item["followups"] = list(r["followups"])
+        if r.get("tags"):
+            item["tags"] = list(r["tags"])
+        published.append(item)
+    return {"label": LABEL, "model": model if vectors else None,
             "threshold": THRESHOLDS.get(model) if vectors else None, "answers": published}
+
+
+def _write(ctx: ExportContext) -> Dict[str, Any]:
+    data = collect_ready(ctx, embed=True)
+    published = data["answers"]
     lines = json.dumps({k: v for k, v in data.items() if k != "answers"}, ensure_ascii=False)[:-1]
     body = ",\n".join(json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in published)
     ctx.put(FILE, f'{lines}, "answers": [\n{body}\n]}}\n')

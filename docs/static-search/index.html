@@ -7,16 +7,96 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://*.huggingface.co; object-src 'none'; base-uri 'none'">
   <title>Search</title>
   <style>
-    body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #1f2933; background: #fff; }
-    clio-search { --clio-search-accent: #1d4ed8; --clio-search-muted: #52606d; --clio-search-border: #9aa5b1; --clio-search-mark: #fde68a; }
-    @media (prefers-color-scheme: dark) {
-      body { color: #e4e7eb; background: #12161c; }
-      clio-search { --clio-search-accent: #93c5fd; --clio-search-muted: #9aa5b1; --clio-search-border: #52606d; --clio-search-mark: #854d0e; }
+    :root {
+      color-scheme: light dark;
+      --clio-bg: #faf8f4;
+      --clio-surface: #f2eee6;
+      --clio-ink: #1e242b;
+      --clio-muted: #5a6572;
+      --clio-border: #d5cfc4;
+      --clio-accent: #1d4ed8;
+      --clio-mark: #fde68a;
+      --clio-radius: .5rem;
     }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --clio-bg: #12151b;
+        --clio-surface: #1a1f28;
+        --clio-ink: #e5e8ec;
+        --clio-muted: #98a2b3;
+        --clio-border: #2c3340;
+        --clio-accent: #93c5fd;
+        --clio-mark: #854d0e;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      font: 16px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 56rem; margin: 0 auto; padding: 2rem 1.25rem 3.5rem;
+      color: var(--clio-ink); background: var(--clio-bg);
+    }
+    header.hero { margin-bottom: 1.25rem; border-bottom: 1px solid var(--clio-border); padding-bottom: 1rem; }
+    h1#title {
+      font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+      font-weight: 500; font-size: clamp(1.65rem, 3vw, 2.2rem); line-height: 1.2; margin: 0 0 .35rem;
+    }
+    .subtitle { margin: .25rem 0 0; color: var(--clio-muted); font-size: .95rem; max-width: 44rem; }
+    .meta-row {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem;
+      margin-top: .65rem; font-size: .84rem; color: var(--clio-muted);
+    }
+    .meta-row a { color: var(--clio-accent); text-decoration: underline; text-underline-offset: .18em; }
+    nav.views {
+      display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0 1.25rem;
+      border-bottom: 1px solid var(--clio-border); padding-bottom: .65rem;
+    }
+    nav.views[hidden], section.panel[hidden] { display: none; }
+    nav.views button {
+      font: inherit; font-size: .88rem; padding: .38rem .85rem; border-radius: 999px;
+      border: 1px solid var(--clio-border); background: transparent; color: var(--clio-ink); cursor: pointer;
+    }
+    nav.views button[aria-selected="true"] {
+      background: var(--clio-accent); border-color: var(--clio-accent); color: var(--clio-bg); font-weight: 600;
+    }
+    clio-search, clio-source-map, clio-graph, clio-chat {
+      --clio-accent: var(--clio-accent);
+      --clio-muted: var(--clio-muted);
+      --clio-border: var(--clio-border);
+      --clio-background: var(--clio-bg);
+      --clio-surface: var(--clio-surface);
+      --clio-mark: var(--clio-mark);
+      --clio-radius: var(--clio-radius);
+      --clio-search-accent: var(--clio-accent);
+      --clio-search-muted: var(--clio-muted);
+      --clio-search-border: var(--clio-border);
+      --clio-search-background: var(--clio-bg);
+      --clio-search-mark: var(--clio-mark);
+      --clio-search-radius: var(--clio-radius);
+    }
+    .section-head { font-size: .8rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--clio-muted); margin: 1.5rem 0 .6rem; }
+    .theme-pills { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.15rem; }
+    .theme-pill {
+      font: inherit; font-size: .82rem; padding: .3rem .72rem; border-radius: 999px;
+      border: 1px solid var(--clio-border); background: var(--clio-surface); color: var(--clio-ink); cursor: pointer;
+    }
+    .theme-pill:hover { border-color: var(--clio-accent); color: var(--clio-accent); }
+    .highlights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: .85rem; }
+    .hl-card {
+      border: 1px solid var(--clio-border); border-radius: var(--clio-radius);
+      background: var(--clio-surface); padding: .85rem 1rem; display: flex; flex-direction: column; gap: .4rem;
+    }
+    .hl-title { font-weight: 600; font-size: .92rem; }
+    .hl-title a { color: var(--clio-accent); text-decoration: underline; text-underline-offset: .15em; }
+    .hl-text { margin: 0; font-size: .86rem; line-height: 1.5; }
+    .hl-meta { font-size: .76rem; color: var(--clio-muted); }
   </style>
 </head>
 <body>
+  <header class="hero">
   <h1 id="title">Search</h1>
+  <p id="description" class="subtitle" hidden></p>
+  <div id="meta" class="meta-row" hidden></div>
+  </header>
   <!--
     The search box is <clio-search>, from clio-search.js beside this page. To
     put it in your own site's pages instead, see README.txt in this folder.
@@ -29,7 +109,16 @@
     network that blocks them, see "Hosting the model yourself" in
     docs/STATIC_SEARCH.md.
   -->
-  <clio-search src="search/" label="Ask a question or type a few words"></clio-search>
+  <nav id="views" class="views" role="tablist" aria-label="Collection views" hidden></nav>
+
+  <section id="panel-search" class="panel" role="tabpanel">
+    <clio-search src="search/" label="Ask a question or type a few words"></clio-search>
+    <div id="search-source-map"></div>
+  </section>
+
+  <section id="panel-chat" class="panel" role="tabpanel" hidden></section>
+  <section id="panel-graph" class="panel" role="tabpanel" hidden></section>
+  <section id="panel-highlights" class="panel" role="tabpanel" hidden></section>
 
   <script type="module" src="clio-page.js"></script>
 </body>

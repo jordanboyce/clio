@@ -1140,7 +1140,7 @@ def export_portable_preview(
 )
 def export_collection_portable(  # sync: builds export in threadpool
     collection_id: str,
-    format: Literal["markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv"] = "markdown_vault",
+    format: Literal["markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv", "showcase_json"] = "markdown_vault",
     include_frontmatter: bool = True,
     include_graph: bool = True,
     document_ids: Optional[str] = None,
@@ -1345,6 +1345,8 @@ class StaticAnswerRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=300)
     answer: str = Field(..., min_length=1, max_length=4000)
     citations: List[str] = Field(..., min_length=1, max_length=12)
+    followups: Optional[List[str]] = Field(default=None, max_length=4)
+    tags: Optional[List[str]] = Field(default=None, max_length=6)
 
 
 class StaticAnswerApproval(BaseModel):
@@ -1392,7 +1394,10 @@ def add_static_export_answer(collection_id: str, request: StaticAnswerRequest,
 
     require_collection_access(collection_id, user_id, owner=True)
     try:
-        row = answers.add_answer(collection_id, request.question, request.answer, request.citations, actor=user_id)
+        row = answers.add_answer(
+            collection_id, request.question, request.answer, request.citations,
+            actor=user_id, followups=request.followups, tags=request.tags,
+        )
     except StaticExportError as e:
         raise _answer_refusal(e)
     audit.record("collection.static_answers", actor=user_id, collection_id=collection_id,

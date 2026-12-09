@@ -634,6 +634,19 @@
                     <Quote v-else :size="11" />
                     <span class="text-xs">{{ citedMessageIndex === index ? 'Copied' : `Copy with citations (${styleLabel(citationStyle)})` }}</span>
                   </button>
+                  <button
+                    v-if="canSaveForStaticExport(msg, index)"
+                    type="button"
+                    class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-base-content/50 hover:text-base-content gap-1"
+                    :disabled="savingStaticQaIndex === index"
+                    :title="savedStaticQaIds.has(msg.id || index) ? 'Saved for static website export (approve in Export › For a website)' : 'Save this question and cited answer for static website export and simulated chat'"
+                    data-testid="save-static-qa"
+                    @click="saveForStaticExport(msg, index)"
+                  >
+                    <Check v-if="savedStaticQaIds.has(msg.id || index)" :size="11" class="text-success" />
+                    <BookmarkPlus v-else :size="11" />
+                    <span class="text-xs">{{ savedStaticQaIds.has(msg.id || index) ? 'Saved Q&A' : 'Save Q&A' }}</span>
+                  </button>
                   <!-- A3: what the reader thought of it, kept on this server
                        with the sources cited; the question is not sent. -->
                   <template v-if="msg.content && !msg.slashCommand">
@@ -850,7 +863,7 @@ import { answerWithCitations, citeSources, copyRich, styleLabel, useCitationStyl
 import { countOf } from '../utils/format'
 import { researchApi } from '../utils/researchApi.js'
 import { depthLabel, normalizeDepth } from '../utils/answerDepth.js'
-import { ThumbsUp, ThumbsDown, CornerDownRight, Feather, MessageSquare, ScrollText, FileText, ArrowUp, Trash2, Layers, Database, Plus, History, ChevronDown, SlidersHorizontal, Table2, Search, BookOpen, ListTree, Wrench, Copy, Check, RefreshCw, Zap, Download, Square, CircleAlert, X, Bot, Sparkles, Quote } from 'lucide-vue-next'
+import { ThumbsUp, ThumbsDown, CornerDownRight, Feather, MessageSquare, ScrollText, FileText, ArrowUp, Trash2, Layers, Database, Plus, History, ChevronDown, SlidersHorizontal, Table2, Search, BookOpen, ListTree, Wrench, Copy, Check, RefreshCw, Zap, Download, Square, CircleAlert, X, Bot, Sparkles, Quote, BookmarkPlus } from 'lucide-vue-next'
 import { useChatStore } from '../stores/chatStore'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
@@ -1397,6 +1410,83 @@ const copyWithCitations = async (msg, index) => {
     citedResetTimer = setTimeout(() => { citedMessageIndex.value = null }, 1600)
   } catch (err) {
     ui.toastError(err, 'Could not build the citations')
+  }
+}
+
+const savingStaticQaIndex = ref(null)
+const savedStaticQaIds = ref(new Set())
+
+const questionForAssistantIndex = (index) => {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (messages.value[i]?.role === 'user' && messages.value[i]?.content?.trim()) {
+      return messages.value[i].content.trim()
+    }
+  }
+  return ''
+}
+
+const canSaveForStaticExport = (msg, index) => {
+  if (!msg?.content || msg.streaming || msg.slashCommand) return false
+  if (!collectionStore.currentCollectionId) return false
+  if (!questionForAssistantIndex(index)) return false
+  return Array.isArray(msg.sources) && msg.sources.some((s) => Boolean(s?.chunk_id))
+}
+
+const saveForStaticExport = async (msg, index) => {
+  const cid = collectionStore.currentCollectionId
+  const question = questionForAssistantIndex(index)
+  if (!cid || !question || savingStaticQaIndex.value === index) return
+
+  // Align [Source N] markers 1-to-1 with deduplicated chunk_id citations (max 12).
+  const sources = msg.sources || []
+  const chunkToNum = new Map()
+  const citations = []
+  const registerChunk = (chunkId) => {
+    if (!chunkId) return null
+    if (chunkToNum.has(chunkId)) return chunkToNum.get(chunkId)
+    if (citations.length >= 12) return null
+    citations.push(chunkId)
+    const num = citations.length
+    chunkToNum.set(chunkId, num)
+    return num
+  }
+
+  let answer = String(msg.content || '').trim()
+  answer = answer.replace(/\[Source\s+(\d+)\]/gi, (full, rawNum) => {
+    const src = sources[Number(rawNum) - 1]
+    const mapped = registerChunk(src?.chunk_id)
+    return mapped ? `[Source ${mapped}]` : full
+  })
+
+  if (!citations.length) {
+    for (const s of sources) {
+      if (registerChunk(s?.chunk_id) && citations.length >= 3) break
+    }
+    if (citations.length && !/\[Source\s+\d+\]/i.test(answer)) {
+      answer = `${answer} [Source 1]`
+    }
+  }
+  if (!citations.length) return
+
+  const payload = {
+    question: question.slice(0, 300),
+    answer: answer.slice(0, 4000),
+    citations,
+  }
+  const followups = (msg.relatedQuestions || []).map((q) => String(q || '').trim()).filter(Boolean).slice(0, 4)
+  if (followups.length) payload.followups = followups
+
+  savingStaticQaIndex.value = index
+  try {
+    await http.post(`/api/collections/${encodeURIComponent(cid)}/export/static/answers`, payload)
+    const next = new Set(savedStaticQaIds.value)
+    next.add(msg.id || index)
+    savedStaticQaIds.value = next
+    ui.notify('Saved Q&A for static website export. Approve it under Export › For a website.', 'success', { duration: 5000 })
+  } catch (err) {
+    ui.toastError(err, 'Could not save Q&A for static export')
+  } finally {
+    savingStaticQaIndex.value = null
   }
 }
 

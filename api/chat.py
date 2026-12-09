@@ -382,6 +382,7 @@ def _cache_store(cache_ctx, answer_text: str, filtered_results, provider: str,
     label_cache: dict = {}
     for r, cid in filtered_results:
         sources.append({
+            "chunk_id": getattr(r, "chunk_id", None),
             "filename": r.filename,
             "page_number": r.page_number,
             "text_snippet": r.text_snippet,
@@ -416,6 +417,7 @@ def _cached_sources(entry, base_url: str) -> list[dict]:
     )
     return [
         {
+            "chunk_id": s.get("chunk_id"),
             "filename": s["filename"],
             "page_number": s["page_number"],
             "text_snippet": s["text_snippet"],
@@ -602,6 +604,7 @@ def _source_dicts(results, base_url: str) -> list[dict]:
     )
     return [
         {
+            "chunk_id": getattr(r, "chunk_id", None),
             "filename": r.filename,
             "page_number": r.page_number,
             "text_snippet": r.text_snippet,

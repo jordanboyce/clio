@@ -1,6 +1,6 @@
 <template>
   <dialog :ref="modal.dialogRef" class="modal" aria-labelledby="export-collection-title" @close="modal.onClosed">
-    <div class="modal-box flex flex-col max-h-[88dvh]" :class="mode === 'bundle' ? 'max-w-md' : 'max-w-lg'">
+    <div class="modal-box flex flex-col max-h-[88dvh]" :class="mode === 'bundle' ? 'max-w-md' : 'max-w-xl'">
       <h3 id="export-collection-title" class="clio-display text-[21px] leading-snug font-medium shrink-0">Export {{ target?.name }}</h3>
       <div role="tablist" aria-label="What the export is for" class="tabs tabs-border tabs-sm mt-2 shrink-0">
         <button role="tab" class="tab" :class="{ 'tab-active': mode === 'bundle' }" :aria-selected="mode === 'bundle'" @click="setMode('bundle')">For another Clio</button>
@@ -201,6 +201,15 @@
                 <p v-else class="text-base-content/60">One JSON object per passage.</p>
               </template>
 
+              <template v-else-if="portableFormat === 'showcase'">
+                <p class="font-mono text-[11px] text-base-content/70 leading-relaxed">
+                  { schema: "clio-static-insights/1", collection, sources, themes, highlights, chat: { starters, answers }, knowledge_graph }
+                </p>
+                <p class="text-[11px] text-base-content/55">
+                  One JSON bundle for external showcase sites, promotional highlight cards, simulated chat flows, and knowledge graphs.
+                </p>
+              </template>
+
               <template v-else-if="portableFormat === 'skill'">
                 <ul class="font-mono text-[11px] space-y-0.5 text-base-content/75">
                   <li>{{ portable.slug || 'collection' }}/SKILL.md</li>
@@ -325,22 +334,156 @@
             </details>
 
             <details class="rounded-box border border-base-300 text-sm" data-testid="published-answers" @toggle="loadAnswers">
-              <summary class="cursor-pointer px-3 py-2">
-                <span class="font-medium">Answers written in advance</span>
-                <span v-if="answerList" class="text-base-content/60"> · {{ answerList.ready }} ready</span>
+              <summary class="cursor-pointer px-3 py-2 flex items-center justify-between gap-2">
+                <span>
+                  <span class="font-medium">Answers written in advance</span>
+                  <span v-if="answerList" class="text-base-content/60"> · {{ answerList.ready }} ready</span>
+                </span>
               </summary>
-              <div class="px-3 pb-3 space-y-2">
-                <p class="text-xs text-base-content/60">
-                  Published with the export, each one only once someone approves it and it passes the same check as
-                  Ask's answers. A visitor whose question is close enough in meaning sees it above the results.
-                  Answers are written through the API (POST /api/collections/{id}/export/static/answers).
+              <div class="px-3 pb-3 space-y-2.5">
+                <p class="text-xs text-base-content/65 leading-relaxed">
+                  Published with the export for <code>&lt;clio-chat&gt;</code> and <code>&lt;clio-search&gt;</code>, once approved and checked against the cited passages. You can also save any Ask response directly from Chat.
                 </p>
+
+                <div class="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-outline gap-1"
+                    data-testid="toggle-answer-composer"
+                    @click="answerComposerOpen = !answerComposerOpen"
+                  >
+                    <Plus v-if="!answerComposerOpen" :size="12" aria-hidden="true" />
+                    {{ answerComposerOpen ? 'Close editor' : 'Write an answer' }}
+                  </button>
+                </div>
+
+                <!-- Inline Q&A & simulated chat turn composer -->
+                <div
+                  v-if="answerComposerOpen"
+                  class="rounded-box border border-base-300 bg-base-200/40 p-2.5 space-y-2 text-xs"
+                  data-testid="answer-composer"
+                >
+                  <label class="block">
+                    <span class="font-medium">Question visitors ask</span>
+                    <input
+                      v-model="draftQuestion"
+                      type="text"
+                      class="input input-xs w-full mt-1"
+                      placeholder="How many days of annual leave do staff get?"
+                      data-testid="draft-question"
+                    />
+                  </label>
+
+                  <!-- Supporting passage picker -->
+                  <div class="space-y-1.5">
+                    <span class="font-medium block">Supporting passages (cited as [Source 1], [Source 2]…)</span>
+                    <div class="flex gap-1.5">
+                      <input
+                        v-model="passageQuery"
+                        type="search"
+                        class="input input-xs flex-1"
+                        placeholder="Search collection passages to cite…"
+                        data-testid="draft-passage-search"
+                        @keydown.enter.prevent="searchPassagesForAnswer"
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-xs"
+                        :disabled="passageSearching || !passageQuery.trim()"
+                        @click="searchPassagesForAnswer"
+                      >
+                        {{ passageSearching ? 'Searching…' : 'Find' }}
+                      </button>
+                    </div>
+                    <ul v-if="passageCandidates.length" class="max-h-36 overflow-y-auto space-y-1">
+                      <li
+                        v-for="cand in passageCandidates"
+                        :key="cand.chunk_id"
+                        class="rounded border border-base-300 bg-base-100 px-2 py-1.5 flex items-start justify-between gap-2"
+                      >
+                        <div class="min-w-0">
+                          <span class="block font-medium truncate">{{ cand.filename }}<span v-if="cand.page_number"> · p. {{ cand.page_number }}</span></span>
+                          <span class="block text-base-content/65 line-clamp-2">{{ cand.text_snippet }}</span>
+                        </div>
+                        <button
+                          type="button"
+                          class="btn btn-xs btn-ghost shrink-0"
+                          :disabled="draftCitations.some(c => c.id === cand.chunk_id)"
+                          @click="addDraftCitation(cand)"
+                        >
+                          {{ draftCitations.some(c => c.id === cand.chunk_id) ? 'Added' : 'Cite' }}
+                        </button>
+                      </li>
+                    </ul>
+                    <div v-if="draftCitations.length" class="flex flex-wrap gap-1.5 pt-0.5">
+                      <span
+                        v-for="(cite, idx) in draftCitations"
+                        :key="cite.id"
+                        class="inline-flex items-center gap-1 rounded-full border border-base-300 bg-base-100 px-2 py-0.5 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          class="font-medium text-primary hover:underline"
+                          :title="`Insert [Source ${idx + 1}] into the answer`"
+                          @click="insertCitationToken(idx + 1)"
+                        >[Source {{ idx + 1 }}]</button>
+                        <span class="max-w-[9rem] truncate text-base-content/70">{{ cite.label }}</span>
+                        <button
+                          type="button"
+                          class="text-base-content/50 hover:text-error"
+                          :aria-label="`Remove Source ${idx + 1}`"
+                          @click="draftCitations.splice(idx, 1)"
+                        >×</button>
+                      </span>
+                    </div>
+                  </div>
+
+                  <label class="block">
+                    <span class="font-medium">Answer (include [Source 1] where claims are grounded)</span>
+                    <textarea
+                      v-model="draftAnswer"
+                      rows="3"
+                      class="textarea textarea-xs w-full mt-1 leading-relaxed"
+                      placeholder="Staff receive 25 days of paid annual leave [Source 1]."
+                      data-testid="draft-answer"
+                    />
+                  </label>
+
+                  <label class="block">
+                    <span class="font-medium">Follow-up questions for simulated chat <span class="font-normal text-base-content/55">(optional, one per line)</span></span>
+                    <textarea
+                      v-model="draftFollowups"
+                      rows="2"
+                      class="textarea textarea-xs w-full mt-1"
+                      placeholder="How do I carry leave into next year?"
+                      data-testid="draft-followups"
+                    />
+                  </label>
+
+                  <p v-if="draftError" class="text-error" role="alert">{{ draftError }}</p>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-primary"
+                      :disabled="draftSaving || !draftQuestion.trim() || !draftAnswer.trim() || !draftCitations.length"
+                      data-testid="draft-save"
+                      @click="saveDraftAnswer"
+                    >
+                      {{ draftSaving ? 'Saving…' : 'Save answer' }}
+                    </button>
+                    <span class="text-base-content/55">Saved answers wait for your approval below.</span>
+                  </div>
+                </div>
+
                 <div v-if="answersLoading" class="py-2 text-center"><span class="loading loading-spinner loading-xs"></span></div>
                 <p v-else-if="answerList && !answerList.answers.length" class="text-xs text-base-content/60">None written yet.</p>
                 <ul v-else-if="answerList" class="max-h-56 overflow-y-auto space-y-2" aria-label="Answers to publish">
                   <li v-for="row in answerList.answers" :key="row.id" class="text-xs border-b border-base-200 pb-2">
                     <span class="block font-medium">{{ row.question }}</span>
                     <span class="block text-base-content/70">{{ row.status_text }}</span>
+                    <span v-if="row.followups?.length" class="block text-base-content/55 mt-0.5">
+                      Follow-ups: {{ row.followups.join(' · ') }}
+                    </span>
                     <span class="flex gap-2 mt-1">
                       <button
                         type="button"
@@ -372,41 +515,99 @@
               <span v-if="site.site.model" class="text-sm">
                 Include the model, as a site ready to serve<span class="text-base-content/60"> (about {{ formatBytes(site.site.bytes) }} more)</span>
                 <span class="block text-xs text-base-content/60">
-                  The page, the search box for your own pages, {{ site.site.model }} and the library that runs it,
+                  The page, the search box and showcase widgets for your own pages, {{ site.site.model }} and the library that runs it,
                   so the site loads nothing from Hugging Face or a CDN. Works on a network that blocks both.
                 </span>
               </span>
               <span v-else class="text-sm">
                 As a site ready to serve
                 <span class="block text-xs text-base-content/60">
-                  The page, the search box for your own pages, and settings for common web servers.
+                  The page, the search box and showcase widgets for your own pages, and settings for common web servers.
                 </span>
               </span>
             </label>
             <p v-else-if="site.site?.reason" class="text-xs text-base-content/60">{{ site.site.reason }}</p>
-            <fieldset v-if="dialogAdditions.length" class="rounded-box border border-base-300 px-3 pb-2.5 pt-1" data-testid="additions">
+
+            <!-- Quick presets for common publishing goals -->
+            <div v-if="dialogAdditions.length" class="flex flex-wrap items-center justify-between gap-2 text-xs" data-testid="site-presets">
+              <span class="font-medium text-base-content/75">Quick presets</span>
+              <div class="join" role="group" aria-label="Static export presets">
+                <button
+                  type="button"
+                  class="btn btn-xs join-item font-normal"
+                  :class="activeSitePreset === 'minimal' ? 'btn-primary' : 'btn-ghost'"
+                  data-testid="preset-minimal"
+                  @click="applySitePreset('minimal')"
+                >Search only</button>
+                <button
+                  type="button"
+                  class="btn btn-xs join-item font-normal"
+                  :class="activeSitePreset === 'showcase' ? 'btn-primary' : 'btn-ghost'"
+                  data-testid="preset-showcase"
+                  @click="applySitePreset('showcase')"
+                >Interactive showcase</button>
+                <button
+                  type="button"
+                  class="btn btn-xs join-item font-normal"
+                  :class="activeSitePreset === 'data' ? 'btn-primary' : 'btn-ghost'"
+                  data-testid="preset-data"
+                  @click="applySitePreset('data')"
+                >Data &amp; AI tools</button>
+              </div>
+            </div>
+
+            <fieldset v-if="dialogAdditions.length" class="rounded-box border border-base-300 px-3 pb-2.5 pt-1 space-y-2" data-testid="additions">
               <legend class="text-sm font-medium px-1">Also include</legend>
-              <label
-                v-for="addition in dialogAdditions"
-                :key="addition.id"
-                class="flex items-start gap-3 py-1"
-                :class="additionOpen(addition) ? 'cursor-pointer' : 'opacity-70'"
-              >
-                <input
-                  v-model="chosen[addition.id]"
-                  :name="`include-${addition.id}`"
-                  type="checkbox"
-                  class="checkbox checkbox-sm mt-0.5"
-                  :disabled="!additionOpen(addition)"
-                />
-                <span class="text-sm">
-                  {{ addition.label }}<span v-if="addition.available" class="text-base-content/60"> (about {{ formatBytes(addition.bytes) }})</span>
-                  <span v-if="!addition.available" class="block text-xs text-base-content/60">{{ addition.reason }}</span>
-                  <span v-else-if="addition.site_only && !wholeSite" class="block text-xs text-base-content/60">Needs the site ready to serve.</span>
-                  <span v-else-if="addition.note" class="block text-xs text-base-content/60">{{ addition.note }}</span>
-                </span>
-              </label>
+              <div v-for="group in groupedAdditions" :key="group.id" class="space-y-0.5">
+                <p v-if="groupedAdditions.length > 1" class="text-[11px] font-semibold uppercase tracking-wide text-base-content/50 pt-1">
+                  {{ group.label }}
+                </p>
+                <label
+                  v-for="addition in group.items"
+                  :key="addition.id"
+                  class="flex items-start gap-3 py-1"
+                  :class="additionOpen(addition) ? 'cursor-pointer' : 'opacity-70'"
+                >
+                  <input
+                    v-model="chosen[addition.id]"
+                    :name="`include-${addition.id}`"
+                    type="checkbox"
+                    class="checkbox checkbox-sm mt-0.5"
+                    :disabled="!additionOpen(addition)"
+                  />
+                  <span class="text-sm">
+                    {{ addition.label }}<span v-if="addition.available" class="text-base-content/60"> (about {{ formatBytes(addition.bytes) }})</span>
+                    <span v-if="!addition.available" class="block text-xs text-base-content/60">{{ addition.reason }}</span>
+                    <span v-else-if="addition.site_only && !wholeSite" class="block text-xs text-base-content/60">Needs the site ready to serve.</span>
+                    <span v-else-if="addition.note" class="block text-xs text-base-content/60">{{ addition.note }}</span>
+                  </span>
+                </label>
+              </div>
             </fieldset>
+
+            <!-- Live embed & data integration snippets -->
+            <details class="rounded-box border border-base-300 bg-base-200/35 text-xs" data-testid="embed-snippets">
+              <summary class="cursor-pointer px-3 py-2 font-medium text-base-content/80 select-none">
+                Embed snippets &amp; data paths
+              </summary>
+              <div class="px-3 pb-3 pt-1.5 space-y-2 border-t border-base-300/60">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-base-content/65">Drop these components into any static page, or read the JSON assets directly:</span>
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-ghost gap-1 shrink-0"
+                    data-testid="copy-embed-snippet"
+                    @click="copyEmbedSnippet"
+                  >
+                    <Check v-if="embedCopied" :size="12" class="text-success" />
+                    <Copy v-else :size="12" />
+                    {{ embedCopied ? 'Copied' : 'Copy' }}
+                  </button>
+                </div>
+                <pre class="overflow-x-auto rounded bg-base-100 border border-base-300/70 p-2 font-mono text-[11px] leading-relaxed text-base-content/85 whitespace-pre">{{ embedSnippetText }}</pre>
+              </div>
+            </details>
+
             <label class="flex items-start gap-3 cursor-pointer">
               <input v-model="confirmPublic" name="confirm-public" type="checkbox" class="checkbox checkbox-sm mt-0.5" />
               <span class="text-sm">
@@ -467,7 +668,14 @@
       </div>
       </div>
 
-      <div class="modal-action shrink-0 mt-3 pt-3 border-t border-base-300/60">
+      <div class="modal-action shrink-0 mt-3 pt-3 border-t border-base-300/60 items-center">
+        <span
+          v-if="mode === 'site' && site?.ready"
+          class="mr-auto text-xs text-base-content/65 tabular-nums"
+          data-testid="site-total-size"
+        >
+          Est. total: {{ formatBytes(siteTotalBytes) }}
+        </span>
         <button class="btn btn-ghost" @click="modal.close()">Cancel</button>
         <a
           v-if="mode === 'portable'"
@@ -515,7 +723,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { Download } from 'lucide-vue-next'
+import { Check, Copy, Download, Plus } from 'lucide-vue-next'
 import http from '../utils/http'
 import { useModal } from '../composables/useModal'
 import { formatBytes } from '../utils/format'
@@ -550,7 +758,118 @@ const additionOpen = (addition) => addition.available && (!addition.site_only ||
 const included = computed(() => dialogAdditions.value
   .filter((a) => chosen.value[a.id] && additionOpen(a)).map((a) => a.id))
 
-// "Portable & data": open formats (Markdown vault, knowledge graph, JSONL/CSV, agent skill).
+const ADDITION_GROUPS = [
+  { id: 'showcase', label: 'Showcase, chat & graphs', ids: ['showcase', 'graph', 'answers', 'related'] },
+  { id: 'reading', label: 'Reading & reference', ids: ['reader', 'terms', 'tables', 'references', 'transcripts', 'book', 'changes'] },
+  { id: 'developer', label: 'Offline & developer data', ids: ['offline', 'tools', 'llms'] },
+]
+
+const groupedAdditions = computed(() => {
+  const byId = new Map(dialogAdditions.value.map((a) => [a.id, a]))
+  const placed = new Set()
+  const groups = []
+  for (const g of ADDITION_GROUPS) {
+    const items = g.ids.map((id) => byId.get(id)).filter(Boolean)
+    if (items.length) {
+      items.forEach((a) => placed.add(a.id))
+      groups.push({ id: g.id, label: g.label, items })
+    }
+  }
+  const rest = dialogAdditions.value.filter((a) => !placed.has(a.id))
+  if (rest.length) groups.push({ id: 'other', label: 'Other', items: rest })
+  return groups
+})
+
+const SITE_PRESET_IDS = {
+  minimal: [],
+  showcase: ['showcase', 'graph', 'reader', 'related', 'answers'],
+  data: ['showcase', 'graph', 'tools', 'llms'],
+}
+
+function presetTargetIds(preset) {
+  const wanted = new Set(SITE_PRESET_IDS[preset] || [])
+  return dialogAdditions.value
+    .filter((a) => wanted.has(a.id) && additionOpen(a))
+    .map((a) => a.id)
+}
+
+function applySitePreset(preset) {
+  const next = {}
+  for (const id of presetTargetIds(preset)) next[id] = true
+  chosen.value = next
+}
+
+const activeSitePreset = computed(() => {
+  const cur = new Set(included.value)
+  for (const key of ['minimal', 'showcase', 'data']) {
+    const targetIds = presetTargetIds(key)
+    if (targetIds.length === cur.size && targetIds.every((id) => cur.has(id))) return key
+  }
+  return ''
+})
+
+const siteTotalBytes = computed(() => {
+  if (!site.value) return 0
+  let total = (site.value.passages_bytes || 0) + (site.value.search === 'keywords' ? 0 : (site.value.vectors_bytes || 0))
+  if (wholeSite.value && site.value.site?.bytes) total += site.value.site.bytes
+  for (const a of dialogAdditions.value) {
+    if (chosen.value[a.id] && additionOpen(a)) total += a.bytes || 0
+  }
+  return total
+})
+
+const embedCopied = ref(false)
+const embedSnippetText = computed(() => {
+  const slug = (target.value?.name || 'collection').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'collection'
+  const base = `/assets/${slug}`
+  const inc = new Set(included.value)
+  const scriptTag = (file) => `<script type="module" src="${base}/${file}"><` + `/script>`
+  const lines = [
+    `<!-- Drop into any page of your site -->`,
+    scriptTag('clio-search.js'),
+    `<clio-search src="${base}/search/"></clio-search>`,
+  ]
+  if (inc.has('showcase') || inc.has('graph')) {
+    lines.push(
+      ``,
+      `<!-- Source-highlighting graphic (syncs with search or highlights specific ids) -->`,
+      scriptTag('clio-source-map.js'),
+      `<clio-source-map src="${base}/search/"></clio-source-map>`,
+    )
+  }
+  if (inc.has('showcase') || inc.has('answers')) {
+    lines.push(
+      ``,
+      `<!-- Simulated chat & verified Q&A widget -->`,
+      scriptTag('clio-chat.js'),
+      `<clio-chat src="${base}/search/"></clio-chat>`,
+    )
+  }
+  if (inc.has('graph')) {
+    lines.push(
+      ``,
+      `<!-- Interactive knowledge graph (Sources, Concepts, People) -->`,
+      scriptTag('clio-graph.js'),
+      `<clio-graph src="${base}/search/" lens="sources"></clio-graph>`,
+    )
+  }
+  const assets = [`${base}/search/manifest.json`]
+  if (inc.has('showcase')) assets.push(`${base}/search/insights.json`)
+  if (inc.has('graph')) assets.push(`${base}/search/graph.json`)
+  if (inc.has('answers')) assets.push(`${base}/search/answers.json`)
+  lines.push(``, `<!-- Direct JSON assets for external programs: ${assets.join(', ')} -->`)
+  return lines.join('\n')
+})
+
+async function copyEmbedSnippet() {
+  try {
+    await navigator.clipboard?.writeText(embedSnippetText.value)
+    embedCopied.value = true
+    setTimeout(() => { embedCopied.value = false }, 2000)
+  } catch { /* clipboard unavailable */ }
+}
+
+// "Portable & data": open formats (Markdown vault, knowledge graph, JSONL/CSV, showcase JSON, agent skill).
 const portable = ref(null)
 const portableLoading = ref(false)
 const portableError = ref('')
@@ -572,6 +891,14 @@ const portableCards = computed(() => {
   const skill = portable.value?.skill
   const skillAvailable = Boolean(skill?.available)
   return [
+    {
+      id: 'showcase',
+      title: 'Insights & showcase bundle',
+      ext: '.insights.json',
+      desc: 'Source highlights, key themes, simulated-chat Q&As & starters, and the knowledge graph in one JSON package.',
+      disabled: false,
+      reason: '',
+    },
     {
       id: 'vault',
       title: 'Markdown / Obsidian vault',
@@ -652,6 +979,8 @@ const portableHref = computed(() => {
     params.set('include_graph', String(vaultGraph.value))
   } else if (portableFormat.value === 'graph') {
     params.set('format', graphKind.value)
+  } else if (portableFormat.value === 'showcase') {
+    params.set('format', 'showcase_json')
   } else {
     params.set('format', datasetKind.value)
   }
@@ -834,6 +1163,88 @@ const approveAnswer = (row, approved) => changeAnswer(row, () =>
   http.post(`${answersUrl()}/${encodeURIComponent(row.id)}/approval`, { approved }))
 const removeAnswer = (row) => changeAnswer(row, () => http.delete(`${answersUrl()}/${encodeURIComponent(row.id)}`))
 
+// Inline Q&A & simulated chat turn composer inside "Answers written in advance".
+const answerComposerOpen = ref(false)
+const draftQuestion = ref('')
+const draftAnswer = ref('')
+const draftFollowups = ref('')
+const draftCitations = ref([])
+const passageQuery = ref('')
+const passageCandidates = ref([])
+const passageSearching = ref(false)
+const draftSaving = ref(false)
+const draftError = ref('')
+
+async function searchPassagesForAnswer() {
+  const q = passageQuery.value.trim()
+  if (!q || !target.value || passageSearching.value) return
+  const asked = opening
+  passageSearching.value = true
+  draftError.value = ''
+  try {
+    const { data } = await http.post('/api/search', {
+      query: q,
+      collection_id: target.value.id,
+      top_k: 6,
+    })
+    if (asked !== opening) return
+    passageCandidates.value = (data?.results || []).filter((r) => r.chunk_id)
+  } catch (err) {
+    if (asked === opening) draftError.value = err?.message || 'Could not search passages.'
+  } finally {
+    if (asked === opening) passageSearching.value = false
+  }
+}
+
+function addDraftCitation(cand) {
+  if (!cand?.chunk_id || draftCitations.value.some((c) => c.id === cand.chunk_id)) return
+  if (draftCitations.value.length >= 12) return
+  const page = cand.page_number ? ` p.${cand.page_number}` : ''
+  draftCitations.value.push({ id: cand.chunk_id, label: `${cand.filename || 'Source'}${page}` })
+}
+
+function insertCitationToken(index) {
+  const token = `[Source ${index}]`
+  const cur = draftAnswer.value || ''
+  draftAnswer.value = cur && !cur.endsWith(' ') ? `${cur} ${token}` : `${cur}${token}`
+}
+
+async function saveDraftAnswer() {
+  if (!target.value || draftSaving.value) return
+  const question = draftQuestion.value.trim()
+  const answer = draftAnswer.value.trim()
+  const citations = draftCitations.value.map((c) => c.id)
+  if (!question || !answer || !citations.length) return
+  const followups = draftFollowups.value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+  const asked = opening
+  draftSaving.value = true
+  draftError.value = ''
+  try {
+    const payload = { question, answer, citations }
+    if (followups.length) payload.followups = followups
+    await http.post(answersUrl(), payload)
+    if (asked !== opening) return
+    draftQuestion.value = ''
+    draftAnswer.value = ''
+    draftFollowups.value = ''
+    draftCitations.value = []
+    passageQuery.value = ''
+    passageCandidates.value = []
+    answerComposerOpen.value = false
+    const { data } = await http.get(answersUrl())
+    if (asked === opening) answerList.value = data
+    await refreshSite()
+  } catch (err) {
+    if (asked === opening) draftError.value = err?.message || 'Could not save this answer.'
+  } finally {
+    if (asked === opening) draftSaving.value = false
+  }
+}
+
 const siteHref = computed(() => site.value?.ready && confirmPublic.value && target.value
   ? `/api/collections/${encodeURIComponent(target.value.id)}/export/static?confirm_public=true` +
     (wholeSite.value ? '&site=true' : '') +
@@ -920,6 +1331,17 @@ async function open(collection, options = {}) {
   confirmPublic.value = false
   includeModel.value = true
   chosen.value = {}
+  embedCopied.value = false
+  answerComposerOpen.value = false
+  draftQuestion.value = ''
+  draftAnswer.value = ''
+  draftFollowups.value = ''
+  draftCitations.value = []
+  passageQuery.value = ''
+  passageCandidates.value = []
+  passageSearching.value = false
+  draftSaving.value = false
+  draftError.value = ''
   portable.value = null
   portableLoading.value = false
   portableError.value = ''

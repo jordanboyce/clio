@@ -11,6 +11,9 @@ What is here
   clio-search.js          the search box, <clio-search>, for your own pages
   clio-static-search.js   the search library the box uses
   clio-common.js          what the box and the other components share
+  clio-source-map.js      visual source-highlighting graphic (<clio-source-map>)
+  clio-graph.js           interactive knowledge graph (<clio-graph>)
+  clio-chat.js            simulated chat & Q&A widget (<clio-chat>)
   clio-related.js, clio-answers.js, clio-cite.js, clio-table.js
                           components for related passages, answers
                           written in advance, quotations and tables

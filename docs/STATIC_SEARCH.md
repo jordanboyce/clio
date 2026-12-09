@@ -70,8 +70,10 @@ The export does not judge the content. Read the passage diff before you commit i
 | Addition | `include` | Writes | Needs |
 |---|---|---|---|
 | A page for each source | `reader` | `read/index.html` (the contents), `read/<name>.html` for each source, `read/reader.css`, and `sitemap.xml` when the site's address is set | nothing |
+| Insights, source highlights and simulated chat data | `showcase` | `insights.json` (rich source cards, key themes, highlights, starter prompts and verified Q&As); powers `<clio-source-map>` and `<clio-chat>` | nothing |
+| Knowledge graph (sources, concepts and people) | `graph` | `graph.json` (Sources, Concepts, and People lenses with communities, PageRank, and deterministic 2D layout); powers `<clio-graph>` | nothing |
 | Related passages from other sources | `related` | `related/<name>.json` for each source, and `<clio-related>` on the reader's pages | a whole site, searched by meaning |
-| Answers written in advance | `answers` | `answers.json`; the search box shows one above its results, `<clio-answers>` lists them | answers written and approved |
+| Answers written in advance | `answers` | `answers.json`; the search box shows one above its results, `<clio-answers>` lists them, `<clio-chat>` uses them with optional follow-ups | answers written and approved |
 | An index of terms | `terms` | `read/terms.html`, linked from the contents page | the pages to read (included with it) |
 | Spreadsheets as tables | `tables` | `tables/<name>.json` and `tables/<name>.csv` for each table; `<clio-table>` on the reader's pages | a spreadsheet among the sources |
 | What changed since the last export | `changes` | `read/changes.html`, and the feed `changes.xml` when the site's address is set | the pages to read (included with it) |
@@ -82,6 +84,26 @@ The export does not judge the content. Read the passage diff before you commit i
 | Files for AI agents | `llms` | `llms.txt` and `llms-full.txt`, at a whole site's root | the Markdown pages (included with it) |
 | Passages and vectors for other tools | `tools` | `data/passages.jsonl`, `data/vectors.npy`, `data/embedding.json` | nothing |
 | The pages as Markdown | `markdown` | `markdown/_index.md` and `markdown/<name>.md` for each source | command line and HTTP only |
+
+### Source highlights, simulated chat, and knowledge graphs
+
+`showcase` writes `insights.json` (`clio-static-insights/1`) with enriched source cards (title, format, folder, lead excerpt, key terms, links), extracted themes, standout highlights, starter prompts, and verified Q&As (including optional follow-up questions and tags). `graph` writes `graph.json` (`clio-static-graph/1`) with Sources (citations, semantic similarity, or shared-concept links), Concepts (term co-occurrence), and People (co-authorship) lenses, communities, centrality metrics, and deterministic 2D coordinates. Both are computed strictly from the exported sources and passages after the public gate and contain no timestamps, so repeated exports of an unchanged collection are byte-for-byte identical.
+
+Three zero-dependency, CSP-safe components ship with every whole site to turn those files into interactive page elements (and the ready-to-serve `index.html` wires them together automatically whenever their additions are included):
+
+```html
+<!-- Visual source-highlighting graphic with curved SVG arcs (syncs with search/chat, or pass highlight="id1 id2") -->
+<script type="module" src="/assets/handbook/clio-source-map.js"></script>
+<clio-source-map src="/assets/handbook/search/"></clio-source-map>
+
+<!-- Simulated conversational Q&A & question discovery (verified answers + grounded passage fallback) -->
+<script type="module" src="/assets/handbook/clio-chat.js"></script>
+<clio-chat src="/assets/handbook/search/"></clio-chat>
+
+<!-- Interactive SVG knowledge graph (Sources, Concepts, People) with pan/zoom, search highlight sync, and SVG download -->
+<script type="module" src="/assets/handbook/clio-graph.js"></script>
+<clio-graph src="/assets/handbook/search/" lens="sources"></clio-graph>
+```
 
 ### Related passages
 

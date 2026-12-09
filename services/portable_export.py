@@ -35,8 +35,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
-PortableFormat = Literal["markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv"]
-PORTABLE_FORMATS = ("markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv")
+PortableFormat = Literal["markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv", "showcase_json"]
+PORTABLE_FORMATS = ("markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv", "showcase_json")
 
 MEDIA_TYPES: Dict[str, str] = {
     "markdown_vault": "application/zip",
@@ -44,6 +44,7 @@ MEDIA_TYPES: Dict[str, str] = {
     "graph_graphml": "application/graphml+xml; charset=utf-8",
     "jsonl": "application/x-ndjson; charset=utf-8",
     "csv": "text/csv; charset=utf-8",
+    "showcase_json": "application/json; charset=utf-8",
 }
 
 
@@ -706,6 +707,104 @@ def portable_preview(
     }
 
 
+def _build_showcase_json(bundle: Dict[str, Any]) -> Tuple[bytes, str, Dict[str, Any]]:
+    """Rich insights, source highlights, simulated-chat starters/Q&As, and knowledge graph."""
+    from services.static_export import answers as static_answers
+    from services.static_export import graph as static_graph
+    from services.static_export import showcase as static_showcase
+    from services.static_export.gate import _open
+    from services.static_export.sources import _document_entry
+
+    root = _slug(bundle["collection"].get("name") or "", "collection")
+    documents: List[Dict[str, Any]] = []
+    passages: List[Dict[str, Any]] = []
+    for doc in bundle["docs"]:
+        did = doc["document_id"]
+        dpassages = bundle["by_doc"].get(did) or []
+        paper = bundle["papers"].get(did) or {}
+        documents.append(_document_entry(doc, len(dpassages), None, paper.get("title")))
+        for p in dpassages:
+            passages.append({
+                "id": p["chunk_id"],
+                "document_id": did,
+                "page": p["page"],
+                "text": p["text"],
+            })
+
+    conn = _open(bundle["indexes_dir"] / "metadata.db")
+    try:
+        graph_payload = static_graph.build_graph_payload(
+            collection=bundle["collection"],
+            documents=documents,
+            passages=passages,
+            vectors=None,
+            conn=conn,
+        )
+        # Include approved & verified answers that cite only sources in this export scope.
+        saved_rows = static_answers._load(bundle["collection"]["id"])
+        exported_ids = {d["id"] for d in documents}
+        exported_passages = {p["id"]: p for p in passages}
+        cited_passages = static_answers._passages(conn, sorted({c for r in saved_rows for c in r["citations"]}))
+        ready = [
+            r for r in saved_rows
+            if static_answers.judge(r, cited_passages, exported_ids)["status"] == "ready"
+            and all(c in exported_passages for c in r["citations"])
+        ]
+        ready.sort(key=lambda r: (r["approved_at"], r["id"]))
+        titles = {d["id"]: d.get("title") or d.get("name") for d in documents}
+        qa_answers = []
+        for r in ready:
+            cites = []
+            for n, c in enumerate(r["citations"], start=1):
+                p = exported_passages[c]
+                text = " ".join((p["text"] or "").split())
+                cites.append({
+                    "n": n, "id": c, "document_id": p["document_id"], "page": p["page"],
+                    "text": text[:static_answers.EXCERPT] + ("…" if len(text) > static_answers.EXCERPT else ""),
+                })
+            item: Dict[str, Any] = {
+                "id": r["id"], "question": r["question"], "answer": r["answer"],
+                "written": (r["approved_at"] or "")[:10],
+                "sources": sorted({titles[c["document_id"]] for c in cites}),
+                "citations": cites, "vector": None,
+            }
+            if r.get("followups"):
+                item["followups"] = list(r["followups"])
+            if r.get("tags"):
+                item["tags"] = list(r["tags"])
+            qa_answers.append(item)
+        qa_payload = {"label": static_answers.LABEL, "model": None, "threshold": None, "answers": qa_answers}
+        insights_payload = static_showcase.build_insights_payload(
+            collection=bundle["collection"],
+            documents=documents,
+            passages=passages,
+            search_mode="keywords",
+            qa_payload=qa_payload,
+            conn=conn,
+            graph_stats=graph_payload["stats"],
+        )
+    finally:
+        conn.close()
+
+    combined = {
+        **insights_payload,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "scoped": bundle["scoped"],
+        "markings": bundle["markings"],
+        "knowledge_graph": graph_payload,
+    }
+    data = json.dumps(combined, indent=2, ensure_ascii=False).encode("utf-8")
+    return data, f"{root}.insights.json", {
+        "format": "showcase_json",
+        "sources": len(documents),
+        "themes": len(insights_payload["themes"]),
+        "highlights": len(insights_payload["highlights"]),
+        "answers": len(insights_payload["chat"]["answers"]),
+        "graph_nodes": graph_payload["stats"]["sources"] + graph_payload["stats"]["concepts"],
+        "scoped": bundle["scoped"],
+    }
+
+
 def build_portable_export(
     collection_id: str,
     fmt: PortableFormat,
@@ -746,6 +845,8 @@ def build_portable_export(
             "edges": len(payload["graph"].get("edges") or []),
             "scoped": bundle["scoped"],
         }
+    elif fmt == "showcase_json":
+        data, filename, detail = _build_showcase_json(bundle)
     elif fmt == "jsonl":
         data, filename, detail = _build_jsonl(bundle)
     else:

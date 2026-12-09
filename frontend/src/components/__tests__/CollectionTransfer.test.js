@@ -475,6 +475,75 @@ describe('Export dialog, portable & data', () => {
     // Switch to JSONL and verify sample JSON renders
     await wrapper.get('[data-testid="portable-dataset-jsonl"]').trigger('click')
     expect(preview.text()).toContain('Coolant temperature limits')
+
+    // Switch to Insights & showcase bundle and verify download URL + schema preview
+    await wrapper.get('[data-testid="portable-card-showcase"]').trigger('click')
+    expect(wrapper.get('[data-testid="portable-download"]').attributes('href'))
+      .toBe('/api/collections/c1/export/portable?format=showcase_json&document_ids=d1%2Cd2')
+    expect(preview.text()).toContain('clio-static-insights/1')
+  })
+
+  it('applies site presets, updates live embed snippets & total size, and composes a Q&A answer in-UI', async () => {
+    const sitePreview = {
+      name: 'Handbooks', ready: true, blockers: [], documents: 4, passages: 200,
+      held_excluded: 0, not_public_excluded: 0,
+      embedding: model, browser_model: 'Xenova/bge-small-en-v1.5',
+      vectors_bytes: 76800, passages_bytes: 200000, passage_files: 1,
+      site: { available: true, model: 'BAAI/bge-small-en-v1.5', bytes: 1024 * 1024 },
+      additions: [
+        { id: 'showcase', label: 'Insights, source highlights and simulated chat data', available: true, reason: null, bytes: 16000, site_only: false },
+        { id: 'graph', label: 'Knowledge graph (sources, concepts and people)', available: true, reason: null, bytes: 12000, site_only: false },
+        { id: 'reader', label: 'A page for each source', available: true, reason: null, bytes: 50000, site_only: false },
+        { id: 'tools', label: 'Passages and vectors for other tools (JSON lines, NumPy)', available: true, reason: null, bytes: 300000, site_only: false },
+      ],
+    }
+    http.get.mockImplementation((url) => {
+      if (url.endsWith('/export/static/preview')) return Promise.resolve({ data: sitePreview })
+      if (url.endsWith('/export/static/answers')) return Promise.resolve({ data: { answers: [], ready: 0 } })
+      return Promise.resolve({ data: {} })
+    })
+    http.post.mockImplementation((url) => {
+      if (url === '/api/search') {
+        return Promise.resolve({
+          data: { results: [{ chunk_id: 'c_1', filename: 'leave.pdf', page_number: 2, text_snippet: 'Staff get 25 days of annual leave.' }] },
+        })
+      }
+      return Promise.resolve({ data: { id: 'a1' } })
+    })
+
+    const wrapper = mount(ExportCollectionModal)
+    wrapper.vm.open({ id: 'c1', name: 'Handbooks' }, { mode: 'site' })
+    await flushPromises()
+
+    // Apply "Interactive showcase" preset
+    await wrapper.get('[data-testid="preset-showcase"]').trigger('click')
+    await wrapper.get('input[name="confirm-public"]').setValue(true)
+    const link = wrapper.get('a.btn-primary')
+    expect(link.attributes('href')).toContain('include=showcase%2Cgraph%2Creader')
+    expect(wrapper.get('[data-testid="embed-snippets"]').text()).toContain('<clio-source-map')
+    expect(wrapper.get('[data-testid="embed-snippets"]').text()).toContain('<clio-chat')
+    expect(wrapper.get('[data-testid="embed-snippets"]').text()).toContain('<clio-graph')
+    expect(wrapper.get('[data-testid="site-total-size"]').text()).toContain('Est. total:')
+
+    // Compose a Q&A answer inline with passage search + follow-up questions
+    await wrapper.get('[data-testid="toggle-answer-composer"]').trigger('click')
+    await wrapper.get('[data-testid="draft-question"]').setValue('How many leave days?')
+    await wrapper.get('[data-testid="draft-passage-search"]').setValue('annual leave')
+    await wrapper.get('[data-testid="draft-passage-search"]').trigger('keydown.enter')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/search', { query: 'annual leave', collection_id: 'c1', top_k: 6 })
+    await wrapper.findAll('[data-testid="answer-composer"] button').find(b => b.text() === 'Cite').trigger('click')
+    await wrapper.get('[data-testid="draft-answer"]').setValue('Staff get 25 days [Source 1].')
+    await wrapper.get('[data-testid="draft-followups"]').setValue('Can leave roll over?')
+    await wrapper.get('[data-testid="draft-save"]').trigger('click')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/api/collections/c1/export/static/answers', {
+      question: 'How many leave days?',
+      answer: 'Staff get 25 days [Source 1].',
+      citations: ['c_1'],
+      followups: ['Can leave roll over?'],
+    })
   })
 })
+
 
