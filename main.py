@@ -337,6 +337,8 @@ async def lifespan(app: FastAPI):
         retention_task.cancel()
         watcher_task.cancel()
         index_unload_task.cancel()
+        reindex_service.request_shutdown()
+        await asyncio.to_thread(upload_service.request_shutdown, 5.0)
         indexer_manager.save_all()
         logger.info("Shutdown complete")
 

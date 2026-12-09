@@ -3,7 +3,7 @@
 import json
 import logging
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
@@ -352,9 +352,71 @@ def get_reindex_status(job_id: int = None):
         **job,
         "collection_id": collection_id,
         "progress_percent": round(progress, 1),
+        "cancel_requested": reindex_service.cancel_requested(job["id"]),
         # What it is doing inside the current file, while it runs.
         **reindex_service.live_progress(job["id"]),
     }
+
+
+@router.post(
+    "/api/reindex/cancel",
+    summary="Cancel an active re-indexing job",
+    tags=["admin"],
+)
+def cancel_reindex(job_id: Optional[int] = None):
+    """Request cooperative cancellation of the active re-indexing job.
+
+    Stops cleanly at the next file boundary, flushes what was rebuilt so far,
+    and preserves pending state so a later re-index resumes the remaining files.
+    """
+    from api.deps import require_admin, require_collection_access
+    from middleware.user_context import get_request_user
+    from services.app_database import app_db
+
+    job = app_db.get_reindex_job(job_id) if job_id else app_db.get_active_reindex_job()
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active re-indexing job to cancel",
+        )
+
+    collection_id = None
+    snapshot = job.get("config_snapshot")
+    if snapshot:
+        try:
+            parsed = json.loads(snapshot) if isinstance(snapshot, str) else snapshot
+            collection_id = (parsed or {}).get("collection_id")
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            collection_id = None
+
+    if collection_id:
+        require_collection_access(collection_id, get_request_user(), owner=True)
+    else:
+        require_admin("cancel a deployment-wide re-index")
+
+    if job.get("status") not in ("pending", "running"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Re-index job {job['id']} is not active (status: {job.get('status')})",
+        )
+
+    outcome = reindex_service.cancel_reindex(job["id"])
+    if outcome == "cancelling":
+        return {
+            "job_id": job["id"],
+            "status": "cancelling",
+            "message": "Stopping re-index after the current file finishes",
+        }
+    if outcome == "cancelled":
+        return {
+            "job_id": job["id"],
+            "status": "cancelled",
+            "message": f"Re-index job {job['id']} cancelled",
+        }
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"Re-index job {job['id']} is not active",
+    )
 
 
 # AI Preferences endpoints
@@ -982,6 +1044,83 @@ def export_preview(collection_id: str, user_id: str = Depends(get_current_user_i
         return preview(collection_id)
     except BundleError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+def _parse_document_ids(raw: Optional[str]) -> Optional[List[str]]:
+    if not raw:
+        return None
+    ids = [part.strip() for part in raw.split(",") if part.strip()]
+    return ids or None
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/portable/preview",
+    summary="Preview counts, markings, graph size and skill eligibility for portable exports",
+    tags=["collections"],
+)
+def export_portable_preview(
+    collection_id: str,
+    document_ids: Optional[str] = None,
+    user_id: str = Depends(get_current_user_id),
+):
+    from api.deps import require_collection_access
+    from services.portable_export import PortableExportError, portable_preview
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        return portable_preview(collection_id, document_ids=_parse_document_ids(document_ids))
+    except PortableExportError as e:
+        code = status.HTTP_404_NOT_FOUND if e.code == "not_found" else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(e))
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/portable",
+    summary="Download a collection in an open portable format (Markdown vault, Knowledge Graph, JSONL, CSV)",
+    tags=["collections"],
+)
+def export_collection_portable(  # sync: builds export in threadpool
+    collection_id: str,
+    format: Literal["markdown_vault", "graph_json", "graph_graphml", "jsonl", "csv"] = "markdown_vault",
+    include_frontmatter: bool = True,
+    include_graph: bool = True,
+    document_ids: Optional[str] = None,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Owner-only portable export with governance checks, held-source exclusion and audit logging."""
+    from fastapi.responses import Response
+
+    from api.deps import require_admin, require_collection_access
+    from services import governance
+    from services.portable_export import PortableExportError, build_portable_export
+
+    require_collection_access(collection_id, user_id, owner=True)
+    if governance.is_restricted(collection_service.get_collection(collection_id)):
+        require_admin("export a restricted collection")
+
+    try:
+        data, filename, media_type, detail = build_portable_export(
+            collection_id,
+            format,
+            document_ids=_parse_document_ids(document_ids),
+            include_frontmatter=include_frontmatter,
+            include_graph=include_graph,
+        )
+    except PortableExportError as e:
+        code = status.HTTP_404_NOT_FOUND if e.code == "not_found" else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(e))
+
+    audit.record(
+        "collection.portable_export",
+        actor=user_id,
+        collection_id=collection_id,
+        detail={**detail, "bytes": len(data)},
+    )
+    return Response(
+        data,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 def _static_export_refusal(collection_id: str, error) -> HTTPException:

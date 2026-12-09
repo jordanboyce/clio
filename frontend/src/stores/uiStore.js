@@ -59,6 +59,21 @@ export const useUiStore = defineStore('ui', () => {
     viewRequest.value = { tab, at: Date.now() }
   }
 
+  // Cross-tab handoffs: jump directly into the Library graph (optionally with
+  // Find matches lit up) or open the Export modal scoped to the current selection.
+  const graphHighlightFind = ref(false)
+  function openGraph({ highlightFind = false } = {}) {
+    graphHighlightFind.value = Boolean(highlightFind)
+    researchView.value = 'map'
+    openView('research')
+  }
+
+  const exportRequest = ref(null)
+  function openExport(collection, { mode = 'portable', scoped = false } = {}) {
+    if (!collection) return
+    exportRequest.value = { collection, mode, scoped: Boolean(scoped), at: Date.now() }
+  }
+
   // D5: one confirm dialog for the whole app (ConfirmDialog.vue).
   //   if (!(await ui.confirm({ title, message, confirmLabel, danger }))) return
   // Resolves true for the confirm button, false for Cancel, Escape or the
@@ -113,5 +128,5 @@ export const useUiStore = defineStore('ui', () => {
     return notify(message, 'error', { duration: 6000 })
   }
 
-  return { toasts, offline, authRequired, confirmRequest, confirm, settleConfirm, manualCopy, viewRequest, openView, highlightAddSources, sourcesVersion, sourcesChanged, researchView, praViewer, openPra, closePra, notify, dismiss, toastError, settingsRequest, openSettings, connectModel }
+  return { toasts, offline, authRequired, confirmRequest, confirm, settleConfirm, manualCopy, viewRequest, openView, graphHighlightFind, openGraph, exportRequest, openExport, highlightAddSources, sourcesVersion, sourcesChanged, researchView, praViewer, openPra, closePra, notify, dismiss, toastError, settingsRequest, openSettings, connectModel }
 })

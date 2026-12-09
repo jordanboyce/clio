@@ -20,15 +20,15 @@
     />
 
     <div class="flex-shrink-0">
-      <div class="relative rounded-xl border border-base-content/25 bg-base-100 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
+      <div class="clio-composer relative rounded-xl">
         <SlashCommandPicker ref="slashPickerRef" :show="slashPickerOpen" :model-value="searchStore.query" @select="onSlashSelect" @close="slashPickerOpen = false" />
         <div class="flex items-center gap-2 p-2">
           <label for="search-query" class="sr-only">Find passages in your sources</label>
           <input id="search-query" ref="searchInputRef" v-model="searchStore.query" type="text"
-            class="min-w-0 flex-1 bg-transparent border-none outline-none text-base px-2 min-h-11 placeholder:text-base-content/60"
+            class="min-w-0 flex-1 bg-transparent border-none outline-none text-base px-2 min-h-11 placeholder:text-base-content/55"
             placeholder="Ask a question or find a passage…" :disabled="loading"
             @input="onInputChange" @focus="warmModel" @keydown="onKeydown" @blur="onInputBlur" />
-          <button v-if="!loading" class="btn btn-primary min-h-11" :disabled="searchButtonDisabled" @click="search"><SearchIcon :size="17" /><span>Search</span></button>
+          <button v-if="!loading" class="btn btn-primary min-h-11 px-4" :disabled="searchButtonDisabled" @click="search"><SearchIcon :size="17" /><span>Search</span></button>
           <button v-else class="btn btn-outline min-h-11" @click="cancelSearch"><X :size="17" />Cancel</button>
         </div>
       </div>
@@ -95,12 +95,12 @@
       v-if="showEmptyState"
       class="flex flex-col items-center justify-center min-h-full text-center gap-5 py-8 px-4"
     >
-      <div class="flex flex-col items-center gap-2">
-        <div class="w-11 h-11 rounded-full bg-base-200 flex items-center justify-center">
-          <SearchIcon :size="20" class="text-base-content/50" aria-hidden="true" />
+      <div class="flex flex-col items-center gap-2.5">
+        <div class="clio-medallion" aria-hidden="true">
+          <span class="brand-art brand-art-mark h-7 w-7"></span>
         </div>
-        <h3 class="text-lg font-semibold">Find the passage you need</h3>
-        <p class="text-sm text-base-content/75 max-w-md leading-relaxed">Search by idea, phrase, or question. Open a matching source to read it in context.</p>
+        <h3 class="clio-display text-[24px] leading-snug font-medium">Find the passage you need</h3>
+        <p class="text-sm text-base-content/70 max-w-md leading-relaxed">Search by idea, phrase, or question. Open a matching source to read it in context.</p>
       </div>
       <!-- An empty collection has nothing to find: offer the one step that
            changes that, not example searches that would come back empty. -->
@@ -132,6 +132,23 @@
       <span aria-hidden="true">&middot;</span>
       <button class="link link-primary min-h-11" @click="refreshSearch">Refresh</button>
     </div>
+
+    <!-- Visual source-highlight map (matching sources light up in place) -->
+    <SourceHighlightGrid
+      v-if="searchStore.results.length"
+      :collection-sources="collectionSources"
+      :total-sources="collectionSourceTotal"
+      :results="searchStore.results"
+      :active-source-id="searchStore.activeSourceFilter"
+      :selected-ids="selectionStore.currentIds"
+      @filter-source="onFilterSource"
+      @toggle-select="(id) => selectionStore.toggle(id)"
+      @select-matched="(ids) => selectionStore.set(ids)"
+      @ask-matches="askAboutMatches"
+      @compare-matches="compareMatches"
+      @open-graph="openMatchesOnGraph"
+      @export-matches="exportMatches"
+    />
 
     <section v-if="synthesizedAnswers.length" aria-label="Synthesized answers" class="space-y-5">
       <article v-for="(aiResponse, index) in synthesizedAnswers" :key="index" class="rounded-xl border border-base-300 bg-base-200/40 p-4 sm:p-6 min-w-0">
@@ -170,12 +187,25 @@
 
     <section v-if="searchStore.results.length" aria-label="Matching passages">
       <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-base-300 pb-3">
-        <h3 class="text-base font-semibold">{{ searchStore.results.length }} matching passage{{ searchStore.results.length === 1 ? '' : 's' }}</h3>
+        <h3 class="text-base font-semibold">
+          <template v-if="activeFilterSource">
+            {{ displayedResults.length }} of {{ searchStore.results.length }} matching passage{{ searchStore.results.length === 1 ? '' : 's' }}
+          </template>
+          <template v-else>
+            {{ searchStore.results.length }} matching passage{{ searchStore.results.length === 1 ? '' : 's' }}
+          </template>
+        </h3>
         <span class="text-sm text-base-content/75">{{ sourceCount }} source{{ sourceCount === 1 ? '' : 's' }}<span v-if="resultsRankedByAI"> · Ordered by {{ getProviderDisplayNameLocal(resultsRankedByAI) }}</span></span>
-        <p class="w-full text-sm text-base-content/75 break-words">Results for “{{ searchStore.lastQuery }}”<template v-if="searchedSelection"> · only in the {{ searchedSelection }} selected source{{ searchedSelection === 1 ? '' : 's' }}</template></p>
+        <p class="w-full text-sm text-base-content/75 break-words">
+          Results for “{{ searchStore.lastQuery }}”<template v-if="searchedSelection"> · only in the {{ searchedSelection }} selected source{{ searchedSelection === 1 ? '' : 's' }}</template>
+          <template v-if="activeFilterSource">
+            · filtered to <strong class="font-medium text-base-content">{{ activeFilterSource.filename }}</strong>
+            <button type="button" class="link link-primary ml-1.5" @click="onFilterSource('')">Show all</button>
+          </template>
+        </p>
       </div>
       <div class="divide-y divide-base-300">
-        <SearchResult v-for="(result, index) in searchStore.results" :key="result.chunk_id ?? index" :result="result" :index="index" :query="searchStore.lastQuery" />
+        <SearchResult v-for="(result, index) in displayedResults" :key="result.chunk_id ?? index" :result="result" :index="index" :query="searchStore.lastQuery" />
       </div>
     </section>
 
@@ -254,10 +284,12 @@ import { answerWithReferences } from '../utils/answerEvidence'
 import { copyOrShow } from '../utils/clipboard'
 import AnswerEvidence from './AnswerEvidence.vue'
 import SearchResult from './SearchResult.vue'
+import SourceHighlightGrid from './SourceHighlightGrid.vue'
 import { storeToRefs } from 'pinia'
 import { useSearchStore } from '../stores/searchStore'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useSelectionStore } from '../stores/selectionStore'
+import { useChatStore } from '../stores/chatStore'
 import { useUiStore } from '../stores/uiStore'
 import { SAMPLE_QUESTIONS, isSampleSet } from '../utils/sampleSources'
 import { suggestionsFromSources } from '../utils/searchPresentation'
@@ -298,6 +330,7 @@ const searchButtonDisabled = computed(() => {
 // Use the search store for persistent state
 const searchStore = useSearchStore()
 const collectionStore = useCollectionStore()
+const chatStore = useChatStore()
 const ui = useUiStore()
 
 // Local state for loading and error (not persisted)
@@ -308,6 +341,55 @@ const providerWarnings = ref('')
 const copiedAnswer = ref(null)
 const synthesizedAnswers = computed(() => searchStore.aiResponses.filter(response => response.synthesis))
 const sourceCount = computed(() => new Set(searchStore.results.map(result => result.document_id || result.filename)).size)
+
+// Active single-source filter selected from SourceHighlightGrid.
+const activeFilterSource = computed(() => {
+  const id = searchStore.activeSourceFilter
+  if (!id) return null
+  return searchStore.matchedSourcesById.get(id) || null
+})
+const displayedResults = computed(() => {
+  const id = searchStore.activeSourceFilter
+  if (!id) return searchStore.results
+  const filtered = searchStore.results.filter(r => (r.document_id || r.filename) === id)
+  return filtered.length ? filtered : searchStore.results
+})
+function onFilterSource(sourceId) {
+  searchStore.setActiveSourceFilter(sourceId)
+}
+
+function askAboutMatches(ids) {
+  const cid = collectionStore.currentCollectionId
+  if (!cid || !ids?.length) return
+  selectionStore.set(ids, cid)
+  const q = (searchStore.lastQuery || searchStore.query || '').trim()
+  if (q) {
+    chatStore.setDraft(cid, `Using the selected matching sources, synthesize what they say about: ${q} — cite exact sections and page numbers.`)
+  }
+  ui.openView('chat')
+}
+
+function compareMatches(ids) {
+  const cid = collectionStore.currentCollectionId
+  if (!cid || !ids?.length) return
+  selectionStore.set(ids, cid)
+  const q = (searchStore.lastQuery || searchStore.query || '').trim()
+  const focus = q ? ` regarding "${q}"` : ''
+  chatStore.setDraft(cid, `Compare these ${ids.length} matching sources side by side${focus}. Highlight agreements, conflicting requirements or values, and note any superseded versions with inline citations.`)
+  ui.openView('chat')
+}
+
+function openMatchesOnGraph() {
+  ui.openGraph({ highlightFind: true })
+}
+
+function exportMatches(ids) {
+  const cid = collectionStore.currentCollectionId
+  if (!cid || !ids?.length) return
+  selectionStore.set(ids, cid)
+  const col = collectionStore.currentCollection || { id: cid, name: 'Current collection' }
+  ui.openExport(col, { mode: 'portable', scoped: true })
+}
 let copyTimer
 async function copyAnswer(response, index) {
   try {
@@ -382,21 +464,31 @@ const dismissSlashOutput = () => {
 // suggestions come from this collection: the sample set's own questions, or
 // the titles of its sources (searching a title finds that source's
 // passages). An empty collection gets none rather than generic ones that
-// fit nothing.
+// fit nothing. The same request also supplies the source tiles for the
+// visual source-highlight map.
 const searchSuggestions = ref([])
+const collectionSources = ref([])
+const collectionSourceTotal = ref(0)
 let suggestionSeq = 0
 async function loadSearchSuggestions() {
   const cid = collectionStore.currentCollectionId
   const mine = ++suggestionSeq
   try {
-    if (await isSampleSet(cid)) {
-      if (mine === suggestionSeq) searchSuggestions.value = SAMPLE_QUESTIONS.slice(0, 3)
-      return
-    }
-    const { data } = await http.get('/documents', { params: { collection_id: cid, limit: 12 }, quiet: true })
-    if (mine === suggestionSeq) searchSuggestions.value = suggestionsFromSources(data?.documents || [])
+    const [sample, docsResp] = await Promise.all([
+      isSampleSet(cid),
+      http.get('/documents', { params: { collection_id: cid, limit: 48 }, quiet: true }).catch(() => ({ data: { documents: [] } })),
+    ])
+    if (mine !== suggestionSeq) return
+    const docs = docsResp?.data?.documents || []
+    collectionSources.value = docs
+    collectionSourceTotal.value = docsResp?.data?.total_documents || docs.length
+    searchSuggestions.value = sample ? SAMPLE_QUESTIONS.slice(0, 3) : suggestionsFromSources(docs)
   } catch {
-    if (mine === suggestionSeq) searchSuggestions.value = []
+    if (mine === suggestionSeq) {
+      searchSuggestions.value = []
+      collectionSources.value = []
+      collectionSourceTotal.value = 0
+    }
   }
 }
 watch(() => [collectionStore.currentCollectionId, ui.sourcesVersion], loadSearchSuggestions, { immediate: true })

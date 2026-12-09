@@ -579,3 +579,228 @@ export function bridgeWords(broker) {
   }
   return out
 }
+
+// ── dynamic knowledge graph extensions ──────────────────────────────────
+
+/**
+ * Project an ``entities`` (concepts) or ``authors`` (people) network payload
+ * into the same ``{ nodes, edges, degree }`` shape ForceGraph renders.
+ */
+export function projectNetworkGraph(network, lens = 'concepts') {
+  if (!network || !Array.isArray(network.nodes) || !network.nodes.length) {
+    return { nodes: [], edges: [], degree: {} }
+  }
+  const brokerIds = new Set((network.brokers || []).map(b => b.id))
+  const keyById = Object.fromEntries((network.key_nodes || []).map(k => [k.id, k]))
+  const nodes = network.nodes.map(n => {
+    const key = keyById[n.id]
+    const sources = n.sources || key?.sources || []
+    return {
+      id: n.id,
+      type: lens,
+      label: n.label || String(n.id),
+      title: n.label || String(n.id),
+      community: n.community,
+      pagerank: n.pagerank,
+      betweenness: n.betweenness,
+      constraint: n.constraint,
+      degree: n.degree || 0,
+      weighted_degree: n.weighted_degree || n.degree || 0,
+      sources,
+      source_count: n.source_count ?? key?.source_count ?? sources.length,
+      sentence: key?.sentence || '',
+      is_broker: brokerIds.has(n.id),
+    }
+  })
+  const nodeIds = new Set(nodes.map(n => n.id))
+  const says = lens === 'people' ? 'co-authored with' : 'co-occurs with'
+  const edges = (network.edges || [])
+    .filter(e => nodeIds.has(e.source) && nodeIds.has(e.target) && e.source !== e.target)
+    .map(e => ({
+      source: e.source,
+      target: e.target,
+      weight: e.weight || 1,
+      kind: lens,
+      says,
+      sources: e.sources || [],
+      source_count: e.source_count ?? (e.sources?.length || 0),
+      external: false,
+    }))
+  return { nodes, edges, degree: degrees(edges) }
+}
+
+/**
+ * Breadth-first shortest path between ``startId`` and ``endId`` over visible edges.
+ * Walks both directions so citation/link chains are discovered regardless of arrow
+ * orientation, and records each hop's direction and relation label.
+ */
+export function shortestPath(startId, endId, edges = []) {
+  if (!startId || !endId || startId === endId) return null
+  const adj = new Map()
+  const add = (from, to, edge, direction) => {
+    if (!adj.has(from)) adj.set(from, [])
+    adj.get(from).push({ to, edge, direction })
+  }
+  for (const e of edges || []) {
+    const s = e.source?.id ?? e.source
+    const t = e.target?.id ?? e.target
+    if (!s || !t || s === t) continue
+    add(s, t, e, 'out')
+    add(t, s, e, 'in')
+  }
+  const visited = new Set([startId])
+  const parent = new Map()
+  const queue = [startId]
+  let found = false
+  while (queue.length) {
+    const cur = queue.shift()
+    if (cur === endId) { found = true; break }
+    for (const step of adj.get(cur) || []) {
+      if (visited.has(step.to)) continue
+      visited.add(step.to)
+      parent.set(step.to, { prev: cur, edge: step.edge, direction: step.direction })
+      queue.push(step.to)
+    }
+  }
+  if (!found) return null
+  const nodeIds = []
+  const steps = []
+  const edgeKeys = new Set()
+  let cur = endId
+  while (cur !== startId) {
+    nodeIds.push(cur)
+    const p = parent.get(cur)
+    const s = p.edge.source?.id ?? p.edge.source
+    const t = p.edge.target?.id ?? p.edge.target
+    edgeKeys.add(`${s}->${t}`)
+    edgeKeys.add(`${t}->${s}`)
+    steps.push({
+      from: p.prev,
+      to: cur,
+      direction: p.direction,
+      kind: p.edge.kind || 'citation',
+      says: p.edge.says || (p.edge.kind === 'link' ? 'links to' : 'cites'),
+      weight: p.edge.weight || 1,
+    })
+    cur = p.prev
+  }
+  nodeIds.push(startId)
+  nodeIds.reverse()
+  steps.reverse()
+  return { nodeIds, nodeSet: new Set(nodeIds), edgeKeys, steps }
+}
+
+/**
+ * Filter a visible graph by publication year (keeps undated nodes and nodes
+ * published on or before ``maxYear``) and recomputes node degrees.
+ */
+export function filterByYear(shown, maxYear) {
+  if (!shown || !Number.isFinite(maxYear)) return shown
+  const nodes = (shown.nodes || []).filter(n => !Number.isFinite(n.year) || n.year <= maxYear)
+  const keep = new Set(nodes.map(n => n.id))
+  const edges = (shown.edges || []).filter(e => keep.has(e.source) && keep.has(e.target))
+  return { nodes, edges, degree: degrees(edges) }
+}
+
+/**
+ * Node ids belonging to a clicked legend group under the active colouring mode.
+ */
+export function nodesInGroup(nodes, targetGroup, colorBy, verdicts = {}, communityOf = null, propertyColors = null) {
+  if (!targetGroup) return null
+  const matched = new Set()
+  for (const n of nodes || []) {
+    if (groupOf(n, colorBy, verdicts, communityOf, propertyColors) === targetGroup) {
+      matched.add(n.id)
+    }
+  }
+  return matched
+}
+
+/** Serialize the visible map as formatted JSON. */
+export function exportGraphJson(shown, meta = {}) {
+  return JSON.stringify({
+    exported_at: new Date().toISOString(),
+    ...meta,
+    nodes: (shown?.nodes || []).map(n => ({
+      id: n.id,
+      label: n.label || n.title || n.filename || String(n.id),
+      type: n.type || 'paper',
+      ...(n.year ? { year: n.year } : {}),
+      ...(n.filename ? { filename: n.filename } : {}),
+      ...(n.community != null ? { community: n.community } : {}),
+      ...(n.source_count ? { source_count: n.source_count } : {}),
+      degree: shown?.degree?.[n.id] || 0,
+    })),
+    edges: (shown?.edges || []).map(e => ({
+      source: e.source?.id ?? e.source,
+      target: e.target?.id ?? e.target,
+      kind: e.kind || 'citation',
+      ...(e.says ? { says: e.says } : {}),
+      ...(e.weight ? { weight: e.weight } : {}),
+    })),
+  }, null, 2)
+}
+
+const xmlEsc = (v) => String(v ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+
+/** Serialize the visible map as standard GraphML XML (Gephi / Cytoscape). */
+export function exportGraphMl(shown, { directed = true } = {}) {
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
+    '  <key id="d_label" for="node" attr.name="label" attr.type="string"/>',
+    '  <key id="d_type" for="node" attr.name="type" attr.type="string"/>',
+    '  <key id="d_degree" for="node" attr.name="degree" attr.type="int"/>',
+    '  <key id="e_kind" for="edge" attr.name="kind" attr.type="string"/>',
+    '  <key id="e_says" for="edge" attr.name="says" attr.type="string"/>',
+    `  <graph id="clio_map" edgedefault="${directed ? 'directed' : 'undirected'}">`,
+  ]
+  for (const n of shown?.nodes || []) {
+    lines.push(`    <node id="${xmlEsc(n.id)}">`)
+    lines.push(`      <data key="d_label">${xmlEsc(n.label || n.title || n.filename || n.id)}</data>`)
+    lines.push(`      <data key="d_type">${xmlEsc(n.type || 'paper')}</data>`)
+    lines.push(`      <data key="d_degree">${shown?.degree?.[n.id] || 0}</data>`)
+    lines.push('    </node>')
+  }
+  ;(shown?.edges || []).forEach((e, idx) => {
+    const s = e.source?.id ?? e.source
+    const t = e.target?.id ?? e.target
+    lines.push(`    <edge id="e${idx}" source="${xmlEsc(s)}" target="${xmlEsc(t)}">`)
+    lines.push(`      <data key="e_kind">${xmlEsc(e.kind || 'citation')}</data>`)
+    if (e.says) lines.push(`      <data key="e_says">${xmlEsc(e.says)}</data>`)
+    lines.push('    </edge>')
+  })
+  lines.push('  </graph>', '</graphml>', '')
+  return lines.join('\n')
+}
+
+/** Serialize the visible map as a Mermaid flowchart block. */
+export function exportGraphMermaid(shown, limitEdges = 80) {
+  const nodes = shown?.nodes || []
+  const edges = (shown?.edges || []).slice(0, limitEdges)
+  if (!nodes.length) return 'graph LR\n  empty["No nodes in view"]\n'
+  const idMap = new Map(nodes.map((n, i) => [n.id, `n${i}`]))
+  const lines = ['graph LR']
+  const used = new Set()
+  for (const e of edges) {
+    used.add(e.source?.id ?? e.source)
+    used.add(e.target?.id ?? e.target)
+  }
+  const picked = nodes.filter(n => !edges.length || used.has(n.id)).slice(0, 80)
+  for (const n of picked) {
+    const label = String(n.label || n.title || n.filename || n.id).replace(/["\r\n]+/g, ' ').trim().slice(0, 64)
+    lines.push(`  ${idMap.get(n.id)}["${label}"]`)
+  }
+  for (const e of edges) {
+    const s = idMap.get(e.source?.id ?? e.source)
+    const t = idMap.get(e.target?.id ?? e.target)
+    if (!s || !t) continue
+    const says = String(e.says || '').replace(/["\r\n|]+/g, ' ').trim().slice(0, 28)
+    lines.push(says ? `  ${s} -->|${says}| ${t}` : `  ${s} --> ${t}`)
+  }
+  return `${lines.join('\n')}\n`
+}

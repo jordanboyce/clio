@@ -6,11 +6,14 @@
       class="tree-row group"
       :class="{
         'is-selected': row.kind === 'file' && selected.has(row.doc.document_id),
+        'is-search-hit': isSearchHit(row),
+        'has-search-hit': row.kind === 'folder' && folderHitCount(row.node) > 0,
         'is-focused': focusIndex === index,
         'opacity-40': isBeingDeleted(row),
       }"
       :inert="isBeingDeleted(row)"
       :data-deleting="isBeingDeleted(row) || undefined"
+      :data-search-hit="isSearchHit(row) ? 'true' : undefined"
       :style="{ paddingLeft: `${0.35 + row.depth * INDENT}rem` }"
       role="treeitem"
       :aria-level="row.depth + 1"
@@ -39,6 +42,12 @@
         />
         <component :is="folderIcon(row)" :size="14" class="flex-shrink-0 text-base-content/55" aria-hidden="true" />
         <span class="truncate flex-1 text-base-content/85">{{ row.node.name }}</span>
+        <span
+          v-if="folderHitCount(row.node) > 0"
+          class="tree-hit tabular-nums"
+          :title="folderHitTooltip(folderHitCount(row.node))"
+          data-testid="tree-folder-hit-badge"
+        >{{ folderHitCount(row.node) }}</span>
         <span class="tree-count tabular-nums">{{ row.node.count }}</span>
       </template>
 
@@ -77,7 +86,7 @@
           v-if="showLabel(row.doc.sensitivity_effective)"
           class="tree-flag inline-flex items-center gap-0.5"
           :class="LABEL_TONE[row.doc.sensitivity_effective] || 'text-base-content/55'"
-          :title="`Sensitivity: ${row.doc.sensitivity_effective}${row.doc.sensitivity ? ' (set on this document)' : ' (collection default)'}`"
+          :title="`Sensitivity: ${row.doc.sensitivity_effective}${row.doc.sensitivity ? ' (set on this source)' : ' (collection default)'}`"
         ><Lock :size="9" aria-hidden="true" />{{ row.doc.sensitivity_effective }}</span>
         <ClassificationBadge
           v-if="row.doc.classification_effective"
@@ -87,6 +96,12 @@
           :inherited="!row.doc.classification"
         />
         <span v-if="row.doc.superseded_by" class="tree-flag text-base-content/45" title="Replaced by a newer version">replaced</span>
+        <span
+          v-if="hitFor(row.doc.document_id)"
+          class="tree-hit tabular-nums"
+          :title="hitTooltip(hitFor(row.doc.document_id))"
+          data-testid="tree-hit-badge"
+        >{{ hitFor(row.doc.document_id).count }}</span>
         <span class="tree-ext">{{ fileInfo(row.doc).label }}</span>
         <button
           class="tree-more"
@@ -136,11 +151,14 @@ import { isPraDoc } from '../utils/praFormat'
 import { injectionBadge, policyBadge, showLabel } from '../utils/governance'
 import ClassificationBadge from './ClassificationBadge.vue'
 import { folderDocIds, folderSelection, visibleRows } from '../utils/sourceTree.js'
+import { countOf } from '../utils/format'
 
 const props = defineProps({
   tree: { type: Object, required: true },
   collapsed: { type: Object, required: true },     // Set of folder paths
   selectedIds: { type: Array, default: () => [] },
+  // Active Find search hits keyed by document_id (Map or plain object).
+  matchedHits: { type: Object, default: () => new Map() },
   // What a running delete job has yet to reach: { everything, ids: Set }
   deleting: { type: Object, default: () => ({ everything: false, ids: new Set() }) },
   canEdit: { type: Boolean, default: false },
@@ -161,6 +179,15 @@ watch(rows, (r) => { if (focusIndex.value >= r.length) focusIndex.value = Math.m
 const fileInfo = (doc) => describeFile(doc?.filename, { isWeb: doc?.source_type === 'url', isNote: doc?.source_type === 'text', isPra: isPraDoc(doc) })
 const iconTone = (doc) => (fileInfo(doc).tile.split(' ').find(c => c.startsWith('text-')) || 'text-base-content/60')
 const folderState = (node) => folderSelection(node, selected.value)
+const hitFor = (id) => {
+  if (!id || !props.matchedHits) return null
+  if (props.matchedHits instanceof Map) return props.matchedHits.get(id) || null
+  return props.matchedHits[id] || null
+}
+const isSearchHit = (row) => row.kind === 'file' && Boolean(hitFor(row.doc?.document_id))
+const folderHitCount = (node) => folderDocIds(node).filter(id => Boolean(hitFor(id))).length
+const hitTooltip = (hit) => `${countOf(hit?.count || 0, 'matching passage')} in Find`
+const folderHitTooltip = (n) => `${countOf(n, 'matching source')} in this folder`
 const isBeingDeleted = (row) =>
   row.kind === 'file' && (props.deleting.everything || props.deleting.ids.has(row.doc.document_id))
 const stem = (name) => {
@@ -294,6 +321,13 @@ onBeforeUnmount(() => {
   color: color-mix(in oklch, var(--color-base-content) 82%, transparent);
 }
 .tree-row:hover { background-color: color-mix(in oklch, var(--color-base-content) 6%, transparent); }
+.tree-row.is-search-hit {
+  background-color: color-mix(in oklch, var(--color-primary) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+  color: var(--color-base-content);
+  font-weight: 500;
+}
+.tree-row.is-search-hit:hover { background-color: color-mix(in oklch, var(--color-primary) 14%, transparent); }
 .tree-row.is-selected { background-color: color-mix(in oklch, var(--color-primary) 13%, transparent); color: var(--color-base-content); }
 .tree-row:focus-visible { outline: 1px solid var(--color-primary); outline-offset: -1px; }
 .tree-guide {
@@ -308,6 +342,15 @@ onBeforeUnmount(() => {
 .tree-count { opacity: 0; }
 .tree-row:hover .tree-count { opacity: 1; }
 .tree-flag { flex-shrink: 0; font-size: 10px; }
+.tree-hit {
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 1.05rem; height: 1rem; padding-inline: 0.28rem;
+  border-radius: 999px;
+  font-size: 10px; font-weight: 600; line-height: 1;
+  background-color: color-mix(in oklch, var(--color-primary) 16%, transparent);
+  color: var(--color-primary);
+}
 .tree-more {
   flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   width: 1.2rem; height: 1.2rem; border-radius: 0.25rem; opacity: 0;

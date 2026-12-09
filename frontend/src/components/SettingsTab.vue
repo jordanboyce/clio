@@ -1146,6 +1146,8 @@ const SECTIONS = computed(() =>
 // clicked a swatch, and on first visit it showed Light as "chosen".
 const THEMES = [
   { id: 'system', label: 'System' },
+  { id: 'clio', label: 'Clio Parchment' },
+  { id: 'clio-dark', label: 'Clio Nocturne' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
   { id: 'cupcake', label: 'Cupcake' },
@@ -2277,7 +2279,7 @@ const loadAIState = () => {
 
 // Theme
 const systemTheme = () =>
-  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'clio-dark' : 'clio'
 const applyTheme = () => {
   if (selectedTheme.value === 'system') {
     document.documentElement.setAttribute('data-theme', systemTheme())

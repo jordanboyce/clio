@@ -1,5 +1,6 @@
 <template>
   <div class="app-shell h-dvh flex flex-col overflow-hidden bg-base-200" :class="{ 'select-none cursor-col-resize': isResizing || isResizingAnalysis }">
+    <div class="clio-top-rule" aria-hidden="true"></div>
 
     <!-- First Tab stop: past the header, ribbon and sources panel to the view. -->
     <a href="#main-content" class="skip-link" @click.prevent="skipToContent">Skip to content</a>
@@ -7,7 +8,7 @@
     <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ routeAnnouncement }}</div>
 
     <!-- ── Header ── -->
-    <header class="flex items-center gap-2 px-3 h-11 bg-base-100 border-b border-base-300 flex-shrink-0 z-50">
+    <header class="flex items-center gap-2 px-3 h-11 bg-base-100/95 border-b border-base-300 flex-shrink-0 z-50">
 
       <!-- The panel toggle is the first thing in the window and never moves,
            on every tab — no label, no brand competing with it for the corner. -->
@@ -23,6 +24,21 @@
       >
         <component :is="sourcesPanelShown ? PanelLeftClose : PanelLeft" :size="16" />
       </button>
+
+      <!-- Clio brand seal: mark + editorial serif wordmark, paired with the
+           active collection picker via a quiet architectural hairline. -->
+      <button
+        type="button"
+        class="hidden sm:inline-flex items-center gap-1.5 px-1.5 py-1 rounded-md text-base-content hover:bg-base-200/70 transition-colors flex-shrink-0"
+        title="About Clio"
+        aria-label="About Clio"
+        data-testid="header-clio-brand"
+        @click="showAbout = true"
+      >
+        <span class="brand-art brand-art-mark h-4 w-4 shrink-0" aria-hidden="true"></span>
+        <span class="clio-wordmark text-[16px] leading-none">Clio</span>
+      </button>
+      <span class="hidden sm:block h-4 w-px bg-base-300 flex-shrink-0" aria-hidden="true"></span>
 
       <!-- Scope on the left, next to the sources panel it controls; the AI
            model sits on the right. They used to share a corner and blur together. -->
@@ -72,6 +88,19 @@
       <!-- The one AI choice: provider and model for Ask, Find and Reports.
            Phones get the provider list in the overflow menu instead. -->
       <ModelPicker class="hidden md:block" @connect="openSettingsSection('providers')" />
+
+      <!-- Quick switch between Clio Parchment and Clio Nocturne -->
+      <button
+        type="button"
+        class="hidden md:inline-flex side-icon-btn text-base-content/60 hover:text-base-content"
+        :title="isDarkTheme ? 'Switch to Clio Parchment (light)' : 'Switch to Clio Nocturne (dark)'"
+        :aria-label="isDarkTheme ? 'Switch to Clio Parchment (light)' : 'Switch to Clio Nocturne (dark)'"
+        data-testid="header-theme-toggle"
+        @click="toggleClioTheme"
+      >
+        <SunMedium v-if="isDarkTheme" :size="15" />
+        <Moon v-else :size="15" />
+      </button>
 
       <!-- Notes panel toggle: the right-hand twin of the sources one -->
       <!-- v-if, not `hidden md:inline-flex`: .side-icon-btn sets display in
@@ -1221,182 +1250,21 @@
     <AcceptableUseModal v-if="userStore.aup.enabled || userStore.aupOpen" />
 
     <!-- Background Jobs Sidebar Drawer -->
-    <div
-      v-if="showJobsDrawer"
-      class="fixed inset-0 z-[200]"
-      @click.self="showJobsDrawer = false"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="jobs-drawer-title"
-    >
-      <!-- Backdrop -->
-      <div class="absolute inset-0 bg-base-content/20" @click="showJobsDrawer = false" aria-hidden="true"></div>
-
-      <!-- Drawer Panel -->
-      <div ref="jobsDrawerPanel" tabindex="-1" class="absolute right-0 top-0 h-full w-96 max-w-[90vw] bg-base-100 shadow-2xl flex flex-col outline-none">
-        <!-- Header -->
-        <div class="flex items-center justify-between p-4 border-b border-base-300">
-          <h3 id="jobs-drawer-title" class="text-lg font-bold">Background jobs</h3>
-          <button
-            class="btn btn-ghost btn-sm btn-circle"
-            @click="showJobsDrawer = false"
-            aria-label="Close background jobs panel"
-          >
-            <X :size="20" />
-          </button>
-        </div>
-
-        <!-- Content -->
-        <div class="flex-1 overflow-y-auto p-4">
-          <div v-if="backgroundJobsStore.allJobs.length === 0" class="text-center py-12 text-base-content/50">
-            <Bell :size="28" class="mx-auto mb-3 opacity-40" aria-hidden="true" />
-            <p>Nothing running</p>
-            <p class="text-sm mt-1">Uploads, re-indexing and deletions show here while they run.</p>
-          </div>
-
-          <div v-else class="space-y-4">
-            <div
-              v-for="job in backgroundJobsStore.allJobs"
-              :key="`${job.type}-${job.id}`"
-              class="card bg-base-200"
-            >
-              <div class="card-body p-4 gap-2">
-                <!-- Job Header -->
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <Loader2
-                      v-if="backgroundJobsStore.isActiveStatus(job.status)"
-                      :size="18"
-                      class="animate-spin text-primary flex-shrink-0"
-                    />
-                    <CheckCircle
-                      v-else-if="job.status === 'completed' && job.failedFiles.length === 0"
-                      :size="18"
-                      class="text-success flex-shrink-0"
-                    />
-                    <AlertTriangle
-                      v-else-if="job.status === 'completed'"
-                      :size="18"
-                      class="text-warning flex-shrink-0"
-                    />
-                    <XCircle v-else :size="18" class="text-error flex-shrink-0" />
-                    <span class="font-semibold truncate">{{ jobTitle(job) }}</span>
-                  </div>
-                  <div class="flex items-center gap-1 flex-shrink-0">
-                    <span class="badge badge-sm" :class="jobBadgeClass(job)">{{ jobStatusLabel(job) }}</span>
-                    <button
-                      v-if="job.cancellable"
-                      @click="cancelJob(job.id)"
-                      class="btn btn-ghost btn-xs text-error"
-                      :disabled="job.cancelRequested"
-                      :title="job.cancelRequested ? `Stopping after the current ${job.type === 'delete' ? 'batch' : 'file'}` : 'Cancel job'"
-                      :aria-label="`Cancel ${job.type} job`"
-                    >
-                      <XCircle :size="16" />
-                    </button>
-                    <button
-                      v-if="job.canRerun"
-                      @click="rerunJob(job.id)"
-                      class="btn btn-ghost btn-xs"
-                      data-testid="job-rerun"
-                      :aria-label="`Run ${job.type} job again`"
-                    >
-                      Run again
-                    </button>
-                  </div>
-                </div>
-
-                <!-- What it is working on, or where it sits in line -->
-                <div v-if="job.queuePosition" class="text-sm text-base-content/70">
-                  Waiting for another job to finish — {{ ordinal(job.queuePosition) }} in line.
-                </div>
-                <div v-else-if="job.currentFile" class="text-sm text-base-content/70 truncate" :title="job.currentFile">
-                  {{ job.currentFile }}
-                </div>
-
-                <!-- Phase Info -->
-                <div v-if="job.phase && backgroundJobsStore.isActiveStatus(job.status) && !job.queuePosition" class="flex items-center gap-2 text-sm flex-wrap">
-                  <span class="badge badge-sm badge-primary capitalize">{{ job.phase }}</span>
-                  <span v-if="job.chunksTotal > 0" class="text-base-content/50">
-                    {{ job.chunksProcessed.toLocaleString() }}/{{ job.chunksTotal.toLocaleString() }} passages
-                  </span>
-                </div>
-                <div
-                  v-if="job.phaseDetail && backgroundJobsStore.isActiveStatus(job.status) && !job.queuePosition"
-                  class="text-xs text-base-content/60 truncate"
-                  :title="job.phaseDetail"
-                >
-                  {{ job.phaseDetail }}
-                </div>
-
-                <!-- Progress -->
-                <div v-if="backgroundJobsStore.isActiveStatus(job.status)" class="space-y-1">
-                  <progress
-                    class="progress w-full"
-                    :class="job.cancelRequested ? 'progress-warning' : 'progress-primary'"
-                    :value="job.queuePosition ? 0 : job.progress"
-                    max="100"
-                    :aria-label="`Progress: ${Math.round(job.progress || 0)}%`"
-                  ></progress>
-                  <div class="flex justify-between gap-2 text-xs text-base-content/60">
-                    <span>{{ Math.round(job.progress) }}%</span>
-                    <span v-if="remainingLabel(job)" data-testid="job-remaining">{{ remainingLabel(job) }}</span>
-                    <span>{{ (job.processedFiles || 0).toLocaleString() }}/{{ (job.totalFiles || 0).toLocaleString() }} {{ jobUnit(job) }}</span>
-                  </div>
-                </div>
-
-                <!-- Outcome, once it is over. Suppressed when an error
-                     message already says how it ended, so the card does not
-                     state the same thing twice. -->
-                <div v-else-if="!job.error" class="text-xs text-base-content/60">
-                  {{ jobOutcomeLine(job) }}
-                </div>
-
-                <!-- Error -->
-                <div v-if="job.error" class="text-sm text-error">
-                  {{ job.error }}
-                </div>
-
-                <!-- The one failure with a fix the person can apply right here -->
-                <EmbeddingMismatchNotice
-                  v-if="job.errorCode === 'embedding_mismatch' && job.type !== 'reindex' && job.collectionId"
-                  :collection-id="job.collectionId"
-                />
-
-                <!-- Files that did not make it in: what went wrong, one line
-                     per cause, and apart from that what held nothing to index. -->
-                <JobFileOutcome :job="job" />
-
-                <div v-if="!backgroundJobsStore.isActiveStatus(job.status) && job.type !== 'reindex'" class="flex justify-end">
-                  <button class="btn btn-ghost btn-xs" @click="backgroundJobsStore.removeUploadJob(job.id)">
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Footer -->
-        <div v-if="backgroundJobsStore.finishedJobs.length" class="p-4 border-t border-base-300">
-          <button class="btn btn-ghost btn-sm w-full" @click="backgroundJobsStore.clearFinishedJobs()">
-            Clear finished jobs
-          </button>
-        </div>
-      </div>
-    </div>
+    <BackgroundJobsDrawer
+      :open="showJobsDrawer"
+      @close="showJobsDrawer = false"
+      @select-collection="selectCollectionAndNavigate"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { aiText } from './utils/terminology'
-import { useOverlayFocus } from './composables/useOverlayFocus'
-import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, CheckCircle, XCircle, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Sparkles, Quote, ListChecks } from 'lucide-vue-next'
+import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Sparkles, Quote, ListChecks } from 'lucide-vue-next'
 import CommandPalette from './components/CommandPalette.vue'
 import { clearThisBrowser } from './utils/storageScope'
-import EmbeddingMismatchNotice from './components/EmbeddingMismatchNotice.vue'
-import JobFileOutcome from './components/JobFileOutcome.vue'
+import BackgroundJobsDrawer from './components/BackgroundJobsDrawer.vue'
 import ShortcutsDialog from './components/ShortcutsDialog.vue'
 import AboutDialog from './components/AboutDialog.vue'
 import { isTypingTarget, isMod, MOD } from './utils/shortcuts'
@@ -1779,56 +1647,9 @@ function jobTitle(job) {
   return 'Indexing'
 }
 
-function jobUnit(job) {
-  return job.type === 'delete' ? 'sources' : 'files'
-}
-
-// A rough figure on purpose: it is an extrapolation of the work so far, and
-// seconds would only advertise a precision it does not have.
-function remainingLabel(job) {
-  const seconds = job.remainingSeconds
-  if (seconds == null || job.cancelRequested || job.queuePosition) return ''
-  if (seconds < 60) return 'under a minute left'
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `about ${minutes} min left`
-  const hours = Math.floor(minutes / 60)
-  return `about ${hours} h ${minutes % 60} min left`
-}
-
-function jobStatusLabel(job) {
-  if (job.cancelRequested && backgroundJobsStore.isActiveStatus(job.status)) return 'cancelling'
-  if (job.queuePosition) return 'queued'
-  if (job.status === 'completed' && job.failedFiles.length) return 'completed with errors'
-  return job.status
-}
-
-function jobBadgeClass(job) {
-  if (job.cancelRequested || job.queuePosition) return 'badge-warning'
-  if (job.status === 'running') return 'badge-info'
-  if (job.status === 'pending') return 'badge-warning'
-  if (job.status === 'completed') return job.failedFiles.length ? 'badge-warning' : 'badge-success'
-  return 'badge-error'
-}
-
 function ordinal(n) {
   const suffix = ['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th'
   return `${n}${suffix}`
-}
-
-function jobOutcomeLine(job) {
-  const total = job.totalFiles || 0
-  if (job.type === 'delete') {
-    const deleted = job.indexedFiles ?? job.processedFiles ?? 0
-    return `Deleted ${deleted.toLocaleString()} of ${total.toLocaleString()} source${total === 1 ? '' : 's'}`
-  }
-  if (job.status === 'completed') {
-    const indexed = job.indexedFiles ?? job.processedFiles ?? 0
-    return `Indexed ${indexed.toLocaleString()} of ${total.toLocaleString()} file${total === 1 ? '' : 's'}`
-  }
-  if (job.status === 'cancelled') {
-    return `Stopped after ${(job.processedFiles || 0).toLocaleString()} of ${total.toLocaleString()} files`
-  }
-  return `Stopped at ${(job.processedFiles || 0).toLocaleString()} of ${total.toLocaleString()} files`
 }
 
 // Forward an Analysis-sidebar action into the chat input.
@@ -1918,10 +1739,6 @@ const showJobsDrawer = ref(false)
 // is limited or unavailable (FeatureStatus counts those).
 const featureAttention = ref(0)
 const footerNeeded = computed(() => backgroundJobsStore.hasActiveJobs || featureAttention.value > 0)
-// The drawer is a div, not a <dialog>: give it the focus behaviour the
-// role="dialog" promises (focus in, Tab kept inside, Escape, focus back).
-const jobsDrawerPanel = ref(null)
-useOverlayFocus(showJobsDrawer, jobsDrawerPanel, { onEscape: () => { showJobsDrawer.value = false } })
 
 // The search model's progress, while it downloads or loads: a floating
 // status line over the page. A problem with it (missing, failed) is told
@@ -2076,14 +1893,19 @@ const firstSharedIndex = computed(() => {
   return i > 0 ? i : -1
 })
 
+const activeTheme = ref('clio')
+const DARK_THEMES = new Set(['clio-dark', 'dark', 'dracula'])
+const isDarkTheme = computed(() => DARK_THEMES.has(activeTheme.value))
+
 const updateThemeFromStorage = () => {
   const savedTheme = localStorage.getItem('theme')
-  if (savedTheme) {
-    document.documentElement.setAttribute('data-theme', savedTheme)
-  } else {
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-    document.documentElement.setAttribute('data-theme', prefersDark ? 'dark' : 'light')
-  }
+  const resolved = savedTheme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'clio-dark' : 'clio')
+  activeTheme.value = resolved
+  document.documentElement.setAttribute('data-theme', resolved)
+}
+
+const toggleClioTheme = () => {
+  setTheme(isDarkTheme.value ? 'clio' : 'clio-dark')
 }
 
 const handleDocumentDeleted = async () => {
@@ -2181,6 +2003,11 @@ const openSettingsSection = (id) => {
 // Any view may ask for a Settings section through the UI store (C3).
 watch(() => ui.settingsRequest, (request) => { if (request?.id) openSettingsSection(request.id) })
 watch(() => ui.viewRequest, (request) => { if (request?.tab) switchTab(request.tab) })
+watch(() => ui.exportRequest, (request) => {
+  if (request?.collection) {
+    exportModal.value?.open(request.collection, { mode: request.mode, scoped: request.scoped })
+  }
+})
 
 // Notification bell / footer indicator: land on the part of Admin that holds
 // the thing being counted, not just the top of the page.
@@ -2238,6 +2065,8 @@ function runRibbonItem(item) {
 }
 
 const THEME_CHOICES = [
+  { id: 'clio', label: 'Clio Parchment', icon: SunMedium },
+  { id: 'clio-dark', label: 'Clio Nocturne', icon: Moon },
   { id: 'light', label: 'Light', icon: SunMedium },
   { id: 'dark', label: 'Dark', icon: Moon },
   { id: 'cupcake', label: 'Cupcake', icon: Palette },
@@ -2631,24 +2460,6 @@ const refreshJobsOnReturn = () => {
   if (now - lastJobsRefresh < 15000) return
   lastJobsRefresh = now
   backgroundJobsStore.checkActiveJobs()
-}
-
-// Run an interrupted job again (it skips what is already indexed)
-const rerunJob = async (jobId) => {
-  try {
-    await backgroundJobsStore.rerunUploadJob(jobId)
-  } catch (err) {
-    ui.toastError(err, 'Could not run the job again')
-  }
-}
-
-// Cancel an active upload job
-const cancelJob = async (jobId) => {
-  try {
-    await backgroundJobsStore.cancelUploadJob(jobId)
-  } catch (err) {
-    ui.toastError(err, 'Could not cancel the job')
-  }
 }
 
 onMounted(async () => {

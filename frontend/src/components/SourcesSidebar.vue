@@ -613,12 +613,23 @@
           title="Select all sources"
           aria-label="Select all sources"
         />
-        <span class="side-label text-base-content/45 flex-1 min-w-0 whitespace-nowrap" id="sources-list-heading">
+        <span class="side-label text-base-content/45 flex-1 min-w-0 truncate" id="sources-list-heading">
           <template v-if="selectedDocuments.length > 0">
             <span class="text-base-content/80 tabular-nums">{{ selectedDocuments.length }} selected</span>
           </template>
           <template v-else>Sources</template>
         </span>
+        <button
+          v-if="selectedDocuments.length > 0 && collectionStore.currentCollection"
+          class="side-icon-btn side-icon-btn-sm shrink-0 text-base-content/60 hover:text-primary"
+          @click="ui.openExport(collectionStore.currentCollection, { mode: 'portable', scoped: true })"
+          :disabled="deleting"
+          title="Export selected sources"
+          aria-label="Export selected sources"
+          data-testid="sidebar-export-selected"
+        >
+          <Download :size="13" />
+        </button>
         <button
           v-if="selectedDocuments.length > 0"
           class="btn btn-ghost btn-xs px-1.5 font-normal"
@@ -742,46 +753,71 @@
         <p v-else class="text-xs text-base-content/50">No sources yet. Use Add Sources above to get started.</p>
       </div>
 
-      <!-- Folder tree (Obsidian / VS Code style) -->
-      <div v-else-if="viewMode === 'tree'">
-        <SourcesTree
-          :tree="sourceTree"
-          :collapsed="collapsedFolders"
-          :selected-ids="selectedDocuments"
-          :deleting="pendingDeletion"
-          :can-edit="collectionStore.canEditCurrent"
-          @toggle="toggleSelect"
-          @select="selectMany"
-          @select-only="(ids) => (selectedDocuments = ids)"
-          @toggle-folder="toggleFolder"
-          @collapse-others="collapseOthers"
-          @open="openOriginal"
-          @chunks="openChunks"
-          @replace="(doc) => (supersedeDoc = doc)"
-          @report="openReport"
-          @delete="confirmDelete"
-          @injection="openInjectionWarnings"
-          @policy="openPolicyFlags"
-        />
-        <p v-if="loadingMore && documents.length < docTotal" class="px-3 py-1.5 text-[11px] text-base-content/50 flex items-center gap-1.5">
-          <span class="loading loading-spinner loading-xs"></span>
-          Loading {{ documents.length.toLocaleString() }} of {{ docTotal.toLocaleString() }}…
-        </p>
-        <p v-if="treeTruncated" class="px-3 py-1.5 text-[11px] text-base-content/55" data-testid="tree-truncated">
-          Showing the first {{ documents.length.toLocaleString() }} of {{ docTotal.toLocaleString() }} sources —
-          filter to narrow it down, or switch to the detailed list.
-        </p>
-      </div>
+      <template v-else>
+        <!-- Active Find match strip: quiet link between Find hits and the Sources list -->
+        <div
+          v-if="searchHitCount > 0"
+          class="mx-2 mb-1.5 flex items-center gap-1.5 rounded-md bg-primary/10 px-2 py-1 text-[11px] text-primary"
+          role="status"
+          data-testid="sidebar-search-hits"
+        >
+          <Search :size="11" class="shrink-0" aria-hidden="true" />
+          <span class="flex-1 min-w-0 truncate tabular-nums">{{ countOf(searchHitCount, 'source') }} matched in Find</span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 font-medium text-primary"
+            title="Select the sources that matched in Find"
+            data-testid="sidebar-select-search-hits"
+            @click="selectSearchHits"
+          >Select</button>
+        </div>
 
-      <!-- Document list -->
-      <div v-else class="px-1.5 pb-2">
+        <!-- Folder tree (Obsidian / VS Code style) -->
+        <div v-if="viewMode === 'tree'">
+          <SourcesTree
+            :tree="sourceTree"
+            :collapsed="collapsedFolders"
+            :selected-ids="selectedDocuments"
+            :matched-hits="searchStore.matchedSourcesById"
+            :deleting="pendingDeletion"
+            :can-edit="collectionStore.canEditCurrent"
+            @toggle="toggleSelect"
+            @select="selectMany"
+            @select-only="(ids) => (selectedDocuments = ids)"
+            @toggle-folder="toggleFolder"
+            @collapse-others="collapseOthers"
+            @open="openOriginal"
+            @chunks="openChunks"
+            @replace="(doc) => (supersedeDoc = doc)"
+            @report="openReport"
+            @delete="confirmDelete"
+            @injection="openInjectionWarnings"
+            @policy="openPolicyFlags"
+          />
+          <p v-if="loadingMore && documents.length < docTotal" class="px-3 py-1.5 text-[11px] text-base-content/50 flex items-center gap-1.5">
+            <span class="loading loading-spinner loading-xs"></span>
+            Loading {{ documents.length.toLocaleString() }} of {{ docTotal.toLocaleString() }}…
+          </p>
+          <p v-if="treeTruncated" class="px-3 py-1.5 text-[11px] text-base-content/55" data-testid="tree-truncated">
+            Showing the first {{ documents.length.toLocaleString() }} of {{ docTotal.toLocaleString() }} sources —
+            filter to narrow it down, or switch to the detailed list.
+          </p>
+        </div>
+
+        <!-- Document list -->
+        <div v-else class="px-1.5 pb-2">
         <div
           v-for="doc in documents"
           :key="doc.document_id"
           class="group relative flex items-start gap-2 px-2 py-2 rounded-lg transition-colors hover:bg-base-content/5"
-          :class="{ 'bg-base-content/[0.07]': isSelected(doc.document_id), 'opacity-40': isBeingDeleted(doc) }"
+          :class="{
+            'bg-base-content/[0.07]': isSelected(doc.document_id),
+            'bg-primary/[0.08] border-l-2 border-primary': Boolean(searchHitFor(doc.document_id)),
+            'opacity-40': isBeingDeleted(doc),
+          }"
           :inert="isBeingDeleted(doc)"
           :data-deleting="isBeingDeleted(doc) || undefined"
+          :data-search-hit="searchHitFor(doc.document_id) ? 'true' : undefined"
         >
           <!-- Checkbox -->
           <input
@@ -806,6 +842,12 @@
           <div class="flex-1 min-w-0">
             <div class="text-xs font-semibold truncate leading-tight" :title="isLinkDoc(doc) ? doc.source_path : doc.filename">{{ isNoteDoc(doc) ? noteTitle(doc) : doc.filename }}</div>
             <div class="flex items-center gap-1 mt-0.5 flex-wrap">
+              <span
+                v-if="searchHitFor(doc.document_id)"
+                class="badge badge-xs badge-primary badge-soft tabular-nums"
+                :title="`${countOf(searchHitFor(doc.document_id).count, 'matching passage')} in Find`"
+                data-testid="list-hit-badge"
+              >{{ countOf(searchHitFor(doc.document_id).count, 'match', 'matches') }}</span>
               <span
                 v-if="fileInfo(doc).label"
                 class="font-mono text-[10px] leading-none px-1 py-0.5 rounded bg-base-content/[0.07] text-base-content/70"
@@ -967,7 +1009,8 @@
             Load more ({{ documents.length.toLocaleString() }} of {{ docTotal.toLocaleString() }})
           </button>
         </div>
-      </div>
+        </div>
+      </template>
 
       <!-- Error -->
       <div v-if="error && documents.length > 0" class="mx-3 my-2 text-xs text-error bg-error/10 rounded px-2 py-1.5">
@@ -1298,7 +1341,7 @@ import PastedTextEditor from './PastedTextEditor.vue'
 import { noteBodyHtml } from '../utils/richText'
 import { buildTree, folderPaths, sortFiles } from '../utils/sourceTree.js'
 import { replacedBadge } from '../utils/supersede'
-import { ChartColumn, FileText, Eye, Trash2, RefreshCw, X, ArrowUp, ArrowDown, FolderOpen, FileCode, FileSearch, CheckCircle, XCircle, Plus, ChevronDown, ShieldAlert, Table2, Mic, Square, BookOpen, Flag, Copy, Search, ListFilter, Link, Globe, FolderSync, GitBranch, EyeOff, Replace, ChevronsDownUp, ChevronsUpDown, Rows3, FolderTree, ClipboardPaste, Ellipsis } from 'lucide-vue-next'
+import { ChartColumn, Download, FileText, Eye, Trash2, RefreshCw, X, ArrowUp, ArrowDown, FolderOpen, FileCode, FileSearch, CheckCircle, XCircle, Plus, ChevronDown, ShieldAlert, Table2, Mic, Square, BookOpen, Flag, Copy, Search, ListFilter, Link, Globe, FolderSync, GitBranch, EyeOff, Replace, ChevronsDownUp, ChevronsUpDown, Rows3, FolderTree, ClipboardPaste, Ellipsis } from 'lucide-vue-next'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useUiStore } from '../stores/uiStore'
 import { useUserStore } from '../stores/userStore'
@@ -1307,6 +1350,7 @@ import ClassificationBadge from './ClassificationBadge.vue'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useExpertiseStore } from '../stores/expertiseStore'
 import { useSelectionStore } from '../stores/selectionStore'
+import { useSearchStore } from '../stores/searchStore'
 import { useLayoutStore } from '../stores/layoutStore'
 import { useStatsStore } from '../stores/statsStore'
 import { countOf, formatBytes, describeStorage } from '../utils/format'
@@ -1325,6 +1369,7 @@ const ui = useUiStore()
 const userStore = useUserStore()
 const backgroundJobsStore = useBackgroundJobsStore()
 const expertiseStore = useExpertiseStore()
+const searchStore = useSearchStore()
 
 // Sidebar-specific state
 const addSectionOpen = ref(true)
@@ -1481,6 +1526,14 @@ const selectedDocuments = computed({
   get: () => selectionStore.currentIds,
   set: (ids) => selectionStore.set(ids),
 })
+const searchHitCount = computed(() => searchStore.matchedSourcesById.size)
+const searchHitFor = (id) => (id ? searchStore.matchedSourcesById.get(id) || null : null)
+const selectSearchHits = () => {
+  const ids = [...searchStore.matchedSourcesById.values()]
+    .map(h => h.documentId || h.id)
+    .filter(Boolean)
+  if (ids.length) selectionStore.set(ids)
+}
 const statsStore = useStatsStore()
 const storageTone = computed(() => {
   const p = statsStore.storagePercent

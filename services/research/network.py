@@ -67,6 +67,7 @@ TOP_BROKERS = 10
 TOP_KEY_NODES = 10
 MAX_EVIDENCE_EDGES = 20
 MAX_EVIDENCE_SOURCES = 8
+MAX_NETWORK_EDGES = 1500
 CACHE_ENTRIES = 64
 
 GRAPH_KINDS = ("citation", "authors", "entities")
@@ -912,11 +913,40 @@ def analyze(G: nx.Graph, kind: str = "membership", seed: int = SEED,
     if G.graph.get("entity_filter"):
         stats["entity_filter"] = G.graph["entity_filter"]
 
+    edge_rows = []
+    if G.is_directed():
+        for u, v, data in G.edges(data=True):
+            edge_rows.append({
+                "source": u,
+                "target": v,
+                "weight": data.get("weight", 1),
+                "kind": data.get("kind") or kind,
+                "says": data.get("says") or "",
+                "reason": data.get("reason") or "",
+            })
+        edge_rows.sort(key=lambda e: (-e["weight"], str(e["source"]), str(e["target"])))
+        edge_rows = edge_rows[:MAX_NETWORK_EDGES]
+    else:
+        ranked_edges = sorted(
+            U.edges(data=True),
+            key=lambda item: (-item[2].get("weight", 1), str(item[0]), str(item[1])),
+        )[:MAX_NETWORK_EDGES]
+        for u, v, data in ranked_edges:
+            edge_sources = data.get("sources") or []
+            edge_rows.append({
+                "source": u,
+                "target": v,
+                "weight": data.get("weight", 1),
+                "kind": kind,
+                "sources": _source_refs(edge_sources[:MAX_EVIDENCE_SOURCES], source_labels),
+                "source_count": len(edge_sources),
+            })
+
     return {
         "graph": kind, "stats": stats,
         "reliability": reliability_note(n, m, largest, sources, modularity, kind),
         "definitions": {**DEFINITIONS.get(kind, DEFINITIONS["membership"]), **_SHARED_DEFINITIONS},
-        "nodes": rows, "communities": community_rows, "brokers": brokers, "key_nodes": key_nodes,
+        "nodes": rows, "edges": edge_rows, "communities": community_rows, "brokers": brokers, "key_nodes": key_nodes,
         "merges": G.graph.get("merges") or [], "ambiguous": G.graph.get("ambiguous") or [],
         "unparsed_authors": G.graph.get("unparsed") or [],
         "warnings": warnings,

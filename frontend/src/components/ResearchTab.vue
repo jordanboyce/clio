@@ -2,8 +2,8 @@
   <div class="max-w-6xl mx-auto space-y-4" data-testid="research-tab">
     <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div class="min-w-0">
-        <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>Library</h1>
-        <p class="hidden sm:block mt-1.5 text-[13px] leading-snug text-base-content/65">
+        <h1 class="clio-display text-[26px] leading-[1.15] font-medium" tabindex="-1" data-main-focus>Library</h1>
+        <p class="hidden sm:block mt-1 text-[13px] leading-snug text-base-content/65">
           What each source is, and how your sources connect<span v-if="hasPapers">: what they cite, what to read next</span>. Details come from each source's own text<span v-if="capabilities.registry_lookups && hasPapers"> or its catalogue record</span>.
         </p>
       </div>
@@ -60,13 +60,27 @@
     </div>
 
     <!-- The app-wide source selection (the Sources panel's checkboxes) scopes everything here. -->
-    <div v-if="selectionCount" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-box bg-base-200/70 px-3 py-2 text-sm" data-testid="research-scope">
+    <div v-if="selectionCount" class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-box bg-base-200/70 px-3 py-2 text-sm" data-testid="research-scope">
       <ListChecks :size="15" class="shrink-0 text-base-content/60" aria-hidden="true" />
-      <span>
+      <span class="flex-1 min-w-0">
         Working on the <strong class="tabular-nums">{{ selectionCount }}</strong> selected source{{ selectionCount === 1 ? '' : 's' }}
         <span class="text-base-content/55">— the same selection Ask and Find use.</span>
       </span>
-      <button class="btn btn-xs btn-ghost" @click="selection.clear()">Clear selection</button>
+      <div class="flex flex-wrap items-center gap-1">
+        <button type="button" class="btn btn-xs btn-primary btn-soft gap-1 font-normal" data-testid="research-ask-selected" @click="ui.openView('chat')">
+          <MessageSquare :size="12" aria-hidden="true" />Ask selected
+        </button>
+        <button
+          v-if="collectionStore.currentCollection"
+          type="button"
+          class="btn btn-xs btn-ghost border border-base-300 bg-base-100/80 gap-1 font-normal"
+          data-testid="research-export-selected"
+          @click="ui.openExport(collectionStore.currentCollection, { mode: 'portable', scoped: true })"
+        >
+          <Download :size="12" aria-hidden="true" />Export selected
+        </button>
+        <button class="btn btn-xs btn-ghost" @click="selection.clear()">Clear selection</button>
+      </div>
     </div>
 
     <div class="flex gap-4 min-h-0">
@@ -380,7 +394,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, Library, ListChecks, Network, NotebookPen, Quote } from 'lucide-vue-next'
+import { Check, Download, Library, ListChecks, MessageSquare, Network, NotebookPen, Quote } from 'lucide-vue-next'
 import ResearchPaperPanel from './ResearchPaperPanel.vue'
 import ResearchReviews from './ResearchReviews.vue'
 import ResearchWriting from './ResearchWriting.vue'
