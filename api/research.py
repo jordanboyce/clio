@@ -230,6 +230,8 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
     unreachable = any(str(n).startswith("The catalogue could not be reached")
                       for n in (paper.get("analysis_notes") or []))
     suggested = naming.suggest_filename(paper, doc.get("filename") or "") if paper and not document else None
+    title_suggested = naming.suggest_title_filename(paper, doc.get("filename") or "") if paper else None
+    details = paper.get("details") or {}
     return {
         "document_id": did,
         "form": form,
@@ -242,7 +244,9 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
         "num_pages": doc.get("num_pages"),
         "kind": paper.get("kind"),
         "isbn": paper.get("isbn"),
-        "details": paper.get("details") or {},
+        "report_number": details.get("report_number"),
+        "revision": details.get("revision"),
+        "details": details,
         "corrected_at": paper.get("corrected_at"),
         "missing": [] if document else citations.build_item(doc, paper)["missing"],
         "analyzed": bool(paper.get("analyzed_at")),
@@ -260,6 +264,9 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
         # in place of doubtful names.
         "needs_checking": doubtful,
         "suggested_filename": suggested,
+        # Title-only filename ("{title}.ext") is offered for every analyzed
+        # source with a known title — papers, reports, books and notes alike.
+        "title_filename": title_suggested,
         # A3: a descriptive name is offered by default only when the title
         # and authors it is built from are known to be right.
         "rename_ready": bool(suggested) and not ({"title", "authors"} & set(doubtful)),
@@ -352,7 +359,11 @@ def list_papers(collection_id: str = "default") -> dict:
         },
         "capabilities": _capabilities(),
         "can_write": _can_write(collection_id),
-        "naming": {"default_pattern": naming.DEFAULT_PATTERN, "fields": list(naming.PATTERN_FIELDS)},
+        "naming": {
+            "default_pattern": naming.DEFAULT_PATTERN,
+            "fields": list(naming.PATTERN_FIELDS),
+            "presets": list(naming.PRESETS),
+        },
     }
 
 
@@ -420,6 +431,16 @@ def analyze_many(body: AnalyzeRequest, response: Response, collection_id: str = 
     if not docs:
         response.status_code = status.HTTP_200_OK
         return {"job": None, "message": "Every selected source is already analyzed."}
+    # Avoid duplicating documents already queued/running in an active analyze job.
+    in_flight = jobs_service.active_document_ids(collection_id, "analyze")
+    docs = [d for d in docs if d["document_id"] not in in_flight]
+    if not docs:
+        active = [store.get_job(jid) for jid in jobs_service.active_job_ids(collection_id, "analyze")]
+        active = [j for j in active if j]
+        if active:
+            return {"job": active[0], "jobs": active, "already_running": True}
+        response.status_code = status.HTTP_200_OK
+        return {"job": None, "message": "Selected sources are already being analyzed."}
     size = jobs_service.max_documents()
     chunks = [docs[i:i + size] for i in range(0, len(docs), size)]
     started: List[dict] = []
@@ -430,8 +451,10 @@ def analyze_many(body: AnalyzeRequest, response: Response, collection_id: str = 
         try:
             started.append(jobs_service.start_job(
                 collection_id=collection_id, store=store, kind="analyze", documents=chunk,
-                work=lambda d, _job_id: library.analyze_document(collection_id, indexer, d["document_id"],
-                                                                 use_registry=body.use_registry, store=store),
+                work=lambda d, job_id: library.analyze_document(
+                    collection_id, indexer, d["document_id"], use_registry=body.use_registry, store=store,
+                    cancel_check=lambda: jobs_service.is_cancelled(job_id),
+                ),
                 finish=lambda: _match(store, indexer),
                 params=params, created_by=get_request_user(),
             ))
@@ -461,11 +484,17 @@ def rename_paper(document_id: str, body: RenameRequest, collection_id: str = "de
                                 detail="No title is known for this source yet, so there is no name to suggest. "
                                        "Analyze it first, or type a name.")
     try:
-        return naming.rename_document(collection_id, indexer, document_id, new_name, store=store)
+        out = naming.rename_document(collection_id, indexer, document_id, new_name, store=store)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Source {document_id} not found")
+    if out.get("filename") != out.get("previous_filename"):
+        try:
+            _match(store, indexer)
+        except Exception as exc:  # noqa: BLE001 - matching refresh must not fail a completed rename
+            logger.debug("Post-rename link match skipped: %s", exc)
+    return out
 
 
 @router.post("/api/research/papers/{document_id}/restore-name", tags=["research"],
@@ -478,7 +507,13 @@ def restore_name(document_id: str, collection_id: str = "default") -> dict:
     original = (store.get_paper(document_id) or {}).get("original_filename")
     if not original:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This source has not been renamed")
-    return naming.rename_document(collection_id, indexer, document_id, original, store=store)
+    out = naming.rename_document(collection_id, indexer, document_id, original, store=store)
+    if out.get("filename") != out.get("previous_filename"):
+        try:
+            _match(store, indexer)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Post-restore link match skipped: %s", exc)
+    return out
 
 
 @router.post("/api/research/rename", tags=["research"], summary="Rename many papers to their suggested names")
@@ -513,6 +548,11 @@ def rename_many(body: BatchRenameRequest, collection_id: str = "default") -> dic
             renamed.append(naming.rename_document(collection_id, indexer, doc["document_id"], name, store=store))
         except (ValueError, KeyError, OSError) as e:
             skipped.append({"document_id": doc["document_id"], "filename": doc["filename"], "reason": str(e)})
+    if not body.dry_run and renamed:
+        try:
+            _match(store, indexer)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Post-batch-rename link match skipped: %s", exc)
     return {"renamed": renamed, "skipped": skipped}
 
 
@@ -547,18 +587,28 @@ def retry_lookups(response: Response, collection_id: str = "default") -> dict:
     _require_write(collection_id)
     lookup.reset_hosts()
     store = library.research_store(indexer)
-    stale = _waiting_for_catalogue(store, _papers(indexer))
+    in_flight = jobs_service.active_document_ids(collection_id, "analyze")
+    stale = [d for d in _waiting_for_catalogue(store, _papers(indexer)) if d["document_id"] not in in_flight]
     if not stale:
         response.status_code = status.HTTP_200_OK
         return {"job": None, "message": "No source is waiting for a catalogue."}
-    started = jobs_service.start_job(
-        collection_id=collection_id, store=store, kind="analyze", documents=stale[:jobs_service.max_documents()],
-        work=lambda d, _job_id: library.analyze_document(collection_id, indexer, d["document_id"],
-                                                         use_registry=True, store=store),
-        finish=lambda: _match(store, indexer),
-        params={"use_registry": True, "retry": True}, created_by=get_request_user(),
-    )
-    return {"job": started}
+    size = jobs_service.max_documents()
+    chunks = [stale[i:i + size] for i in range(0, len(stale), size)]
+    started: List[dict] = []
+    for n, chunk in enumerate(chunks, start=1):
+        params = {"use_registry": True, "retry": True}
+        if len(chunks) > 1:
+            params.update(part=n, parts=len(chunks))
+        started.append(jobs_service.start_job(
+            collection_id=collection_id, store=store, kind="analyze", documents=chunk,
+            work=lambda d, job_id: library.analyze_document(
+                collection_id, indexer, d["document_id"], use_registry=True, store=store,
+                cancel_check=lambda: jobs_service.is_cancelled(job_id),
+            ),
+            finish=lambda: _match(store, indexer),
+            params=params, created_by=get_request_user(),
+        ))
+    return {"job": started[0], "jobs": started}
 
 
 @router.post("/api/research/papers/{document_id}/find-copies", tags=["research"],

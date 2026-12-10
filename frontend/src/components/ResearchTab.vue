@@ -46,6 +46,42 @@
       </li>
     </ul>
 
+    <!-- Recent failed or partial analysis jobs: actionable even after the toast fades -->
+    <div
+      v-if="problemAnalyzeJobs.length"
+      class="notice notice-warning space-y-1.5 text-sm"
+      role="status"
+      data-testid="analysis-errors-banner"
+    >
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span class="flex-1 min-w-0">
+          {{ problemSummary }}
+        </span>
+        <button
+          v-if="canWrite && failedAnalyzeDocIds.length"
+          type="button"
+          class="btn btn-xs btn-outline"
+          :disabled="analyzing"
+          data-testid="retry-failed-analysis"
+          @click="retryFailedAnalysis"
+        >Retry failed ({{ failedAnalyzeDocIds.length }})</button>
+        <button
+          type="button"
+          class="btn btn-xs btn-ghost"
+          data-testid="dismiss-analysis-errors"
+          @click="dismissProblemJobs"
+        >Dismiss</button>
+      </div>
+      <details v-if="problemErrorEntries.length" class="text-xs text-base-content/75">
+        <summary class="cursor-pointer">Details ({{ problemErrorEntries.length }})</summary>
+        <ul class="mt-1 space-y-0.5 max-h-36 overflow-y-auto pl-2">
+          <li v-for="(err, idx) in problemErrorEntries.slice(0, 30)" :key="idx">
+            <span class="font-medium">{{ err.filename || 'Analysis job' }}</span>: {{ err.error }}
+          </li>
+        </ul>
+      </details>
+    </div>
+
     <!-- A6: said once, here, rather than only in each source's provenance. -->
     <div
       v-if="stats.catalogue_unreachable && capabilities.registry_lookups"
@@ -158,7 +194,11 @@
             </p>
 
             <div class="flex flex-wrap items-center gap-2 text-xs">
-              <input v-model="filter" class="input input-bordered input-xs w-48" :placeholder="hasPapers ? 'Filter by title, author, year' : 'Filter by title or detail'" aria-label="Filter sources" />
+              <input v-model="filter" class="input input-bordered input-xs w-52" :placeholder="hasPapers ? 'Filter by title, author, report #, year' : 'Filter by title, report # or detail'" aria-label="Filter sources" />
+              <select v-if="kindOptions.length > 1" v-model="kindFilter" class="select select-bordered select-xs" aria-label="Filter by source type" data-testid="kind-filter">
+                <option value="">All types</option>
+                <option v-for="opt in kindOptions" :key="opt.id" :value="opt.id">{{ opt.label }} ({{ opt.count }})</option>
+              </select>
               <select v-if="propertyOptions.length" v-model="propertyFilter" class="select select-bordered select-xs max-w-[14rem]" aria-label="Show only sources with this detail" data-testid="property-filter">
                 <option value="">Any detail</option>
                 <optgroup v-for="group in propertyOptions" :key="group.key" :label="group.label">
@@ -179,28 +219,41 @@
                 <input v-model="checkOnly" type="checkbox" class="checkbox checkbox-xs" />Needs checking
                 <span class="tabular-nums text-base-content/55">({{ checkCount }})</span>
               </label>
+              <label v-if="unanalyzedOnly || (unanalyzed.length && unanalyzed.length < scoped.length)" class="flex items-center gap-1 cursor-pointer" data-testid="unanalyzed-filter">
+                <input v-model="unanalyzedOnly" type="checkbox" class="checkbox checkbox-xs" />Unread
+                <span class="tabular-nums text-base-content/55">({{ unanalyzed.length }})</span>
+              </label>
               <span class="text-base-content/50 tabular-nums">{{ shown.length }} of {{ papers.length }}</span>
               <button class="btn btn-xs btn-ghost" :disabled="!shown.length" @click="selectShown">
                 {{ allShownSelected ? 'Unselect shown' : 'Select shown' }}
               </button>
               <span class="flex-1" />
+              <div v-if="shown.length" class="dropdown dropdown-end">
+                <button tabindex="0" type="button" class="btn btn-xs btn-ghost gap-1" data-testid="library-export-menu" title="Export visible sources">
+                  <Download :size="12" aria-hidden="true" />Export
+                </button>
+                <ul tabindex="0" class="dropdown-content menu menu-xs z-[60] mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
+                  <li><button type="button" data-testid="export-library-csv" @click="exportLibraryCsv">Reading list (CSV)</button></li>
+                  <li v-if="hasPapers"><button type="button" data-testid="export-library-bibtex" @click="exportLibraryCitations('bibtex')">Bibliography (BibTeX)</button></li>
+                  <li v-if="hasPapers"><button type="button" data-testid="export-library-ris" @click="exportLibraryCitations('ris')">Bibliography (RIS)</button></li>
+                </ul>
+              </div>
               <template v-if="canWrite">
                 <button
                   v-if="!unanalyzed.length && scoped.length"
                   class="btn btn-xs btn-ghost"
                   :disabled="analyzing"
-                  title="Read titles, authors, abstracts and references again (after an update, or a wrong result)"
+                  title="Read titles, authors, report numbers, abstracts and references again (after an update, or a wrong result)"
                   @click="analyzeAgain"
                 ><span v-if="analyzing" class="loading loading-spinner loading-xs" />Read {{ selectionCount ? 'selected' : 'all' }} again</button>
-                <template v-if="hasPapers">
-                  <button
-                    v-if="renameCandidates.length || !unanalyzed.length"
-                    class="btn btn-xs btn-ghost"
-                    :disabled="!renameCandidates.length"
-                    @click="openRenamePreview"
-                  >Rename to descriptive names ({{ renameCandidates.length }})</button>
-                  <span v-else class="text-base-content/55" data-testid="rename-needs-analysis">Rename to descriptive names: analyze first</span>
-                </template>
+                <button
+                  v-if="renameCandidates.length || !unanalyzed.length"
+                  class="btn btn-xs btn-ghost"
+                  :disabled="!renameCandidates.length"
+                  data-testid="rename-sources-button"
+                  @click="openRenamePreview"
+                >{{ hasPapers ? 'Rename to descriptive names' : 'Rename from titles' }} ({{ renameCandidates.length }})</button>
+                <span v-else class="text-base-content/55" data-testid="rename-needs-analysis">Rename to descriptive names: analyze first</span>
               </template>
             </div>
 
@@ -222,6 +275,9 @@
                   <span class="block text-sm font-medium leading-snug">
                     {{ displayTitle(p) }}
                     <span v-if="p.kind === 'book'" class="badge badge-ghost badge-xs align-middle ml-1">book</span>
+                    <span v-else-if="p.kind === 'report'" class="badge badge-ghost badge-xs align-middle ml-1">report</span>
+                    <span v-if="p.report_number" class="badge badge-ghost badge-xs font-mono align-middle ml-1" data-testid="row-report-number">{{ p.report_number }}</span>
+                    <span v-if="p.revision" class="badge badge-outline badge-xs font-mono align-middle ml-1">{{ p.revision }}</span>
                     <span
                       v-if="needsChecking(p)"
                       class="badge badge-warning badge-outline badge-xs align-middle ml-1"
@@ -345,9 +401,20 @@
       <div class="modal-box max-w-3xl space-y-3">
         <h3 id="research-rename-title" class="font-semibold">Rename to descriptive names</h3>
         <p class="text-sm text-base-content/70">
-          Names are built from each source's title, authors and year as found in it (or in its catalogue record).
-          Sources without a known title are left alone. Each keeps its original name, so this can be undone one at a time.
+          Names are built from each source's title, report number, authors and year as read from it (or its catalogue record).
+          Sources without a known title are left alone. Each keeps its original name, so renames can be undone.
         </p>
+        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Naming presets" data-testid="rename-presets">
+          <button
+            v-for="preset in namingPresets"
+            :key="preset.id"
+            type="button"
+            class="btn btn-xs font-normal"
+            :class="pattern === preset.pattern ? 'btn-primary' : 'btn-ghost border border-base-300'"
+            :data-testid="`rename-preset-${preset.id}`"
+            @click="applyNamingPreset(preset.pattern)"
+          >{{ preset.label }}</button>
+        </div>
         <label class="form-control">
           <span class="label-text text-xs mb-1">Pattern — {{ namingFields }}</span>
           <input v-model="pattern" class="input input-bordered input-sm font-mono" />
@@ -364,7 +431,15 @@
             </li>
           </ul>
           <section v-if="renameDoubtful.length" data-testid="rename-check-first">
-            <h4 class="text-xs font-semibold">Check these first</h4>
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="text-xs font-semibold">Check these first</h4>
+              <button
+                type="button"
+                class="btn btn-xs btn-ghost"
+                data-testid="rename-toggle-doubtful"
+                @click="toggleAllDoubtful"
+              >{{ allDoubtfulChecked ? 'Uncheck these' : 'Check all' }}</button>
+            </div>
             <p class="text-xs text-base-content/60 mb-1">
               The title or authors these names are built from need checking. Open a source to correct its details, or tick it to rename anyway.
             </p>
@@ -379,12 +454,27 @@
               </li>
             </ul>
           </section>
+          <p v-if="!renamePreview.length && !renameError" class="text-xs text-base-content/60 py-2">
+            Every source with a known title already matches this pattern.
+          </p>
         </div>
-        <div class="modal-action">
-          <button class="btn btn-sm btn-ghost" @click="renameModal.close()">Cancel</button>
-          <button class="btn btn-sm btn-primary" :disabled="!renameChecked.length || renaming" @click="renameSelected">
-            <span v-if="renaming" class="loading loading-spinner loading-xs" />Rename {{ renameChecked.length }}
-          </button>
+        <div class="modal-action flex-wrap justify-between gap-2">
+          <div>
+            <button
+              v-if="restorableSources.length"
+              type="button"
+              class="btn btn-sm btn-ghost"
+              :disabled="renaming"
+              data-testid="rename-restore-all"
+              @click="restoreAllRenamed"
+            >Restore {{ restorableSources.length }} original name{{ restorableSources.length === 1 ? '' : 's' }}</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn btn-sm btn-ghost" @click="renameModal.close()">Cancel</button>
+            <button class="btn btn-sm btn-primary" :disabled="!renameChecked.length || renaming" @click="renameSelected">
+              <span v-if="renaming" class="loading loading-spinner loading-xs" />Rename {{ renameChecked.length }}
+            </button>
+          </div>
         </div>
       </div>
       <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>
@@ -407,12 +497,20 @@ const ResearchMap = lazyView(() => import('./ResearchMap.vue'), { name: 'Library
 import { researchApi, VERDICTS, authorsLine, checkReasons, displayTitle, doubtful, isDocument, propertiesLine, propertyLabel, visibleProperties } from '../utils/researchApi.js'
 import { createJobPoller, finishNotice, isActive } from '../utils/researchJobs.js'
 import { useModal } from '../composables/useModal'
-import { missingLabel } from '../utils/citations.js'
+import { downloadText, missingLabel, useCitationStyle } from '../utils/citations.js'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useProviderStore } from '../stores/providerStore'
 import { useUiStore } from '../stores/uiStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useSelectionStore } from '../stores/selectionStore'
+
+const DEFAULT_PRESETS = [
+  { id: 'title', label: 'Document title', pattern: '{title}' },
+  { id: 'standard', label: 'Year · Authors · Title', pattern: '{year} - {authors} - {title}' },
+  { id: 'report', label: 'Report # · Title', pattern: '{report_number} - {title}' },
+  { id: 'report_year', label: 'Year · Report # · Title', pattern: '{year} - {report_number} - {title}' },
+  { id: 'org_year', label: 'Org · Year · Title', pattern: '{organization} - {year} - {title}' },
+]
 
 // The tab itself is the Library: what each source is and how the sources
 // connect. Reviews and Cite & check are for papers; a collection of notes or
@@ -430,6 +528,7 @@ const providerStore = useProviderStore()
 const ui = useUiStore()
 const jobsStore = useBackgroundJobsStore()
 const selection = useSelectionStore()
+const citationStyle = useCitationStyle()
 
 const collectionId = computed(() => collectionStore.currentCollectionId)
 const providerId = computed(() => providerStore.activeProviderId || null)
@@ -446,20 +545,22 @@ const papers = ref([])
 const stats = ref({})
 const capabilities = ref({})
 const canWrite = ref(false)
-const naming = ref({ default_pattern: '{year} - {authors} - {title}', fields: [] })
+const naming = ref({ default_pattern: '{year} - {authors} - {title}', fields: [], presets: DEFAULT_PRESETS })
 const loaded = ref(false)
 const refreshKey = ref(0)
 const openId = ref(null)
 const selectedOnly = ref(false)
 const filter = ref('')
+const kindFilter = ref('')
+const unanalyzedOnly = ref(false)
 const sort = ref('recent')
 const question = ref('')
 const pastQuestions = ref([])
 const verdicts = ref({})
 // The question the verdicts above answer: they lag a typed question by a request.
 const verdictsFor = ref('')
-const analyzing = ref(false)
-const screening = ref(false)
+const analyzingPending = ref(false)
+const screeningPending = ref(false)
 const renameOpen = ref(false)
 // A real modal (focus trap, inert page, Escape); closing by any route lands in onClose.
 const renameModal = useModal({ onClose: () => { renameOpen.value = false } })
@@ -471,6 +572,7 @@ const checkOnly = ref(false)
 // The server's job list for this collection, kept by every poll: the job
 // strip reads it, so it shows the same thing however a job was started.
 const jobs = ref([])
+const dismissedJobIds = ref(new Set())
 const activeJobs = computed(() => jobs.value.filter(isActive))
 const stopping = ref(new Set())
 // Analyze and Screen each follow their own jobs: one starting never stops
@@ -488,6 +590,59 @@ const RESOLVE_WORDS = { noun: 'The search for open copies', past: 'looked up', f
 const KIND = { analyze: 'analyze', assess: 'screen', screen: 'screen', brief: 'review', review: 'review', resolve: 'resolve' }
 const retrying = ref(false)
 const watched = new Set()
+
+const analyzing = computed(() => analyzingPending.value || activeJobs.value.some(j => KIND[j.kind] === 'analyze'))
+const screening = computed(() => screeningPending.value || activeJobs.value.some(j => KIND[j.kind] === 'screen'))
+
+// Recent failed or partial analysis jobs stay actionable right in the Sources view.
+const problemAnalyzeJobs = computed(() => jobs.value.filter(j =>
+  KIND[j.kind] === 'analyze'
+  && !isActive(j)
+  && (j.status === 'failed' || j.status === 'done_with_errors')
+  && !dismissedJobIds.value.has(j.job_id),
+))
+const problemErrorEntries = computed(() => {
+  const out = []
+  for (const j of problemAnalyzeJobs.value) {
+    if (j.errors?.length) {
+      for (const e of j.errors) out.push(e)
+    } else if (j.current) {
+      out.push({ document_id: null, filename: null, error: j.current })
+    }
+  }
+  return out
+})
+const failedAnalyzeDocIds = computed(() => {
+  const present = new Set(papers.value.map(p => p.document_id))
+  const ids = new Set()
+  for (const e of problemErrorEntries.value) {
+    if (e.document_id && present.has(e.document_id)) ids.add(e.document_id)
+  }
+  return [...ids]
+})
+const problemSummary = computed(() => {
+  const n = failedAnalyzeDocIds.value.length
+  if (n) return `Analysis had trouble reading ${n} source${n === 1 ? '' : 's'}.`
+  const stopped = problemAnalyzeJobs.value.find(j => j.current)
+  if (stopped) return `Analysis stopped early: ${stopped.current}`
+  return 'A recent analysis job finished with errors.'
+})
+
+async function retryFailedAnalysis() {
+  const ids = failedAnalyzeDocIds.value
+  if (!ids.length) return
+  await dismissProblemJobs()
+  await analyzeNew({ onlyNew: false, documentIds: ids })
+}
+
+async function dismissProblemJobs() {
+  const toDismiss = problemAnalyzeJobs.value.map(j => j.job_id)
+  dismissedJobIds.value = new Set([...dismissedJobIds.value, ...toDismiss])
+  if (!canWrite.value) return
+  const cid = collectionId.value
+  await Promise.allSettled(toDismiss.map(id => researchApi.removeJob(cid, id)))
+  jobs.value = jobs.value.filter(j => !toDismiss.includes(j.job_id))
+}
 
 function jobLabel(job) {
   const kind = KIND[job.kind]
@@ -507,20 +662,21 @@ function follow(ids, kind) {
   const fresh = ids.filter(id => !watched.has(id))
   if (!fresh.length) return
   fresh.forEach(id => watched.add(id))
-  if (kind === 'analyze') analyzing.value = true
-  if (kind === 'screen') screening.value = true
+  let lastProgress = ''
   poller.watch(fresh, {
     context: collectionId.value,
     onProgress: (list) => {
-      if (!list.some(j => j.done)) return
+      const key = list.map(j => `${j.job_id}:${j.done || 0}:${j.failed || 0}`).join('|')
+      if (!list.some(j => (j.done || 0) + (j.failed || 0) > 0) || key === lastProgress) return
+      lastProgress = key
       if (kind === 'screen') loadVerdicts()
       else loadPapers()
     },
     onFinished: (list, extra) => {
       fresh.forEach(id => { watched.delete(id); stopping.value.delete(id) })
       stopping.value = new Set(stopping.value)
-      if (kind === 'analyze') { analyzing.value = false; loadPapers(); refreshKey.value++ }
-      if (kind === 'screen') { screening.value = false; loadVerdicts() }
+      if (kind === 'analyze') { analyzingPending.value = false; loadPapers(); refreshKey.value++ }
+      if (kind === 'screen') { screeningPending.value = false; loadVerdicts() }
       if (kind === 'review' || kind === 'resolve') { loadPapers(); refreshKey.value++ }
       reportFinish(list, { analyze: ANALYZE_WORDS, screen: SCREEN_WORDS, review: REVIEW_WORDS, resolve: RESOLVE_WORDS }[kind], extra)
     },
@@ -546,9 +702,10 @@ async function retryCatalogues() {
   retrying.value = true
   try {
     const out = await researchApi.retryLookups(collectionId.value)
-    if (out.job) {
-      jobs.value = [...jobs.value.filter(j => j.job_id !== out.job.job_id), out.job]
-      follow([out.job.job_id], 'analyze')
+    const started = out.jobs?.length ? out.jobs : (out.job ? [out.job] : [])
+    if (started.length) {
+      jobs.value = [...jobs.value.filter(j => !started.some(s => s.job_id === j.job_id)), ...started]
+      follow(started.map(j => j.job_id), 'analyze')
     } else {
       loadPapers()
     }
@@ -570,20 +727,25 @@ async function stopJob(job) {
   }
 }
 
+let papersSeq = 0
 async function loadPapers() {
-  if (!collectionId.value) return
+  const cid = collectionId.value
+  if (!cid) return
+  const mine = ++papersSeq
   try {
-    const data = await researchApi.papers(collectionId.value)
+    const data = await researchApi.papers(cid)
+    if (mine !== papersSeq || cid !== collectionId.value) return
     papers.value = data.papers || []
     stats.value = data.stats || {}
     capabilities.value = data.capabilities || {}
     canWrite.value = Boolean(data.can_write)
-    naming.value = data.naming || naming.value
+    naming.value = { ...naming.value, ...(data.naming || {}) }
     if (!pattern.value) pattern.value = naming.value.default_pattern
   } catch (err) {
+    if (mine !== papersSeq || cid !== collectionId.value) return
     ui.toastError(err, 'Could not load sources')
   } finally {
-    loaded.value = true
+    if (mine === papersSeq) loaded.value = true
   }
 }
 
@@ -592,11 +754,12 @@ async function loadPapers() {
 // verdicts under this one.
 let verdictsSeq = 0
 async function loadVerdicts() {
+  const cid = collectionId.value
   const q = question.value.trim()
   const mine = ++verdictsSeq
   try {
-    const data = await researchApi.readingList(collectionId.value, q || null)
-    if (mine !== verdictsSeq) return
+    const data = await researchApi.readingList(cid, q || null)
+    if (mine !== verdictsSeq || cid !== collectionId.value) return
     pastQuestions.value = data.questions || []
     verdicts.value = q ? Object.fromEntries((data.items || []).map(i => [i.document_id, i])) : {}
     verdictsFor.value = q
@@ -612,8 +775,11 @@ watch(collectionId, () => {
   poller.stopAll()
   watched.clear()
   jobs.value = []
-  analyzing.value = false
-  screening.value = false
+  dismissedJobIds.value = new Set()
+  analyzingPending.value = false
+  screeningPending.value = false
+  kindFilter.value = ''
+  unanalyzedOnly.value = false
   loadPapers()
   loadVerdicts()
   attachRunningJobs()
@@ -652,6 +818,7 @@ const scopeIds = computed(() => scoped.value.map(p => p.document_id))
 watch(selectionCount, (n) => { if (!n) selectedOnly.value = false })
 
 const unanalyzed = computed(() => scoped.value.filter(p => !p.analyzed))
+watch(() => unanalyzed.value.length, (n) => { if (!n) unanalyzedOnly.value = false })
 // Papers and books are cited and screened; with none here the Library shows
 // what notes and pages need instead. Until the list loads, assume papers, so
 // the views do not appear and vanish.
@@ -665,6 +832,25 @@ function detailLine(p) {
   const keys = visibleProperties(p.properties).map(([k]) => k).filter(k => !relationKeys.value.has(k))
   return propertiesLine(p, keys)
 }
+
+function sourceCategory(p) {
+  if (isDocument(p)) return 'document'
+  if (p.kind === 'report') return 'report'
+  if (p.kind === 'book') return 'book'
+  return 'article'
+}
+const KIND_LABELS = { article: 'Articles', report: 'Reports', book: 'Books', document: 'Documents' }
+const kindOptions = computed(() => {
+  const counts = new Map()
+  for (const p of papers.value) {
+    const cat = sourceCategory(p)
+    counts.set(cat, (counts.get(cat) || 0) + 1)
+  }
+  return ['report', 'article', 'book', 'document']
+    .filter(id => counts.has(id))
+    .map(id => ({ id, label: KIND_LABELS[id], count: counts.get(id) }))
+})
+
 // "Department: Platform (3)", for every detail two or more sources share.
 const propertyFilter = ref('')
 const missingOnly = ref(false)
@@ -703,13 +889,17 @@ const hasVerdicts = computed(() => Object.keys(verdicts.value).length > 0)
 const shown = computed(() => {
   const f = filter.value.trim().toLowerCase()
   let list = selectedOnly.value ? selectedPapers.value : papers.value
+  if (kindFilter.value) list = list.filter(p => sourceCategory(p) === kindFilter.value)
   if (checkOnly.value) list = list.filter(needsChecking)
+  if (unanalyzedOnly.value) list = list.filter(p => !p.analyzed)
   if (missingOnly.value) list = list.filter(p => p.missing_files)
   if (propertyFilter.value) list = list.filter(p => hasProperty(p, propertyFilter.value))
   if (f) {
-    list = list.filter(p => [p.title, p.filename, (p.authors || []).join(' '), p.year, p.venue,
-      ...visibleProperties(p.properties).flatMap(([, v]) => (Array.isArray(v) ? v : [v]))]
-      .some(v => String(v || '').toLowerCase().includes(f)))
+    list = list.filter(p => [
+      p.title, p.filename, (p.authors || []).join(' '), p.year, p.venue,
+      p.report_number, p.revision, p.details?.organization, p.doi, p.arxiv_id, p.isbn,
+      ...visibleProperties(p.properties).flatMap(([, v]) => (Array.isArray(v) ? v : [v])),
+    ].some(v => String(v || '').toLowerCase().includes(f)))
   }
   const rank = { relevant: 0, partial: 1, not_established: 2, not_relevant: 4 }
   const by = {
@@ -769,8 +959,8 @@ function onChanged() {
 }
 
 // Any finish that is not clean (failures, a budget stop, a cancel) says so.
-function reportFinish(jobs, words, extra) {
-  const notice = finishNotice(jobs, words, extra)
+function reportFinish(jobsList, words, extra) {
+  const notice = finishNotice(jobsList, words, extra)
   if (notice) ui.notify(notice.message, notice.type, { duration: notice.type === 'error' ? 8000 : 6000 })
 }
 
@@ -778,26 +968,28 @@ function analyzeAgain() {
   return analyzeNew({ onlyNew: false })
 }
 
-async function analyzeNew({ onlyNew = true } = {}) {
-  analyzing.value = true
+async function analyzeNew({ onlyNew = true, documentIds = null } = {}) {
+  analyzingPending.value = true
   try {
     const out = await researchApi.analyzeMany(collectionId.value, {
-      only_new: onlyNew, document_ids: selectionCount.value ? scopeIds.value : null,
+      only_new: onlyNew,
+      document_ids: documentIds || (selectionCount.value ? scopeIds.value : null),
     })
-    if (!out.job) { analyzing.value = false; return loadPapers() }
+    if (!out.job) { analyzingPending.value = false; return loadPapers() }
     // A big selection comes back as several jobs (one after another).
     const started = out.jobs?.length ? out.jobs : [out.job]
     jobs.value = [...jobs.value.filter(j => !started.some(s => s.job_id === j.job_id)), ...started]
     follow(started.map(j => j.job_id), 'analyze')
+    analyzingPending.value = false
   } catch (err) {
-    analyzing.value = false
+    analyzingPending.value = false
     ui.toastError(err, 'Analysis failed to start')
   }
 }
 
 async function screen() {
   if (!canScreen.value) return
-  screening.value = true
+  screeningPending.value = true
   try {
     const out = await researchApi.startJob(collectionId.value, {
       kind: 'screen', question: question.value.trim(), document_ids: screenTargets.value,
@@ -805,37 +997,104 @@ async function screen() {
     sort.value = 'verdict'
     jobs.value = [...jobs.value.filter(j => j.job_id !== out.job.job_id), out.job]
     follow([out.job.job_id], 'screen')
+    screeningPending.value = false
   } catch (err) {
-    screening.value = false
+    screeningPending.value = false
     ui.toastError(err, 'Screening failed to start')
   }
 }
 
+// ── export reading list / bibliography ──
+function csvCell(value) {
+  let s = String(value ?? '').replace(/\r?\n/g, ' ')
+  // Guard against spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+  return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function exportLibraryCsv() {
+  const headers = ['Title', 'Filename', 'Type', 'Report Number', 'Revision', 'Organization', 'Authors', 'Year', 'Venue', 'DOI', 'Verdict', 'Cited By', 'References']
+  const rows = shown.value.map(p => [
+    p.title || '',
+    p.filename || '',
+    p.kind || p.form || '',
+    p.report_number || '',
+    p.revision || '',
+    p.details?.organization || '',
+    (p.authors || []).join('; '),
+    p.year || '',
+    p.venue || '',
+    p.doi || '',
+    VERDICTS[verdicts.value[p.document_id]?.verdict]?.label || '',
+    p.cited_by || 0,
+    p.references || 0,
+  ].map(csvCell).join(','))
+  const name = (collectionStore.currentCollection?.name || collectionId.value || 'library').replace(/[^A-Za-z0-9._-]+/g, '-')
+  downloadText([headers.join(','), ...rows].join('\n'), `${name}-reading-list.csv`, 'text/csv;charset=utf-8')
+}
+
+async function exportLibraryCitations(format) {
+  const ids = shown.value.map(p => p.document_id)
+  if (!ids.length) return
+  try {
+    const out = await researchApi.citations(collectionId.value, {
+      document_ids: ids, style: citationStyle.value, export: format,
+    })
+    if (out.export?.content) {
+      downloadText(out.export.content, out.export.filename, out.export.media_type)
+    }
+  } catch (err) {
+    ui.toastError(err, 'Export failed')
+  }
+}
+
 // ── rename ──
-const renameCandidates = computed(() => {
-  return scoped.value.filter(p => p.suggested_filename && p.suggested_filename !== p.filename)
-})
+// Any scoped source with a known title can be renamed (papers, reports, books and notes alike).
+const renameEligible = computed(() => scoped.value.filter(p =>
+  Boolean((p.title || '').trim()) || Boolean(p.suggested_filename) || Boolean(p.title_filename),
+))
+const renameCandidates = computed(() => scoped.value.filter(p =>
+  (p.suggested_filename && p.suggested_filename !== p.filename)
+  || (p.title_filename && p.title_filename !== p.filename),
+))
+const restorableSources = computed(() => scoped.value.filter(p => p.original_filename && p.original_filename !== p.filename))
 const namingFields = computed(() => (naming.value.fields || []).map(f => `{${f}}`).join(' '))
+const namingPresets = computed(() => naming.value.presets?.length ? naming.value.presets : DEFAULT_PRESETS)
 const renamePreview = ref([])
 const renameError = ref('')
+
+function isReadyForPattern(paper, pat) {
+  if (!paper) return false
+  if (doubtful(paper, 'title')) return false
+  if (isDocument(paper)) return true
+  const usesAuthors = /\{(?:authors|first_author)\}/.test(pat || '')
+  if (usesAuthors) return Boolean(paper.rename_ready)
+  // Title / report-number / org patterns don't depend on author-line certainty.
+  return paper.rename_ready !== false || !doubtful(paper, 'title')
+}
 
 // The server builds the names (one implementation of the rules); the
 // dialog asks it for a dry run whenever the pattern changes.
 let previewSeq = 0
 async function refreshPreview({ checkAll = false } = {}) {
-  const ids = renameCandidates.value.map(p => p.document_id)
+  const candidates = renameEligible.value
+  const ids = candidates.map(p => p.document_id)
   if (!ids.length) { renamePreview.value = []; return }
   const mine = ++previewSeq
+  const activePattern = pattern.value
   try {
-    const out = await researchApi.renameMany(collectionId.value, ids, pattern.value, true)
+    const out = await researchApi.renameMany(collectionId.value, ids, activePattern, true)
     if (mine !== previewSeq) return
     renameError.value = ''
-    const ready = new Set(renameCandidates.value.filter(p => p.rename_ready).map(p => p.document_id))
-    renamePreview.value = out.renamed.map(r => ({
-      document_id: r.document_id, filename: r.previous_filename, newName: r.filename, ready: ready.has(r.document_id),
+    const byId = new Map(candidates.map(p => [p.document_id, p]))
+    renamePreview.value = (out.renamed || []).map(r => ({
+      document_id: r.document_id,
+      filename: r.previous_filename,
+      newName: r.filename,
+      ready: isReadyForPattern(byId.get(r.document_id), activePattern),
     }))
     const valid = new Set(renamePreview.value.map(p => p.document_id))
-    // A3: only names built from a title and authors known to be right are
+    // A3: only names built from fields known to be right are
     // ticked to begin with; the rest wait under "Check these first".
     renameChecked.value = checkAll
       ? renamePreview.value.filter(p => p.ready).map(p => p.document_id)
@@ -852,8 +1111,20 @@ watch(pattern, () => {
   previewTimer = setTimeout(() => refreshPreview({ checkAll: true }), 300)
 })
 
+function applyNamingPreset(newPattern) {
+  pattern.value = newPattern
+  if (renameOpen.value) {
+    clearTimeout(previewTimer)
+    refreshPreview({ checkAll: true })
+  }
+}
+
 async function openRenamePreview() {
-  pattern.value = pattern.value || naming.value.default_pattern
+  if (!hasPapers.value) {
+    pattern.value = '{title}'
+  } else {
+    pattern.value = pattern.value || naming.value.default_pattern
+  }
   renameOpen.value = true
   renameModal.open()
   await refreshPreview({ checkAll: true })
@@ -861,6 +1132,19 @@ async function openRenamePreview() {
 
 const renameReady = computed(() => renamePreview.value.filter(p => p.ready))
 const renameDoubtful = computed(() => renamePreview.value.filter(p => !p.ready))
+const allDoubtfulChecked = computed(() =>
+  renameDoubtful.value.length > 0 && renameDoubtful.value.every(p => renameChecked.value.includes(p.document_id)),
+)
+
+function toggleAllDoubtful() {
+  const doubtfulIds = renameDoubtful.value.map(p => p.document_id)
+  if (allDoubtfulChecked.value) {
+    const drop = new Set(doubtfulIds)
+    renameChecked.value = renameChecked.value.filter(id => !drop.has(id))
+  } else {
+    renameChecked.value = [...new Set([...renameChecked.value, ...doubtfulIds])]
+  }
+}
 
 function openFromRename(id) {
   renameModal.close()
@@ -876,6 +1160,18 @@ async function undoRename(ids) {
     failed ? 'warning' : 'success')
   ui.sourcesChanged()
   onChanged()
+}
+
+async function restoreAllRenamed() {
+  const ids = restorableSources.value.map(p => p.document_id)
+  if (!ids.length) return
+  renaming.value = true
+  try {
+    await undoRename(ids)
+    renameModal.close()
+  } finally {
+    renaming.value = false
+  }
 }
 
 async function renameSelected() {

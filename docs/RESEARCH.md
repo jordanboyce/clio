@@ -22,11 +22,11 @@ For papers and books it was built around requests from lab researchers:
 | Request | What the Library does |
 |---|---|
 | "Is this worth my time? Does it actually contain what I need?" | **Screening**: screen one source, or **Screen** the library, against a question. Each source gets a verdict (*worth reading*, *partly relevant*, *not about this*, *can't tell from the text*) backed by quotes from it, plus the passages where it discusses the question. |
-| "Rename downloads to something descriptive" | **Rename to descriptive names** builds `2021 - Okafor et al - Root Hydraulics Predict Drought Survival.pdf` from the source's own title, authors and year. Preview first, choose a pattern, undo per source. |
+| "Rename downloads to something descriptive (or their document title)" | **Rename to descriptive names** (and **Rename from titles** for notes/documents) builds filenames from the source's actual document title, report number, organization, authors and year — with one-click presets (`{title}`, `{report_number} - {title}`, `{year} - {authors} - {title}`). Preview first, undo per source or all at once. |
 | "Download everything it cites and links to" | A source's **References** lists every entry of its reference lists (a book's per-chapter lists and bibliography included) and every link in its text. **Download…** fetches open copies (arXiv, open-access PDFs) into the collection; references you already have are marked *In your library*. |
-| "A visual map of my library and its abstracts" | **Citation map** lays out who cites whom, plus the works several of your sources cite that you don't have yet. Click a card to read its abstract. |
+| "A visual map of my library and its abstracts" | **Citation map** lays out who cites whom (including technical reports citing each other by report number), plus the works several of your sources cite that you don't have yet. Click a card to read its abstract. |
 | "Prepare a review while I sleep" | **Reviews** schedules brief or thorough reviews for many sources ("start at 01:00"), runs them on the server, and leaves an unread queue to skim in the morning. |
-| "Cite it properly, and catch what the AI got wrong" | **Cite & check** formats citations in APA, Chicago, MLA, IEEE or Harvard from each source's own record, with the printed page number, and exports BibTeX, RIS or CSL-JSON. **Check a draft** finds every quotation in its source, word for word, and flags altered quotes, wrong pages, citations to nothing, and unused references. |
+| "Cite it properly, and catch what the AI got wrong" | **Cite & check** formats citations in APA, Chicago, MLA, IEEE or Harvard from each source's own record, with the printed page number, and exports BibTeX, RIS or CSL-JSON (plus CSV reading-list export from Sources). **Check a draft** finds every quotation in its source, word for word, and flags altered quotes, wrong pages, citations to nothing, and unused references. |
 
 ## Your selection is the scope
 
@@ -37,10 +37,16 @@ the citation map. A bar at the top says how many are selected, with *Clear
 selection* to go back to the whole collection. Spreadsheets and code files in
 a selection are ignored here.
 
-## Papers and books
+## Papers, technical reports and books
 
-Each source is read as an **article** or a **book** (one that prints an ISBN
-or runs to 80 pages or more). For a book:
+Each source is read as an **article**, a **report** (one printing a technical
+report identifier such as `NUREG/CR-…`, `INL/EXT-…`, `EPRI …`, `NEI …`,
+`ORNL/TM-…`, `SAND…`, `PNNL-…`, `LA-UR-…`, `DOE/…`, `IAEA-TECDOC-…`,
+`NIST SP …`, or an NRC ADAMS `ML…` accession number), or a **book** (one that
+prints an ISBN or runs to 80 pages or more). Technical reports keep their
+printed report number, revision (`Rev. 2`), and issuing organization with full
+provenance, and cross-link automatically when another source cites that report
+number. For a book:
 
 - the title comes from the first page that has one (after a blank cover or a
   half-title), the authors from a *by …* line under it;

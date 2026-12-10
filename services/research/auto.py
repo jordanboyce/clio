@@ -49,7 +49,10 @@ def analyze_after_index(collection_id: str, document_ids: Iterable[str],
         if not docs:
             return []
         known = store.get_papers([d["document_id"] for d in docs])
-        docs = [d for d in docs if not (known.get(d["document_id"]) or {}).get("analyzed_at")]
+        in_flight = jobs.active_document_ids(collection_id, "analyze")
+        docs = [d for d in docs
+                if not (known.get(d["document_id"]) or {}).get("analyzed_at")
+                and d["document_id"] not in in_flight]
         if not docs:
             return []
 
@@ -64,8 +67,10 @@ def analyze_after_index(collection_id: str, document_ids: Iterable[str],
         for start in range(0, len(docs), size):
             started.append(jobs.start_job(
                 collection_id=collection_id, store=store, kind="analyze", documents=docs[start:start + size],
-                work=lambda d, _job_id: library.analyze_document(collection_id, indexer, d["document_id"],
-                                                                 use_registry=True, store=store),
+                work=lambda d, job_id: library.analyze_document(
+                    collection_id, indexer, d["document_id"], use_registry=True, store=store,
+                    cancel_check=lambda: jobs.is_cancelled(job_id),
+                ),
                 finish=lambda: library.match_library(store, papers(), visible()),
                 params={"use_registry": True, "automatic": True},
                 created_by=created_by or AUTOMATIC,

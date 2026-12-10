@@ -137,6 +137,118 @@ def find_isbns(text: str) -> List[str]:
     return out
 
 
+# ── technical report numbers, revisions & issuing bodies ────────────────
+# Deterministic patterns for R&D, national lab, nuclear/regulatory and
+# standards publications (NRC NUREG/ADAMS, DOE/OSTI labs, EPRI, NEI, IAEA,
+# NIST, NASA, ANSI/ANS, IEEE, ISO). Only explicitly printed identifiers match.
+_REPORT_NUMBER_PATTERNS = (
+    # Nuclear Regulatory Commission & industry nuclear reports
+    re.compile(r"\b(NUREG(?:/[A-Z]{2,3})?-\d{3,5}(?:\s*,?\s*Vol\.?\s*\d+)?)\b", re.IGNORECASE),
+    re.compile(r"\b(SECY-\d{2}-\d{3,4})\b", re.IGNORECASE),
+    re.compile(r"\b(Regulatory\s+Guide\s+\d+\.\d+(?:\s*,?\s*Rev\.?\s*\d+[A-Z]?)?)\b", re.IGNORECASE),
+    re.compile(r"\b(EPRI\s+(?:TR-|NP-|GS-|EL-|NSAC-)?\d{6,10})\b", re.IGNORECASE),
+    re.compile(r"\b(NEI\s+\d{2}-\d{2})\b", re.IGNORECASE),
+    re.compile(r"\b(INPO\s+\d{2}-\d{3})\b", re.IGNORECASE),
+    re.compile(r"\b(WCAP-\d{4,6}(?:-(?:NP|P)-A)?)\b", re.IGNORECASE),
+    re.compile(r"\b(BAW-\d{4,6}(?:P-A|NP-A)?)\b", re.IGNORECASE),
+    re.compile(r"\b(NEDO-\d{4,6})\b", re.IGNORECASE),
+    # DOE national laboratories & OSTI
+    re.compile(r"\b(INL/(?:EXT|RPT|CON|MIS|LTD|INT)-\d{2}-\d{4,6})\b", re.IGNORECASE),
+    re.compile(r"\b(INL-(?:EXT|RPT|CON|MIS|LTD|INT)-\d{2}-\d{4,6})\b", re.IGNORECASE),
+    re.compile(r"\b(ORNL/(?:TM|LTR|SPR|CF)-\d{4}/\d{1,6})\b", re.IGNORECASE),
+    re.compile(r"\b(SAND\d{4}-\d{3,6}[A-Z]?)\b", re.IGNORECASE),
+    re.compile(r"\b(PNNL-\d{4,6})\b", re.IGNORECASE),
+    re.compile(r"\b(LA-UR-\d{2}-\d{4,6})\b", re.IGNORECASE),
+    re.compile(r"\b(ANL/[A-Z]{2,6}-\d{2,4}/\d{1,5})\b", re.IGNORECASE),
+    re.compile(r"\b(BNL-\d{4,6}(?:-\d{4}-[A-Z]+)?)\b", re.IGNORECASE),
+    re.compile(r"\b(LBNL-\d{4,6})\b", re.IGNORECASE),
+    re.compile(r"\b(NREL/TP-\d{3,4}-\d{4,6})\b", re.IGNORECASE),
+    re.compile(r"\b(DOE/[A-Z]{2,6}-\d{4,6}(?:-\d+)?)\b", re.IGNORECASE),
+    re.compile(r"\b(OSTI[- ]\d{6,9})\b", re.IGNORECASE),
+    # International, federal & engineering standards
+    re.compile(r"\b(IAEA-TECDOC-\d{3,5})\b", re.IGNORECASE),
+    re.compile(r"\b(NIST\s+SP\s+\d{3,4}-\d+[A-Za-z0-9\-]*)\b", re.IGNORECASE),
+    re.compile(r"\b(NASA/(?:TM|TP|CR|SP)-\d{4}-\d{4,8})\b", re.IGNORECASE),
+    re.compile(r"\b(ANSI/ANS-\d+\.\d+(?:-\d{4})?)\b", re.IGNORECASE),
+    re.compile(r"\b(IEEE\s+Std\s+\d{3,5}(?:\.\d+)?(?:-\d{4})?)\b", re.IGNORECASE),
+    # NRC ADAMS accession number (e.g. ML21045A123) — lower priority than NUREG/NEI
+    re.compile(r"\b(ML\d{5}[A-Z]\d{3})\b"),
+)
+
+_REVISION_RE = re.compile(
+    r"\b(?:Revision|Rev\.?)\s*([0-9]{1,2}[A-Za-z]?)\b",
+    re.IGNORECASE,
+)
+
+_KNOWN_ISSUING_ORGS = (
+    (re.compile(r"\bU\.?\s*S\.?\s+Nuclear\s+Regulatory\s+Commission\b", re.I), "U.S. Nuclear Regulatory Commission"),
+    (re.compile(r"\bIdaho\s+National\s+Laboratory\b", re.I), "Idaho National Laboratory"),
+    (re.compile(r"\bElectric\s+Power\s+Research\s+Institute\b", re.I), "Electric Power Research Institute"),
+    (re.compile(r"\bNuclear\s+Energy\s+Institute\b", re.I), "Nuclear Energy Institute"),
+    (re.compile(r"\bInstitute\s+of\s+Nuclear\s+Power\s+Operations\b", re.I), "Institute of Nuclear Power Operations"),
+    (re.compile(r"\bOak\s+Ridge\s+National\s+Laboratory\b", re.I), "Oak Ridge National Laboratory"),
+    (re.compile(r"\bSandia\s+National\s+Laboratories\b", re.I), "Sandia National Laboratories"),
+    (re.compile(r"\bPacific\s+Northwest\s+National\s+Laboratory\b", re.I), "Pacific Northwest National Laboratory"),
+    (re.compile(r"\bLos\s+Alamos\s+National\s+Laboratory\b", re.I), "Los Alamos National Laboratory"),
+    (re.compile(r"\bArgonne\s+National\s+Laboratory\b", re.I), "Argonne National Laboratory"),
+    (re.compile(r"\bBrookhaven\s+National\s+Laboratory\b", re.I), "Brookhaven National Laboratory"),
+    (re.compile(r"\bLawrence\s+Berkeley\s+National\s+Laboratory\b", re.I), "Lawrence Berkeley National Laboratory"),
+    (re.compile(r"\bNational\s+Renewable\s+Energy\s+Laboratory\b", re.I), "National Renewable Energy Laboratory"),
+    (re.compile(r"\bInternational\s+Atomic\s+Energy\s+Agency\b", re.I), "International Atomic Energy Agency"),
+    (re.compile(r"\bU\.?\s*S\.?\s+Department\s+of\s+Energy\b", re.I), "U.S. Department of Energy"),
+    (re.compile(r"\bNational\s+Institute\s+of\s+Standards\s+and\s+Technology\b", re.I), "National Institute of Standards and Technology"),
+)
+
+
+def normalize_report_number(value: Optional[str]) -> str:
+    """Canonical key for comparing report numbers across citations and files
+    (e.g. 'NUREG/CR-6850' and 'NUREG-CR-6850' both normalize cleanly)."""
+    text = " ".join((value or "").split()).upper()
+    text = re.sub(r",?\s*VOL\.?\s*\d+$", "", text)
+    text = re.sub(r",?\s*REV\.?\s*\d+[A-Z]?$", "", text)
+    return re.sub(r"[^A-Z0-9]+", "", text)
+
+
+def find_report_numbers(text: str) -> List[str]:
+    """Technical report / regulatory / standard identifiers printed in ``text``."""
+    out: List[str] = []
+    seen = set()
+    for pattern in _REPORT_NUMBER_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            raw = " ".join(match.group(1).split())
+            key = normalize_report_number(raw)
+            if key and key not in seen:
+                seen.add(key)
+                out.append(raw)
+    return out
+
+
+def report_number_from_filename(filename: Optional[str]) -> Optional[str]:
+    stem = Path(filename or "").stem.replace("_", " ")
+    found = find_report_numbers(stem)
+    return found[0] if found else None
+
+
+def find_revision(text: str) -> Optional[str]:
+    """Explicit revision indicator printed on front pages (e.g. 'Rev. 2')."""
+    for line in _lines(text)[:35]:
+        if len(line) > 160:
+            continue
+        match = _REVISION_RE.search(line)
+        if match:
+            return f"Rev. {match.group(1).upper()}"
+    return None
+
+
+def find_issuing_organization(text: str) -> Optional[str]:
+    """Well-known R&D / lab / regulatory issuing organization printed on the front pages."""
+    head = "\n".join(_lines(text)[:40])
+    for pattern, canonical in _KNOWN_ISSUING_ORGS:
+        if pattern.search(head):
+            return canonical
+    return None
+
+
 # ── text normalization ──────────────────────────────────────────────────
 
 def clean_text(text: str) -> str:
@@ -302,6 +414,16 @@ _AFFILIATION_WORDS_RE = re.compile(
 )
 
 
+# Document status / cover subtitles that sit directly under a report title
+# ("Final Report", "Technical Manual", "Safety Evaluation") — never people.
+_DOCUMENT_LABEL_RE = re.compile(
+    r"\b(?:report|manual|guide|handbook|specification|procedure|standard|evaluation|assessment|"
+    r"summary|overview|draft|final|interim|topical|technical|annual|quarterly|monthly|"
+    r"appendix|volume|revision|edition|preprint|supplement|methodology|benchmark|deliverable)\b",
+    re.IGNORECASE,
+)
+
+
 def author_problem(name: str, title: Optional[str] = None) -> Optional[str]:
     """Why ``name`` is not a person's name, or None."""
     name = name or ""
@@ -309,6 +431,8 @@ def author_problem(name: str, title: Optional[str] = None) -> Optional[str]:
         return "it reads like an organisation or a journal, not a person"
     if _AFFILIATION_WORDS_RE.search(name):
         return "it reads like an affiliation or a place, not a person"
+    if _DOCUMENT_LABEL_RE.search(name):
+        return "it reads like a document label, not a person"
     if re.search(r"\d", name):
         return "it contains digits"
     words = [w for w in name.split() if w.lower() not in _NAME_PARTICLES and not re.fullmatch(r"[A-Z]\.", w)]
@@ -469,11 +593,19 @@ def respace_lines(text: str) -> str:
     return "\n".join(out)
 
 
+MAX_LAYOUT_PDF_BYTES = 50 * 1024 * 1024
+
+
 def title_from_pdf(path: Path, pages: Dict[int, str]) -> Optional[Tuple[str, str, int]]:
     """The largest type in the top half of the first front-matter page that
     has any, or the PDF's Title field — accepted only when that page's text
     contains it. Returns ``(title, rule, page)``."""
     if path is None or path.suffix.lower() != ".pdf" or not path.exists():
+        return None
+    try:
+        if path.stat().st_size > MAX_LAYOUT_PDF_BYTES:
+            return None
+    except OSError:
         return None
     front = [p for p in sorted(pages)[:FRONT_PAGES] if (pages[p] or "").strip()]
     try:
@@ -483,18 +615,34 @@ def title_from_pdf(path: Path, pages: Dict[int, str]) -> Optional[Tuple[str, str
                 if number - 1 >= len(pdf.pages):
                     break
                 page = pdf.pages[number - 1]
-                found = _layout_title(page)
-                if found is None:
-                    continue
-                candidate, box = found
-                if _RUN_TOGETHER_RE.search(candidate):
-                    # Words set apart by kerning rather than spaces: read the
-                    # same lines again with a tighter gap (roadmap R2,
-                    # "repair lost spaces").
-                    candidate = _respaced_lines(page, box) or candidate
-                if 12 <= len(candidate) <= 300 and _norm(candidate) in _norm(pages[number])                         and _looks_like_title(candidate) and not title_problem(candidate, from_layout=True):
-                    return candidate, f"largest type on page {number}", number
-                break
+                try:
+                    found = _layout_title(page)
+                    if found is None:
+                        continue
+                    candidate, box = found
+                    if _RUN_TOGETHER_RE.search(candidate):
+                        # Words set apart by kerning rather than spaces: read the
+                        # same lines again with a tighter gap (roadmap R2,
+                        # "repair lost spaces").
+                        candidate = _respaced_lines(page, box) or candidate
+                    if 12 <= len(candidate) <= 300 and _norm(candidate) in _norm(pages[number]) \
+                            and _looks_like_title(candidate) and not title_problem(candidate, from_layout=True):
+                        return candidate, f"largest type on page {number}", number
+                    # Only advance to a following front page when this one looks like a
+                    # cover/notice/report-banner page (not an article whose title is an image).
+                    cover_like = (
+                        len(_lines(pages[number])) <= 15
+                        or bool(_BOILERPLATE_RE.search(candidate))
+                        or bool(_NOTICE_RE.search(candidate))
+                        or bool(find_report_numbers(candidate))
+                    )
+                    if not cover_like:
+                        break
+                finally:
+                    try:
+                        page.flush_cache()
+                    except Exception:  # noqa: BLE001
+                        pass
     except Exception:  # noqa: BLE001 - a layout read is a bonus, never required
         pass
     try:
@@ -1276,6 +1424,29 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
     elif read["problems"]:
         notes.append("The line under the title was not used as the authors: " + "; ".join(read["problems"][:2]) + ".")
 
+    # Technical report number, revision, and well-known R&D/regulatory issuing body
+    cover_pages = front_numbers[:2] if len(front_numbers) > 1 and len(_lines(first)) <= 25 else front_numbers[:1]
+    cover_head = "\n".join("\n".join(_lines(pages[p])[:40]) for p in cover_pages)
+    report_numbers = find_report_numbers(cover_head)
+    report_number = report_numbers[0] if report_numbers else None
+    if report_number:
+        provenance["report_number"] = {"source": "paper", "page": cover_pages[0] if cover_pages else first_number,
+                                       "detail": "printed on the cover or front page", "confidence": HIGH}
+    else:
+        report_number = report_number_from_filename(filename or (path.name if path else None))
+        if report_number:
+            provenance["report_number"] = {"source": "paper", "detail": "named in the file name", "confidence": HIGH}
+    revision = find_revision(cover_head)
+    if revision:
+        provenance["revision"] = {"source": "paper", "page": cover_pages[0] if cover_pages else first_number,
+                                  "detail": "printed on the cover or front page", "confidence": HIGH}
+    if not authors and not organization:
+        known_org = find_issuing_organization(cover_head)
+        if known_org:
+            organization = known_org
+            provenance["organization"] = {"source": "paper", "page": cover_pages[0] if cover_pages else first_number,
+                                          "detail": "issuing organisation named on the front page", "confidence": HIGH}
+
     found_year, year_page, year_reason = None, first_number, None
     fm_date = _front_matter_text(properties, doclinks.DATE_KEYS)
     fm_year = re.search(r"\b(1[5-9]\d\d|20\d\d|2100)\b", fm_date or "")
@@ -1326,14 +1497,28 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
             provenance["abstract"] = {"source": "paper", "page": opening[1], "kind": "opening",
                                       "detail": f"opening of the {opening[2]}, quoted (there is no abstract)"}
 
-    references = references_from_text(pages)
+    try:
+        references = references_from_text(pages)
+    except Exception:  # noqa: BLE001 - reference parsing must never sink the bibliographic record
+        references = []
+        notes.append("The reference list could not be parsed.")
     if not references:
         notes.append("No reference list was found (no 'References' or 'Bibliography' heading).")
     ref_urls = {r["url"] for r in references if r.get("url")}
-    links = links_from_text(pages, exclude=ref_urls)
+    try:
+        links = links_from_text(pages, exclude=ref_urls)
+    except Exception:  # noqa: BLE001
+        links = []
+
+    if is_book:
+        kind = "book"
+    elif report_number and not venue and not arxiv_id:
+        kind = "report"
+    else:
+        kind = "article"
 
     return {
-        "kind": "book" if is_book else "article",
+        "kind": kind,
         "title": title,
         "authors": authors,
         "year": year,
@@ -1342,6 +1527,8 @@ def extract_paper(pages: Dict[int, str], path: Optional[Path] = None, fmt: Optio
         "isbn": isbn,
         "venue": venue,
         "organization": organization,
+        "report_number": report_number,
+        "revision": revision,
         "abstract": abstract,
         "provenance": provenance,
         "notes": notes,

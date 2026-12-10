@@ -10,11 +10,12 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
-from services.research import citations, doclinks, lookup
+from services.research import citations, doclinks, jobs, lookup
 from services.research.extract import (
-    FRONT_PAGES, _isbn_valid, clean_text, extract_paper, normalize_doi, title_guess,
+    FRONT_PAGES, _isbn_valid, clean_text, extract_paper, find_report_numbers, normalize_doi,
+    normalize_report_number, title_guess,
 )
 from services.research.grounding import similarity
 from services.research.store import ResearchStore, now_iso
@@ -28,6 +29,9 @@ PAPER_FORMATS = {"pdf", "docx", "doc", "txt", "md", "markdown", "html", "htm", "
 # paper they were looked up for (OCR noise allowed).
 PAGE_ONE_MATCH_THRESHOLD = 0.9
 MIN_TITLE_KEY_CHARS = 20
+# Files larger than this skip full re-extraction during analysis and use
+# their already-indexed chunks, avoiding multi-minute stalls or memory spikes.
+MAX_REREAD_BYTES = 50 * 1024 * 1024
 
 
 def research_store(indexer) -> ResearchStore:
@@ -78,14 +82,16 @@ def paper_pages(collection_id: str, indexer, doc: dict) -> Dict[int, str]:
 
     Only a document whose text layer was read directly is re-read: one that
     needed OCR would be OCR'd again — minutes of CPU, or a paid vision-model
-    call — so its indexed text is used instead."""
+    call — so its indexed text is used instead. Oversized files also use
+    indexed chunks so analysis stays fast and bounded."""
     path = document_path(collection_id, doc)
     if path is not None and (doc.get("extraction_method") or "text") == "text":
         try:
-            result = indexer.document_extractor.extract_text(path)
-            pages = {int(k): v or "" for k, v in result.page_texts.items()}
-            if any(v.strip() for v in pages.values()):
-                return pages
+            if path.stat().st_size <= MAX_REREAD_BYTES:
+                result = indexer.document_extractor.extract_text(path)
+                pages = {int(k): v or "" for k, v in result.page_texts.items()}
+                if any(v.strip() for v in pages.values()):
+                    return pages
         except Exception as exc:  # noqa: BLE001 - fall back to the indexed text
             logger.info("Re-reading %s for research failed (%s); using its chunks", doc.get("filename"), exc)
     return _pages_from_chunks(indexer.vector_store.metadata_store.get_chunks_by_document(doc["document_id"]))
@@ -144,15 +150,23 @@ def _written_links(doc: dict, pages: Dict[int, str], path: Optional[Path], prope
         return []
 
 
+def _check_cancelled(cancel_check: Optional[Callable[[], bool]]) -> None:
+    if cancel_check is not None and cancel_check():
+        raise jobs.JobCancelled()
+
+
 def analyze_document(collection_id: str, indexer, document_id: str,
-                     use_registry: bool = True, store: Optional[ResearchStore] = None) -> dict:
+                     use_registry: bool = True, store: Optional[ResearchStore] = None,
+                     cancel_check: Optional[Callable[[], bool]] = None) -> dict:
     """Read a paper's record and references; store them; return the record."""
+    _check_cancelled(cancel_check)
     store = store or research_store(indexer)
     metadata = indexer.vector_store.metadata_store
     doc = metadata.get_document_info(document_id)
     if not doc:
         raise KeyError(document_id)
     pages = paper_pages(collection_id, indexer, doc)
+    _check_cancelled(cancel_check)
     if not any((t or "").strip() for t in pages.values()):
         store.upsert_paper(document_id, analyzed_at=now_iso(), provenance={},
                            analysis_notes=["The document has no readable text."])
@@ -162,6 +176,7 @@ def analyze_document(collection_id: str, indexer, document_id: str,
 
     path = document_path(collection_id, doc)
     found = extract_paper(pages, path, fmt=doc.get("source_format"), filename=doc.get("filename"))
+    _check_cancelled(cancel_check)
     store.replace_links(document_id, _written_links(doc, pages, path, found.get("properties") or {}))
     notes = list(found["notes"])
     provenance = dict(found["provenance"])
@@ -187,6 +202,7 @@ def analyze_document(collection_id: str, indexer, document_id: str,
         for how, ident, fetch in (("ISBN", fields["isbn"], lookup.by_isbn),
                                   ("DOI", fields["doi"], lookup.by_doi),
                                   ("arXiv id", fields["arxiv_id"], lookup.by_arxiv)):
+            _check_cancelled(cancel_check)
             if ident and not record:
                 try:
                     answer = fetch(ident)
@@ -197,6 +213,7 @@ def analyze_document(collection_id: str, indexer, document_id: str,
                 if record:
                     break
         if not record and fields["title"]:
+            _check_cancelled(cancel_check)
             try:
                 record = lookup.by_title(fields["title"], printed_in, fields["year"])
             except lookup.Unreachable as exc:
@@ -231,11 +248,17 @@ def analyze_document(collection_id: str, indexer, document_id: str,
     elif use_registry:
         notes.append("Catalogue lookups are off on this server; details come from the document's own text.")
 
+    _check_cancelled(cancel_check)
+
     details: Dict[str, object] = {}
     if found.get("organization"):
         # A report's issuing body is its author, kept as an organisation so
         # a citation reads "Harbour Authority (2021)", not "Authority, H.".
         details["organization"] = found["organization"]
+    if found.get("report_number"):
+        details["report_number"] = found["report_number"]
+    if found.get("revision"):
+        details["revision"] = found["revision"]
     printed = citations.page_offset(pages)
     if printed:
         offset, agreeing = printed
@@ -563,8 +586,8 @@ def match_library(store: ResearchStore, documents: List[dict],
     """Point every reference at the library paper it cites, if any, and
     every link between documents at the document it names.
 
-    A match needs the same DOI or arXiv id, or the library paper's full
-    title printed in the reference (titles shorter than
+    A match needs the same DOI, arXiv id, or technical report number, or the
+    library paper's full title printed in the reference (titles shorter than
     MIN_TITLE_KEY_CHARS are too generic to match on). ``linkable`` are the
     documents a link may name (a note can link to a spreadsheet); by default
     ``documents``. Returns the number of matched references."""
@@ -575,6 +598,7 @@ def match_library(store: ResearchStore, documents: List[dict],
     papers = store.get_papers([d["document_id"] for d in documents])
     by_doi: Dict[str, str] = {}
     by_arxiv: Dict[str, str] = {}
+    by_report: Dict[str, str] = {}
     titles: List[tuple] = []
     for doc in documents:
         paper = papers.get(doc["document_id"]) or {}
@@ -582,6 +606,11 @@ def match_library(store: ResearchStore, documents: List[dict],
             by_doi[normalize_doi(paper["doi"])] = doc["document_id"]
         if paper.get("arxiv_id"):
             by_arxiv[re.sub(r"v\d+$", "", paper["arxiv_id"])] = doc["document_id"]
+        report_num = (paper.get("details") or {}).get("report_number")
+        if report_num:
+            rkey = normalize_report_number(report_num)
+            if len(rkey) >= 6:
+                by_report[rkey] = doc["document_id"]
         key = _title_key(paper.get("title"))
         if len(key) >= MIN_TITLE_KEY_CHARS:
             titles.append((key, doc["document_id"]))
@@ -590,13 +619,20 @@ def match_library(store: ResearchStore, documents: List[dict],
     titles.sort(key=lambda t: -len(t[0]))
 
     matched = 0
+    updates: Dict[int, tuple] = {}
     for ref in store.list_references(kind="reference"):
         target, reason = None, None
         if ref.get("doi") and normalize_doi(ref["doi"]) in by_doi:
             target, reason = by_doi[normalize_doi(ref["doi"])], "same DOI"
         elif ref.get("arxiv_id") and re.sub(r"v\d+$", "", ref["arxiv_id"]) in by_arxiv:
             target, reason = by_arxiv[re.sub(r"v\d+$", "", ref["arxiv_id"])], "same arXiv id"
-        else:
+        if not target and by_report:
+            for found_num in find_report_numbers(ref.get("raw_text") or ""):
+                rkey = normalize_report_number(found_num)
+                if rkey in by_report:
+                    target, reason = by_report[rkey], "same report number"
+                    break
+        if not target:
             raw_key = _title_key(ref.get("raw_text"))
             for key, document_id in titles:
                 if key in raw_key:
@@ -606,10 +642,12 @@ def match_library(store: ResearchStore, documents: List[dict],
             target, reason = None, None
         if target:
             matched += 1
-        if target != ref.get("matched_document_id"):
+        if target != ref.get("matched_document_id") or (target and reason != ref.get("match_reason")):
             status = "in_library" if target else (
                 "resolved" if ref.get("resolved_url") else "parsed")
             if not target and ref.get("status") in ("queued", "unavailable"):
                 status = ref["status"]
-            store.update_reference(ref["id"], matched_document_id=target, match_reason=reason, status=status)
+            updates[int(ref["id"])] = (target, reason, status)
+    if updates:
+        store.set_reference_matches(updates)
     return matched

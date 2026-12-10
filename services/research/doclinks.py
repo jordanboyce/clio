@@ -298,7 +298,16 @@ class _Index:
             stem = slug(Path(name).stem)
             self.stems.append((Path(name).stem, did))
             record = records.get(did) or {}
+            orig_name = str(record.get("original_filename") or "").lower()
+            if orig_name and orig_name != name:
+                self.names.setdefault(orig_name, []).append((did, orig_name))
+                self.stems.append((Path(orig_name).stem, did))
             keys = {stem, slug(record.get("title") or "")}
+            if orig_name:
+                keys.add(slug(Path(orig_name).stem))
+            report_num = (record.get("details") or {}).get("report_number")
+            if report_num:
+                keys.add(slug(str(report_num)))
             props = record.get("properties") or {}
             for alias_key in ALIAS_KEYS:
                 aliases = props.get(alias_key)

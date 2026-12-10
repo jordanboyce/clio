@@ -26,11 +26,47 @@ from services.research.store import now_iso
 logger = logging.getLogger(__name__)
 
 DEFAULT_PATTERN = "{year} - {authors} - {title}"
-PATTERN_FIELDS = ("year", "authors", "first_author", "title", "venue", "doi")
+TITLE_PATTERN = "{title}"
+PATTERN_FIELDS = ("year", "authors", "first_author", "title", "report_number", "organization", "venue", "doi")
+PRESETS = (
+    {"id": "title", "label": "Document title", "pattern": TITLE_PATTERN},
+    {"id": "standard", "label": "Year · Authors · Title", "pattern": DEFAULT_PATTERN},
+    {"id": "report", "label": "Report # · Title", "pattern": "{report_number} - {title}"},
+    {"id": "report_year", "label": "Year · Report # · Title", "pattern": "{year} - {report_number} - {title}"},
+    {"id": "org_year", "label": "Org · Year · Title", "pattern": "{organization} - {year} - {title}"},
+)
 MAX_TITLE_CHARS = 90
 MAX_NAME_CHARS = 150
 
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+
+_ORG_SHORT = {
+    "u.s. nuclear regulatory commission": "NRC",
+    "nuclear regulatory commission": "NRC",
+    "idaho national laboratory": "INL",
+    "electric power research institute": "EPRI",
+    "nuclear energy institute": "NEI",
+    "institute of nuclear power operations": "INPO",
+    "oak ridge national laboratory": "ORNL",
+    "sandia national laboratories": "SNL",
+    "pacific northwest national laboratory": "PNNL",
+    "los alamos national laboratory": "LANL",
+    "argonne national laboratory": "ANL",
+    "brookhaven national laboratory": "BNL",
+    "lawrence berkeley national laboratory": "LBNL",
+    "national renewable energy laboratory": "NREL",
+    "international atomic energy agency": "IAEA",
+    "u.s. department of energy": "DOE",
+    "department of energy": "DOE",
+    "national institute of standards and technology": "NIST",
+}
+
+
+def organization_label(organization: Optional[str]) -> str:
+    clean = " ".join((organization or "").split())
+    if not clean:
+        return ""
+    return _ORG_SHORT.get(clean.lower(), clean[:40])
 
 
 def _surname(name: str) -> str:
@@ -101,11 +137,17 @@ def suggest_filename(paper: Optional[dict], current_filename: str,
     if not paper or not (paper.get("title") or "").strip():
         return None
     authors = paper.get("authors") or []
+    details = paper.get("details") or {}
+    org = organization_label(details.get("organization"))
+    report_number = " ".join(str(details.get("report_number") or "").split()).replace("/", "-")[:40]
+    authors_str = authors_label(authors) or org
     fields = {
         "year": str(paper.get("year") or ""),
-        "authors": authors_label(authors),
-        "first_author": _surname(authors[0]) if authors else "",
+        "authors": authors_str,
+        "first_author": _surname(authors[0]) if authors else org,
         "title": _shorten(_readable_case(paper.get("title") or ""), MAX_TITLE_CHARS),
+        "report_number": report_number,
+        "organization": org,
         "venue": " ".join((paper.get("venue") or "").split())[:40],
         "doi": (paper.get("doi") or "").replace("/", "_"),
     }
@@ -121,6 +163,11 @@ def suggest_filename(paper: Optional[dict], current_filename: str,
         return None
     suffix = Path(current_filename or "").suffix.lower()
     return f"{stem}{suffix}"
+
+
+def suggest_title_filename(paper: Optional[dict], current_filename: str) -> Optional[str]:
+    """The document-title-only filename (``{title}.ext``), for any analyzed source."""
+    return suggest_filename(paper, current_filename, TITLE_PATTERN)
 
 
 def _available_name(directory: Path, wanted: str, current: str) -> str:

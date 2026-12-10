@@ -340,6 +340,11 @@ async def lifespan(app: FastAPI):
         index_unload_task.cancel()
         reindex_service.request_shutdown()
         try:
+            from services.research import jobs as research_jobs
+            await asyncio.to_thread(research_jobs.request_shutdown, 3.0)
+        except Exception as e:
+            logger.warning(f"Failed to drain Library jobs during shutdown: {e}")
+        try:
             from services.llamacpp_service import llamacpp_manager
             await asyncio.to_thread(llamacpp_manager.shutdown)
         except Exception as e:

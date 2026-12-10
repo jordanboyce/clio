@@ -18,8 +18,22 @@
           <p v-if="doubtful(paper, 'title') && paper.title" class="mt-0.5 text-base-content/55">Read as: “{{ truncate(paper.title, 120) }}”</p>
           <p v-if="paper.can_write" class="mt-0.5 text-base-content/55">Correct it under Cite, below.</p>
         </div>
-        <p v-if="paper && (paper.doi || paper.arxiv_id || paper.isbn)" class="text-xs mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+        <p v-if="paper && (paper.kind === 'book' || paper.kind === 'report' || paper.report_number || paper.revision || paper.doi || paper.arxiv_id || paper.isbn)" class="text-xs mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span v-if="paper.kind === 'book'" class="badge badge-ghost badge-xs">book</span>
+          <span v-else-if="paper.kind === 'report'" class="badge badge-ghost badge-xs">report</span>
+          <button
+            v-if="paper.report_number"
+            type="button"
+            class="badge badge-ghost badge-xs font-mono gap-1 hover:badge-primary cursor-pointer"
+            data-testid="paper-report-number"
+            :title="`Copy ${paper.report_number}`"
+            @click="copyIdentifier(paper.report_number, 'report')"
+          >
+            <span>{{ paper.report_number }}</span>
+            <Check v-if="copiedId === 'report'" :size="10" class="text-success" aria-hidden="true" />
+            <Copy v-else :size="10" class="opacity-60" aria-hidden="true" />
+          </button>
+          <span v-if="paper.revision" class="badge badge-outline badge-xs font-mono" data-testid="paper-revision">{{ paper.revision }}</span>
           <a v-if="paper.isbn" class="link link-hover" :href="`https://openlibrary.org/isbn/${paper.isbn}`" target="_blank" rel="noopener">ISBN {{ paper.isbn }}</a>
           <a v-if="paper.doi" class="link link-hover" :href="`https://doi.org/${paper.doi}`" target="_blank" rel="noopener">doi:{{ paper.doi }}</a>
           <a v-if="paper.arxiv_id" class="link link-hover" :href="`https://arxiv.org/abs/${paper.arxiv_id}`" target="_blank" rel="noopener">arXiv:{{ paper.arxiv_id }}</a>
@@ -35,24 +49,60 @@
       <section class="space-y-1.5" data-testid="paper-filename">
         <div class="flex items-center gap-2 text-sm">
           <FileText :size="14" class="shrink-0 text-base-content/50" aria-hidden="true" />
-          <a class="link link-hover truncate" :href="pageUrl(collectionId, paper.document_id)" target="_blank" rel="noopener" :title="paper.filename">{{ paper.filename }}</a>
+          <a class="link link-hover truncate flex-1 min-w-0" :href="pageUrl(collectionId, paper.document_id)" target="_blank" rel="noopener" :title="paper.filename">{{ paper.filename }}</a>
+          <a
+            class="btn btn-xs btn-ghost shrink-0 gap-1 text-base-content/70"
+            :href="pageUrl(collectionId, paper.document_id)"
+            target="_blank"
+            rel="noopener"
+            title="Open the original file to verify details"
+            data-testid="paper-open-original"
+          ><ExternalLink :size="11" aria-hidden="true" />Open</a>
         </div>
         <div v-if="paper.can_write" class="flex flex-wrap items-center gap-2">
           <template v-if="!editingName">
-            <!-- A3: a descriptive name is offered only when the title and
-                 authors it is built from are known to be right. -->
+            <!-- A3: a descriptive name is offered by default when title and
+                 authors are known to be right; renaming from the source's
+                 title is always reachable too. -->
+            <template v-if="paper.suggested_filename && paper.suggested_filename !== paper.filename && paper.rename_ready">
+              <button
+                class="btn btn-xs btn-outline max-w-full"
+                :disabled="busy.rename"
+                :title="paper.suggested_filename"
+                @click="rename()"
+              ><span class="truncate">Rename to “{{ truncate(paper.suggested_filename, 48) }}”</span></button>
+              <button
+                v-if="titleCandidate && titleCandidate !== paper.suggested_filename"
+                class="btn btn-xs btn-ghost max-w-full"
+                :disabled="busy.rename"
+                :title="`Rename to title: ${titleCandidate}`"
+                data-testid="rename-to-title"
+                @click="rename(titleCandidate)"
+              >Use title only</button>
+            </template>
             <button
-              v-if="paper.suggested_filename && paper.suggested_filename !== paper.filename && paper.rename_ready"
+              v-else-if="isDocument(paper) && titleCandidate"
               class="btn btn-xs btn-outline max-w-full"
               :disabled="busy.rename"
-              :title="paper.suggested_filename"
-              @click="rename()"
-            ><span class="truncate">Rename to “{{ truncate(paper.suggested_filename, 48) }}”</span></button>
-            <span
-              v-else-if="paper.suggested_filename && paper.suggested_filename !== paper.filename"
-              class="text-xs text-base-content/55"
-              data-testid="rename-check-first-hint"
-            >Check the title and authors before giving it a descriptive name.</span>
+              :title="titleCandidate"
+              data-testid="rename-to-title"
+              @click="rename(titleCandidate)"
+            ><span class="truncate">Rename to “{{ truncate(titleCandidate, 48) }}”</span></button>
+            <template v-else-if="(paper.suggested_filename && paper.suggested_filename !== paper.filename) || titleCandidate">
+              <span
+                v-if="paper.suggested_filename && paper.suggested_filename !== paper.filename"
+                class="text-xs text-base-content/55"
+                data-testid="rename-check-first-hint"
+              >Check the title and authors before giving it a descriptive name.</span>
+              <button
+                v-if="titleCandidate"
+                class="btn btn-xs btn-outline max-w-full"
+                :disabled="busy.rename"
+                :title="`Rename using extracted title: ${titleCandidate}`"
+                data-testid="rename-to-title"
+                @click="rename(titleCandidate)"
+              ><span class="truncate">Rename to title</span></button>
+            </template>
             <button class="btn btn-xs btn-ghost" @click="startEdit">Edit name</button>
             <button v-if="paper.original_filename && paper.original_filename !== paper.filename" class="btn btn-xs btn-ghost max-w-full" @click="restore">
               <span class="truncate">Restore “{{ truncate(paper.original_filename, 30) }}”</span>
@@ -103,12 +153,12 @@
         <ul v-if="visibleNotes.length && !isDocument(paper)" class="mt-2 space-y-0.5">
           <li v-for="note in visibleNotes" :key="note" class="text-xs text-base-content/50">{{ note }}</li>
         </ul>
-        <details v-if="Object.keys(paper.provenance || {}).length && !isDocument(paper)" class="mt-1 text-xs text-base-content/50">
+        <details v-if="Object.keys(paper.provenance || {}).length || (paper.analyzed && paper.can_write)" class="mt-1 text-xs text-base-content/50">
           <summary class="cursor-pointer">Where these details came from</summary>
-          <button v-if="paper.can_write" class="btn btn-xs btn-ghost mt-1" :disabled="busy.analyze" @click="analyze">
+          <button v-if="paper.can_write" class="btn btn-xs btn-ghost mt-1" :disabled="busy.analyze" data-testid="paper-reanalyze" @click="analyze">
             <span v-if="busy.analyze" class="loading loading-spinner loading-xs" />Read it again
           </button>
-          <ul class="mt-1 space-y-0.5">
+          <ul v-if="Object.keys(paper.provenance || {}).length" class="mt-1 space-y-0.5">
             <li v-for="(prov, field) in paper.provenance" :key="field">
               <span class="font-medium">{{ field.replaceAll('_', ' ') }}</span>: {{ sourceLabel(prov) }}<span v-if="prov.detail"> — {{ prov.detail }}</span>
             </li>
@@ -297,12 +347,13 @@
 
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { FileText, X } from 'lucide-vue-next'
+import { Check, Copy, ExternalLink, FileText, X } from 'lucide-vue-next'
 import ResearchEvidence from './ResearchEvidence.vue'
 import ResearchBrief from './ResearchBrief.vue'
 import ResearchCitePanel from './ResearchCitePanel.vue'
 import SourceLinks from './SourceLinks.vue'
 import { researchApi, VERDICTS, pageUrl, sourceLabel, abstractLabel, isOpening, isDocument, checkReasons, displayTitle, doubtful } from '../utils/researchApi.js'
+import { copyOrShow } from '../utils/clipboard'
 import { useUiStore } from '../stores/uiStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useModal } from '../composables/useModal'
@@ -332,29 +383,81 @@ const includeLinks = ref(false)
 const includePages = ref(false)
 const downloadResult = ref(null)
 const abstractOpen = ref(false)
+const copiedId = ref('')
+let copiedTimer = null
+
+let analyzeTimer = null
+let resolveTimer = null
+let unmounted = false
+
+function clearTimers() {
+  clearTimeout(analyzeTimer)
+  clearTimeout(resolveTimer)
+  analyzeTimer = null
+  resolveTimer = null
+}
+
+onBeforeUnmount(() => {
+  unmounted = true
+  clearTimers()
+  clearTimeout(copiedTimer)
+})
 
 // Long author lists (consortium papers) collapse to the first few.
 function authorList(authors) {
   return authors.length > 6 ? `${authors.slice(0, 5).join(', ')} and ${authors.length - 5} more` : authors.join(', ')
 }
 
+// Document-title-only filename candidate (available for papers, reports, books and notes).
+const titleCandidate = computed(() => {
+  const p = paper.value
+  if (!p?.title_filename || p.title_filename === p.filename) return null
+  return p.title_filename
+})
+
 const visibleRefs = computed(() => (paper.value?.reference_list || []).slice(0, refLimit.value))
 // The "no abstract" line above already says so; records analysed before it
 // moved there still carry the same sentence as a note (A8).
 const visibleNotes = computed(() => (paper.value?.analysis_notes || []).filter(n => !n.startsWith('No abstract, preface or introduction')))
 
-async function load() {
-  loading.value = true
+async function copyIdentifier(value, key) {
   try {
-    paper.value = await researchApi.paper(props.collectionId, props.documentId)
-  } catch (err) {
-    ui.toastError(err, 'Could not load the source')
-  } finally {
-    loading.value = false
+    const ok = await copyOrShow(value, 'Document identifier')
+    if (!ok) return
+    copiedId.value = key
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => { copiedId.value = '' }, 1500)
+  } catch {
+    ui.notify('The browser did not allow copying', 'warning')
   }
 }
 
-watch(() => props.documentId, () => {
+let loadSeq = 0
+async function load() {
+  const mine = ++loadSeq
+  const cid = props.collectionId
+  const did = props.documentId
+  loading.value = true
+  try {
+    const data = await researchApi.paper(cid, did)
+    if (mine !== loadSeq || unmounted) return
+    paper.value = data
+  } catch (err) {
+    if (mine !== loadSeq || unmounted) return
+    ui.toastError(err, 'Could not load the source')
+  } finally {
+    if (mine === loadSeq) loading.value = false
+  }
+}
+
+watch(() => [props.collectionId, props.documentId], () => {
+  clearTimers()
+  busy.analyze = false
+  busy.resolve = false
+  busy.rename = false
+  busy.assess = false
+  busy.brief = false
+  busy.download = false
   assessment.value = null
   queuedReview.value = false
   editingName.value = false
@@ -386,28 +489,42 @@ function refStatus(entry) {
 
 // Analysis runs as a background job: a book is hundreds of pages, more than
 // one request should wait for.
-let analyzeTimer = null
-onBeforeUnmount(() => clearTimeout(analyzeTimer))
-
 async function analyze() {
+  clearTimeout(analyzeTimer)
   busy.analyze = true
+  const collectionId = props.collectionId
   const documentId = props.documentId
   try {
-    const out = await researchApi.analyzeMany(props.collectionId, { document_ids: [documentId], only_new: false })
+    const out = await researchApi.analyzeMany(collectionId, { document_ids: [documentId], only_new: false })
+    if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) {
+      busy.analyze = false
+      return
+    }
     if (!out.job) { busy.analyze = false; return load() }
+    let pollFailures = 0
     const poll = async () => {
+      if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) return
       try {
-        const job = (await researchApi.jobs(props.collectionId)).jobs.find(j => j.job_id === out.job.job_id)
+        const res = await researchApi.jobs(collectionId)
+        pollFailures = 0
+        if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) return
+        const job = (res?.jobs || []).find(j => j.job_id === out.job.job_id)
         if (isActive(job)) { analyzeTimer = setTimeout(poll, 2000); return }
         busy.analyze = false
         const notice = finishNotice(job ? [job] : [], { noun: 'Analysis', past: 'analyzed', failed: 'could not be read' },
           { missing: job ? 0 : 1 })
         if (notice) ui.notify(notice.message, notice.type, { duration: 6000 })
-        if (props.documentId === documentId) await load()
+        await load()
         emit('changed')
       } catch (err) {
+        if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) return
+        pollFailures += 1
+        if (pollFailures < 4) {
+          analyzeTimer = setTimeout(poll, 2500)
+          return
+        }
         busy.analyze = false
-        ui.toastError(err, 'Analysis failed')
+        ui.toastError(err, 'Analysis status check failed')
       }
     }
     analyzeTimer = setTimeout(poll, 1200)
@@ -435,6 +552,7 @@ async function rename(name = null) {
     ui.notify(`Renamed to ${out.filename}`, 'success')
     editingName.value = false
     await load()
+    ui.sourcesChanged()
     emit('changed')
   } catch (err) {
     ui.toastError(err, 'Rename failed')
@@ -447,6 +565,7 @@ async function restore() {
   try {
     await researchApi.restoreName(props.collectionId, props.documentId)
     await load()
+    ui.sourcesChanged()
     emit('changed')
   } catch (err) {
     ui.toastError(err, 'Could not restore the name')
@@ -488,27 +607,41 @@ async function prepare(depth) {
 
 // R7: a background job, one entry per reference, shown in the Library's
 // job strip with Stop; this panel reloads when it ends.
-let resolveTimer = null
-onBeforeUnmount(() => clearTimeout(resolveTimer))
-
 async function resolveAll() {
+  clearTimeout(resolveTimer)
   busy.resolve = true
+  const collectionId = props.collectionId
   const documentId = props.documentId
   try {
-    const out = await researchApi.findCopies(props.collectionId, documentId)
+    const out = await researchApi.findCopies(collectionId, documentId)
+    if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) {
+      busy.resolve = false
+      return
+    }
     if (!out.job) {
       busy.resolve = false
       if (out.message) ui.notify(out.message, 'info')
       return load()
     }
     emit('changed')
+    let pollFailures = 0
     const poll = async () => {
+      if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) return
       try {
-        const job = (await researchApi.jobs(props.collectionId)).jobs.find(j => j.job_id === out.job.job_id)
+        const res = await researchApi.jobs(collectionId)
+        pollFailures = 0
+        if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) return
+        const job = (res?.jobs || []).find(j => j.job_id === out.job.job_id)
         if (isActive(job)) { resolveTimer = setTimeout(poll, 2000); return }
         busy.resolve = false
-        if (props.documentId === documentId) await load()
+        await load()
       } catch {
+        if (unmounted || props.documentId !== documentId || props.collectionId !== collectionId) return
+        pollFailures += 1
+        if (pollFailures < 4) {
+          resolveTimer = setTimeout(poll, 2500)
+          return
+        }
         busy.resolve = false
       }
     }

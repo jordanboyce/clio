@@ -30,11 +30,34 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar
 
 from services.sqlite_utils import sqlite_connect
+
+_T = TypeVar("_T")
+_BUSY_RETRIES = 5
+_BUSY_BASE_DELAY = 0.03
+
+
+def _is_busy_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
+def _is_missing_table_error(exc: sqlite3.OperationalError) -> bool:
+    return "no such table" in str(exc).lower()
+
+
+def _db_signature(path: Path) -> tuple:
+    resolved = str(path.resolve())
+    try:
+        st = path.stat()
+        return (resolved, st.st_ino, st.st_dev)
+    except OSError:
+        return (resolved, None, None)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS research_papers (
@@ -240,23 +263,52 @@ class ResearchStore:
 
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
-        key = str(self.db_path.resolve())
-        if key not in _initialized:
-            with _init_lock:
-                if key not in _initialized:
-                    with sqlite_connect(self.db_path) as conn:
-                        conn.executescript(_SCHEMA)
-                        have = {row[1] for row in conn.execute("PRAGMA table_info(research_papers)")}
-                        for column, kind in _ADDED_PAPER_COLUMNS:
-                            if column not in have:
-                                conn.execute(f"ALTER TABLE research_papers ADD COLUMN {column} {kind}")
-                        conn.commit()
-                    _initialized.add(key)
+        self._ensure_schema()
+
+    def _ensure_schema(self, force: bool = False) -> None:
+        sig = _db_signature(self.db_path)
+        if not force and sig[1] is not None and sig in _initialized:
+            return
+        with _init_lock:
+            sig = _db_signature(self.db_path)
+            if not force and sig[1] is not None and sig in _initialized:
+                return
+            with sqlite_connect(self.db_path) as conn:
+                conn.executescript(_SCHEMA)
+                have = {row[1] for row in conn.execute("PRAGMA table_info(research_papers)")}
+                for column, kind in _ADDED_PAPER_COLUMNS:
+                    if column not in have:
+                        conn.execute(f"ALTER TABLE research_papers ADD COLUMN {column} {kind}")
+                conn.commit()
+            final_sig = _db_signature(self.db_path)
+            if final_sig[1] is not None:
+                _initialized.add(final_sig)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite_connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def _run_write(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Execute a SQLite write with bounded retry on transient SQLITE_BUSY
+        and automatic schema recovery if the underlying DB file was replaced."""
+        last_exc: Optional[Exception] = None
+        for attempt in range(_BUSY_RETRIES):
+            try:
+                with self._connect() as conn:
+                    result = fn(conn)
+                    conn.commit()
+                    return result
+            except sqlite3.OperationalError as exc:
+                last_exc = exc
+                if _is_missing_table_error(exc) and attempt == 0:
+                    self._ensure_schema(force=True)
+                    continue
+                if _is_busy_error(exc) and attempt + 1 < _BUSY_RETRIES:
+                    time.sleep(_BUSY_BASE_DELAY * (2 ** attempt))
+                    continue
+                raise
+        raise last_exc  # pragma: no cover
 
     # ── papers ──────────────────────────────────────────────────────────
 
@@ -310,12 +362,15 @@ class ResearchStore:
         ``original_filename`` is write-once: the first rename records it and
         later renames leave it alone, so "restore original name" always means
         the name the paper arrived with."""
-        values = {}
+        base_values = {}
         for field, value in fields.items():
             if field not in _PAPER_FIELDS:
                 raise ValueError(f"unknown research paper field {field!r}")
-            values[field] = json.dumps(value) if field in _JSON_PAPER_FIELDS else value
-        with self._connect() as conn:
+            base_values[field] = json.dumps(value) if field in _JSON_PAPER_FIELDS else value
+
+        def _op(conn: sqlite3.Connection) -> None:
+            values = dict(base_values)
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute("SELECT original_filename FROM research_papers "
                                     "WHERE document_id = ?", (document_id,)).fetchone()
             if existing is None:
@@ -332,7 +387,8 @@ class ResearchStore:
                     sets = ", ".join(f"{k} = ?" for k in values)
                     conn.execute(f"UPDATE research_papers SET {sets} WHERE document_id = ?",
                                  [*values.values(), document_id])
-            conn.commit()
+
+        self._run_write(_op)
         return self.get_paper(document_id) or {}
 
     # ── references ──────────────────────────────────────────────────────
@@ -345,7 +401,8 @@ class ResearchStore:
         entry's row id: a download that read the ids before this ran still has
         to mark the right rows."""
         stamp = now_iso()
-        with self._connect() as conn:
+
+        def _op(conn: sqlite3.Connection) -> None:
             # The write lock comes before the read, or a status written between
             # the read and the delete would be lost.
             conn.execute("BEGIN IMMEDIATE")
@@ -373,7 +430,8 @@ class ResearchStore:
                     f"VALUES ({', '.join('?' for _ in values)})",
                     list(values.values()),
                 )
-            conn.commit()
+
+        self._run_write(_op)
 
     def list_references(self, document_id: Optional[str] = None,
                         kind: Optional[str] = None) -> List[dict]:
@@ -398,7 +456,7 @@ class ResearchStore:
         """Replace the links a document writes (Markdown, wiki, HTML, front
         matter). Matching runs afterwards over the whole collection
         (``doclinks.match_links``), so the pointers start empty."""
-        with self._connect() as conn:
+        def _op(conn: sqlite3.Connection) -> None:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM research_links WHERE document_id = ?", (document_id,))
             conn.executemany(
@@ -406,7 +464,8 @@ class ResearchStore:
                 f"VALUES (?, {', '.join('?' for _ in _LINK_FIELDS)})",
                 [(document_id, *(entry.get(field) for field in _LINK_FIELDS)) for entry in entries],
             )
-            conn.commit()
+
+        self._run_write(_op)
 
     def list_links(self, document_id: Optional[str] = None, matched: Optional[str] = None) -> List[dict]:
         """Links written in ``document_id``, or pointing at ``matched``, or all."""
@@ -426,10 +485,29 @@ class ResearchStore:
         """``{link_id: (matched_document_id, match_reason)}``, in one transaction."""
         if not matches:
             return
-        with self._connect() as conn:
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute("BEGIN IMMEDIATE")
             conn.executemany("UPDATE research_links SET matched_document_id = ?, match_reason = ? WHERE id = ?",
                              [(target, reason, link_id) for link_id, (target, reason) in matches.items()])
-            conn.commit()
+
+        self._run_write(_op)
+
+    def set_reference_matches(self, matches: Dict[int, tuple]) -> None:
+        """``{ref_id: (matched_document_id, match_reason, status)}``, in one transaction."""
+        if not matches:
+            return
+        stamp = now_iso()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany(
+                "UPDATE research_references SET matched_document_id = ?, match_reason = ?, "
+                "status = ?, updated_at = ? WHERE id = ?",
+                [(target, reason, status, stamp, int(ref_id))
+                 for ref_id, (target, reason, status) in matches.items()],
+            )
+
+        self._run_write(_op)
 
     def get_references(self, ids: Iterable[int]) -> List[dict]:
         ids = [int(i) for i in ids]
@@ -446,10 +524,11 @@ class ResearchStore:
         if not values:
             return
         sets = ", ".join(f"{k} = ?" for k in values)
-        with self._connect() as conn:
-            conn.execute(f"UPDATE research_references SET {sets}, updated_at = ? WHERE id = ?",
-                         [*values.values(), now_iso(), int(ref_id)])
-            conn.commit()
+        stamp = now_iso()
+        self._run_write(lambda conn: conn.execute(
+            f"UPDATE research_references SET {sets}, updated_at = ? WHERE id = ?",
+            [*values.values(), stamp, int(ref_id)],
+        ))
 
     # ── assessments ─────────────────────────────────────────────────────
 
@@ -582,13 +661,12 @@ class ResearchStore:
 
     def create_job(self, job_id: str, kind: str, params: dict, total: int,
                    created_by: Optional[str] = None) -> dict:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO research_jobs (job_id, kind, status, params, total, created_by, created_at) "
-                "VALUES (?, ?, 'queued', ?, ?, ?, ?)",
-                (job_id, kind, json.dumps(params), int(total), created_by, now_iso()),
-            )
-            conn.commit()
+        stamp = now_iso()
+        self._run_write(lambda conn: conn.execute(
+            "INSERT INTO research_jobs (job_id, kind, status, params, total, created_by, created_at) "
+            "VALUES (?, ?, 'queued', ?, ?, ?, ?)",
+            (job_id, kind, json.dumps(params), int(total), created_by, stamp),
+        ))
         return self.get_job(job_id) or {}
 
     def update_job(self, job_id: str, **fields: Any) -> None:
@@ -601,10 +679,10 @@ class ResearchStore:
         if not values:
             return
         sets = ", ".join(f"{k} = ?" for k in values)
-        with self._connect() as conn:
-            conn.execute(f"UPDATE research_jobs SET {sets} WHERE job_id = ?",
-                         [*values.values(), job_id])
-            conn.commit()
+        self._run_write(lambda conn: conn.execute(
+            f"UPDATE research_jobs SET {sets} WHERE job_id = ?",
+            [*values.values(), job_id],
+        ))
 
     def get_job(self, job_id: str) -> Optional[dict]:
         with self._connect() as conn:
