@@ -85,6 +85,20 @@ def deployment_readiness(probe: bool = False):
     return readiness.run_checks(probe=probe)
 
 
+@router.get(
+    "/api/system/hardware",
+    summary="Detected GPU, CPU, RAM, disk, and compute-device acceleration status",
+    tags=["system"],
+)
+def system_hardware(refresh: bool = False):
+    """Hardware and GPU acceleration report for Settings -> System & Hardware."""
+    from services import compute_device
+
+    if refresh:
+        compute_device.reset_caches()
+    return compute_device.hardware_profile()
+
+
 @router.get("/health", tags=["health"])
 def health(request: Request, collection_id: str = "default"):
     """Is the app up, plus collection counts for a caller entitled to them.

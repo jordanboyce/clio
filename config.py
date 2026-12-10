@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # /api/agent/config. AWS Bedrock is intentionally absent: it uses the AWS
 # SigV4 credential chain (configured server-side), not a header key.
 CLOUD_AI_PROVIDERS = ("anthropic", "openai", "grok", "google", "openrouter", "ollama_cloud", "openai_compatible")
-ALL_AI_PROVIDERS = CLOUD_AI_PROVIDERS + ("ollama",)
+ALL_AI_PROVIDERS = CLOUD_AI_PROVIDERS + ("ollama", "llamacpp")
 
 # Providers that no longer exist. A saved config naming one gets this
 # sentence instead of a call to an endpoint that is gone.
@@ -296,18 +296,27 @@ class Settings(BaseSettings):
     # Both backends run the same weights, so switching never forces a
     # re-index (see services/embedder.py: embedding_signature).
     local_embedding_backend: Literal["auto", "fastembed", "sentence-transformers"] = "auto"
-    # Where Clio's own models run: the local embedding model, the reranker
-    # and Whisper (services/compute_device.py). The chat model is not one of
-    # them; Ollama or its endpoint picks its own hardware.
+    # Where Clio's own models run: the local embedding model, the reranker,
+    # Whisper, and managed llama.cpp local LLMs (services/compute_device.py).
     #   auto      a GPU when the installed runtime can drive one, else the CPU
     #   cpu       never a GPU
-    #   cuda      an NVIDIA GPU (the :gpu image, or onnxruntime-gpu)
+    #   cuda      an NVIDIA GPU (built into standard amd64 images, or onnxruntime-gpu)
     #   directml  any DirectX 12 GPU on Windows (onnxruntime-directml);
     #             Whisper stays on the CPU
     # A GPU that cannot be used falls back to the CPU and the readiness
-    # report says why. The default image has no GPU code: use the :gpu image.
-    # GPU or CPU, the vectors are the same, so changing it never re-indexes.
+    # report says why. GPU or CPU, the vectors are the same, so changing it
+    # never re-indexes.
     compute_device: Literal["auto", "cpu", "cuda", "directml"] = "auto"
+    # Managed local llama.cpp server settings (Hermes-style built-in local LLMs).
+    # Models are downloaded as GGUF files into DATA_DIR/models/gguf/ and served
+    # locally via llama-server on loopback.
+    llamacpp_base_url: str = "http://127.0.0.1:8089/v1"
+    llamacpp_port: int = 8089
+    llamacpp_binary: str = ""
+    llamacpp_active_model: str = ""
+    llamacpp_ctx_size: int = 0            # 0 = auto-fit from hardware memory
+    llamacpp_gpu_layers: int = -1         # -1 = auto-fit from detected GPU/VRAM
+    llamacpp_idle_unload_minutes: int = 15  # 0 = keep loaded until stopped
     # Model for every non-local provider; empty = the provider's default.
     # OLLAMA_EMBEDDING_MODEL is the pre-2026-09 name and still works.
     remote_embedding_model: str = Field(

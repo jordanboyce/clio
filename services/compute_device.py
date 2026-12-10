@@ -478,3 +478,404 @@ def gpu_unused_reason(report: Optional[Dict[str, Any]] = None) -> Optional[str]:
         return (f"The {' and '.join(fell_back)} asked for the GPU ({gpu}) but loaded on the CPU: "
                 "onnxruntime could not load the CUDA or cuDNN libraries. The server log names the one missing.")
     return None
+
+
+# ── Cross-platform hardware profile (GPU, VRAM, RAM, CPU, disk) ─────────────
+# Used by Settings -> System & Hardware and by Local Models (llama.cpp) to
+# select the optimal inference backend and rate GGUF models against this
+# machine's actual memory and compute capabilities.
+
+def _in_container() -> bool:
+    import os
+    from pathlib import Path
+
+    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
+        return True
+    try:
+        cgroup = Path("/proc/1/cgroup").read_text(encoding="utf-8", errors="ignore")
+        return any(tok in cgroup for tok in ("docker", "kubepods", "containerd", "podman", "lxc"))
+    except OSError:
+        return bool(os.environ.get("container"))
+
+
+def _cpu_info() -> Tuple[str, int]:
+    import os
+    import platform
+    from pathlib import Path
+
+    cores = os.cpu_count() or 1
+    name = platform.processor() or ""
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True, text=True, timeout=3,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                name = out.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    elif sys.platform.startswith("linux") and not name:
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.lower().startswith("model name"):
+                    _, _, val = line.partition(":")
+                    if val.strip():
+                        name = val.strip()
+                        break
+        except OSError:
+            pass
+    return (name or platform.machine() or "CPU", cores)
+
+
+def _memory_info_mb() -> Tuple[int, int]:
+    """Return (ram_total_mb, ram_available_mb). Falls back to (0, 0) if unknown."""
+    from pathlib import Path
+
+    if sys.platform.startswith("linux"):
+        try:
+            values: Dict[str, int] = {}
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    values[parts[0].rstrip(":")] = int(parts[1])  # kB
+            total_kb = values.get("MemTotal", 0)
+            avail_kb = values.get("MemAvailable", values.get("MemFree", 0))
+            return total_kb // 1024, avail_kb // 1024
+        except OSError:
+            return 0, 0
+    if sys.platform == "darwin":
+        total_mb = 0
+        avail_mb = 0
+        try:
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=3)
+            if out.returncode == 0 and out.stdout.strip().isdigit():
+                total_mb = int(out.stdout.strip()) // (1024 * 1024)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=3)
+            if out.returncode == 0:
+                page_size = 4096
+                pages_free = 0
+                for line in out.stdout.splitlines():
+                    if "page size of" in line:
+                        for tok in line.split():
+                            if tok.isdigit():
+                                page_size = int(tok)
+                                break
+                    elif line.startswith(("Pages free:", "Pages inactive:", "Pages speculative:")):
+                        num = line.split(":", 1)[1].strip().rstrip(".")
+                        if num.isdigit():
+                            pages_free += int(num)
+                avail_mb = (pages_free * page_size) // (1024 * 1024)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return total_mb, avail_mb or int(total_mb * 0.7)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return int(stat.ullTotalPhys // (1024 * 1024)), int(stat.ullAvailPhys // (1024 * 1024))
+        except Exception:  # noqa: BLE001
+            return 0, 0
+    return 0, 0
+
+
+def _disk_info_mb() -> Tuple[int, int]:
+    """Return (disk_total_mb, disk_free_mb) for DATA_DIR."""
+    try:
+        from config import settings
+
+        target = settings.data_dir
+        target.mkdir(parents=True, exist_ok=True)
+        usage = shutil.disk_usage(target)
+        return int(usage.total // (1024 * 1024)), int(usage.free // (1024 * 1024))
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
+def _detect_nvidia_devices() -> List[Dict[str, Any]]:
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return []
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=name,memory.total,memory.free,driver_version,compute_cap",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if out.returncode != 0:
+        return []
+    devices: List[Dict[str, Any]] = []
+    for line in out.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        name = parts[0] if parts else "NVIDIA GPU"
+        total_mb = int(float(parts[1])) if len(parts) > 1 and _is_number(parts[1]) else 0
+        free_mb = int(float(parts[2])) if len(parts) > 2 and _is_number(parts[2]) else total_mb
+        driver = parts[3] if len(parts) > 3 and parts[3] and parts[3] != "[N/A]" else None
+        cap = parts[4] if len(parts) > 4 and parts[4] and parts[4] != "[N/A]" else None
+        devices.append({
+            "name": name,
+            "vendor": "nvidia",
+            "backend": "cuda",
+            "vram_total_mb": total_mb,
+            "vram_free_mb": free_mb,
+            "unified_memory": False,
+            "driver_version": driver,
+            "compute_capability": cap,
+        })
+    return devices
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _detect_apple_silicon(ram_total_mb: int, ram_available_mb: int) -> List[Dict[str, Any]]:
+    import platform
+
+    if sys.platform != "darwin" or platform.machine().lower() not in ("arm64", "aarch64"):
+        return []
+    cpu_name, _ = _cpu_info()
+    # macOS Metal allows ~75% of unified memory for GPU allocations by default.
+    vram_total = int(ram_total_mb * 0.75) if ram_total_mb else 0
+    vram_free = min(vram_total, int(ram_available_mb * 0.85)) if ram_available_mb else vram_total
+    return [{
+        "name": f"{cpu_name} (Metal)" if "Apple" in cpu_name else "Apple Silicon GPU (Metal)",
+        "vendor": "apple",
+        "backend": "metal",
+        "vram_total_mb": vram_total,
+        "vram_free_mb": vram_free,
+        "unified_memory": True,
+        "driver_version": None,
+        "compute_capability": None,
+    }]
+
+
+def _detect_linux_drm_devices() -> List[Dict[str, Any]]:
+    """Detect AMD (ROCm/Vulkan) or Intel (Vulkan) GPUs from Linux sysfs."""
+    from pathlib import Path
+
+    if not sys.platform.startswith("linux"):
+        return []
+    drm = Path("/sys/class/drm")
+    if not drm.exists():
+        return []
+    devices: List[Dict[str, Any]] = []
+    has_kfd = Path("/dev/kfd").exists()
+    for card in sorted(drm.glob("card[0-9]*")):
+        if "-" in card.name:
+            continue
+        dev_dir = card / "device"
+        vendor_file = dev_dir / "vendor"
+        if not vendor_file.exists():
+            continue
+        try:
+            vendor_hex = vendor_file.read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            continue
+        if vendor_hex == "0x1002":  # AMD
+            total_mb = 0
+            used_mb = 0
+            try:
+                total_mb = int((dev_dir / "mem_info_vram_total").read_text().strip()) // (1024 * 1024)
+                used_mb = int((dev_dir / "mem_info_vram_used").read_text().strip()) // (1024 * 1024)
+            except (OSError, ValueError):
+                pass
+            name = "AMD Radeon GPU"
+            try:
+                prod = (dev_dir / "product_name").read_text(encoding="utf-8").strip()
+                if prod:
+                    name = prod
+            except OSError:
+                pass
+            devices.append({
+                "name": name,
+                "vendor": "amd",
+                "backend": "rocm" if has_kfd else "vulkan",
+                "vram_total_mb": total_mb,
+                "vram_free_mb": max(0, total_mb - used_mb) if total_mb else 0,
+                "unified_memory": False,
+                "driver_version": None,
+                "compute_capability": None,
+            })
+        elif vendor_hex == "0x8086":  # Intel
+            devices.append({
+                "name": "Intel GPU",
+                "vendor": "intel",
+                "backend": "vulkan",
+                "vram_total_mb": 0,
+                "vram_free_mb": 0,
+                "unified_memory": True,
+                "driver_version": None,
+                "compute_capability": None,
+            })
+    return devices
+
+
+def _detect_windows_wmi_devices() -> List[Dict[str, Any]]:
+    """Fallback GPU detection on Windows when nvidia-smi is unavailable."""
+    if sys.platform != "win32":
+        return []
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if not ps:
+        return []
+    try:
+        out = subprocess.run(
+            [ps, "-NoProfile", "-Command",
+             "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Compress"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if out.returncode != 0 or not out.stdout.strip():
+            return []
+        import json as _json
+
+        parsed = _json.loads(out.stdout)
+        items = parsed if isinstance(parsed, list) else [parsed]
+        devices: List[Dict[str, Any]] = []
+        for item in items:
+            name = str(item.get("Name") or "").strip()
+            if not name or "microsoft basic" in name.lower():
+                continue
+            ram_bytes = int(item.get("AdapterRAM") or 0)
+            vram_mb = ram_bytes // (1024 * 1024) if ram_bytes > 0 else 0
+            low = name.lower()
+            vendor = "nvidia" if "nvidia" in low else ("amd" if ("amd" in low or "radeon" in low) else ("intel" if "intel" in low else "other"))
+            backend = "cuda" if vendor == "nvidia" else "vulkan"
+            devices.append({
+                "name": name,
+                "vendor": vendor,
+                "backend": backend,
+                "vram_total_mb": vram_mb,
+                "vram_free_mb": vram_mb,
+                "unified_memory": vendor == "intel",
+                "driver_version": None,
+                "compute_capability": None,
+            })
+        return devices
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def gpu_devices() -> List[Dict[str, Any]]:
+    """Structured list of GPUs visible to this process across platforms."""
+    nvidia = _detect_nvidia_devices()
+    if nvidia:
+        return nvidia
+    ram_total, ram_avail = _memory_info_mb()
+    apple = _detect_apple_silicon(ram_total, ram_avail)
+    if apple:
+        return apple
+    drm = _detect_linux_drm_devices()
+    if drm:
+        return drm
+    return _detect_windows_wmi_devices()
+
+
+def _recommended_llama_backend(gpus: Sequence[Dict[str, Any]]) -> str:
+    if setting() == "cpu":
+        return "cpu"
+    for g in gpus:
+        if g.get("vendor") == "nvidia":
+            return "cuda"
+    for g in gpus:
+        if g.get("vendor") == "apple":
+            return "metal"
+    for g in gpus:
+        if g.get("backend") == "rocm":
+            return "rocm"
+    for g in gpus:
+        if g.get("backend") == "vulkan" and (g.get("vram_total_mb", 0) >= 2048 or g.get("vendor") == "amd"):
+            return "vulkan"
+    return "cpu"
+
+
+def _format_gb(mb: int) -> str:
+    if mb <= 0:
+        return "0 GB"
+    gb = mb / 1024.0
+    return f"{gb:.0f} GB" if gb >= 10 else f"{gb:.1f} GB"
+
+
+def hardware_profile() -> Dict[str, Any]:
+    """Full hardware & acceleration summary for UI and local-model sizing."""
+    import platform
+
+    cpu_name, cpu_cores = _cpu_info()
+    ram_total_mb, ram_available_mb = _memory_info_mb()
+    disk_total_mb, disk_free_mb = _disk_info_mb()
+    gpus = gpu_devices()
+    backend = _recommended_llama_backend(gpus)
+    unified = any(g.get("unified_memory") for g in gpus) and any(g.get("vendor") == "apple" for g in gpus)
+    vram_total_mb = sum(int(g.get("vram_total_mb") or 0) for g in gpus)
+    vram_free_mb = sum(int(g.get("vram_free_mb") or 0) for g in gpus)
+
+    os_name = "darwin" if sys.platform == "darwin" else ("windows" if sys.platform == "win32" else "linux")
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else ("x86_64" if machine in ("x86_64", "amd64") else machine)
+
+    if gpus:
+        primary = gpus[0]
+        if primary.get("unified_memory") and primary.get("vendor") == "apple":
+            summary = f"{primary['name']} · {_format_gb(ram_total_mb)} unified memory"
+        else:
+            count_prefix = f"{len(gpus)}× " if len(gpus) > 1 else ""
+            vram_part = f" ({_format_gb(vram_total_mb)} VRAM)" if vram_total_mb > 0 else ""
+            ram_part = f" · {_format_gb(ram_total_mb)} RAM" if ram_total_mb > 0 else ""
+            summary = f"{count_prefix}{primary['name']}{vram_part}{ram_part}"
+    else:
+        ram_part = f" · {_format_gb(ram_total_mb)} RAM" if ram_total_mb > 0 else ""
+        summary = f"CPU ({cpu_cores} cores){ram_part}"
+
+    return {
+        "os": os_name,
+        "arch": arch,
+        "in_container": _in_container(),
+        "cpu_name": cpu_name,
+        "cpu_cores": cpu_cores,
+        "ram_total_mb": ram_total_mb,
+        "ram_available_mb": ram_available_mb,
+        "disk_total_mb": disk_total_mb,
+        "disk_free_mb": disk_free_mb,
+        "gpus": gpus,
+        "vram_total_mb": vram_total_mb,
+        "vram_free_mb": vram_free_mb,
+        "unified_memory": unified,
+        "recommended_llama_backend": backend,
+        "summary": summary,
+        "compute": status(),
+    }
+
+
+def reset_caches() -> None:
+    """Clear cached hardware probes (e.g. after changing COMPUTE_DEVICE)."""
+    onnx_available_providers.cache_clear()
+    nvidia_gpus.cache_clear()
+    _cublas_loadable.cache_clear()
+    _warned.clear()
+

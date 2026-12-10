@@ -18,6 +18,21 @@ REM Install dependencies if needed
 if not exist "venv\.installed" (
     echo Installing dependencies...
     pip install -r requirements.txt -c constraints.txt
+    if /I not "%COMPUTE_DEVICE%"=="cpu" (
+        where nvidia-smi >nul 2>nul
+        if not errorlevel 1 (
+            nvidia-smi >nul 2>nul
+            if not errorlevel 1 (
+                echo NVIDIA GPU detected - installing CUDA GPU runtime...
+                pip uninstall -y onnxruntime >nul 2>nul
+                pip install -r requirements-gpu.txt --extra-index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/
+                if errorlevel 1 (
+                    echo WARNING: GPU runtime install failed; falling back to CPU onnxruntime.
+                    pip install -r requirements.txt -c constraints.txt
+                )
+            )
+        )
+    )
     type nul > venv\.installed
 )
 

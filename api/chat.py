@@ -1822,6 +1822,13 @@ def _provider_from_headers(x_ai_provider: str, api_key, x_ai_base_url, model=Non
         if x_ai_base_url:
             extra["base_url"] = x_ai_base_url
         return create_provider("ollama", **extra)
+    if x_ai_provider == "llamacpp":
+        extra = {}
+        if model:
+            extra["model"] = model
+        if x_ai_base_url:
+            extra["base_url"] = x_ai_base_url
+        return create_provider("llamacpp", **extra)
     if x_ai_provider == "openai_compatible":
         from config import settings
         if not x_ai_base_url and not (
@@ -2079,7 +2086,7 @@ def list_provider_models(  # sync: provider round-trip runs in the threadpool
     api_key = x_ai_key
     # A team key is listed against its own provider's endpoint only, never a
     # base URL the request chose (services.ai_service.server_key_allowed).
-    if not api_key and x_ai_provider != "ollama" and server_key_allowed(x_ai_provider, x_ai_base_url):
+    if not api_key and x_ai_provider not in ("ollama", "llamacpp") and server_key_allowed(x_ai_provider, x_ai_base_url):
         try:
             from services.app_database import app_db
             api_key = app_db.get_agent_api_key(x_ai_provider) or None
@@ -2138,7 +2145,9 @@ async def get_deployment_ai_default():
     from services.data_controls import model_is_external
 
     base_url = settings.ai_base_url or (
-        settings.ollama_base_url if provider == "ollama" else ""
+        settings.ollama_base_url if provider == "ollama" else (
+            settings.llamacpp_base_url if provider == "llamacpp" else ""
+        )
     )
     return {
         "configured": True,
@@ -2147,7 +2156,7 @@ async def get_deployment_ai_default():
         "external": model_is_external(provider, base_url),
         "provider": provider,
         "label": settings.ai_provider_label or _DEFAULT_PROVIDER_LABELS.get(provider, provider),
-        "model": settings.ai_model,
+        "model": settings.ai_model or (settings.llamacpp_active_model if provider == "llamacpp" else ""),
         "base_url": base_url,
         "key_configured": bool(settings.ai_api_key),
         "offline_mode": settings.offline_mode,
@@ -2160,6 +2169,7 @@ async def get_deployment_ai_default():
 _DEFAULT_PROVIDER_LABELS = {
     "openai_compatible": "Private endpoint",
     "ollama": "Ollama",
+    "llamacpp": "Local Models (llama.cpp)",
     "anthropic": "Anthropic",
     "openai": "OpenAI",
     "google": "Google Gemini",

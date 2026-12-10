@@ -1010,28 +1010,31 @@ NVIDIA GPU they run several times faster. Measured on a laptop GTX 1060
 A data-centre GPU gains more. The chat model is not one of the three:
 Ollama, vLLM or whatever serves it uses its own GPU.
 
-**Docker.** The default images carry no GPU code. Use `:gpu`, the full image
-with CUDA 12 builds of onnxruntime, PyTorch and CTranslate2 (10 GB unpacked
-against 3 GB, almost all of it CUDA libraries), and give the container the GPU:
+**Docker.** The standard `amd64` images (`:latest`, `:slim`, `:bge`, `:bge-slim`,
+plus the `:gpu` / `:bge-gpu` alias tags) all include CUDA 12 GPU support out of
+the box (`GPU=auto` by default, with automatic CPU fallback whenever no GPU is
+attached). Pass `--build-arg GPU=0` if you want a smaller CPU-only build.
+
+To let the container use your host NVIDIA GPU, pass `--gpus all`:
 
 ```bash
-docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:gpu
+docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:latest
 ```
 
-With compose, layer `docker-compose.gpu.yml` over the usual file (it builds or
-runs the GPU image and reserves the GPU):
+With compose, layer `docker-compose.gpu.yml` over `docker-compose.yml` to reserve
+the host GPU(s) for the standard image:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 ```
 
 The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container
 Toolkit; Docker Desktop on Windows has it with the WSL 2 backend.
 `docker run --rm --gpus all ubuntu nvidia-smi` shows whether a container can
-see the GPU. Apptainer: `apptainer pull clio.sif docker://ghcr.io/jordanboyce/clio:gpu`,
-then add `--nv` to `apptainer run`. `:bge-gpu` is the same image built around
-`BAAI/bge-small-en-v1.5`, for an install that uses `:bge` today
-([AIRGAP.md](AIRGAP.md#changing-the-embedding-model) before switching models).
+see the GPU. Apptainer: `apptainer pull clio.sif docker://ghcr.io/jordanboyce/clio:latest`,
+then add `--nv` to `apptainer run`. Built-in local LLMs (`Settings -> Local Models`,
+powered by `llama.cpp`) also detect the GPU and pick models and quantizations
+that fit your VRAM automatically.
 
 The image is CUDA 12, not 13, on purpose: CUDA 13 needs a 2025 driver (580+)
 and drops GPUs older than 2018, and a cluster's driver is rarely that new.

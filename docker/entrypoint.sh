@@ -23,6 +23,23 @@ if [ -z "${ENABLE_OCR+set}" ] && command -v tesseract >/dev/null 2>&1; then
     export ENABLE_OCR=true
 fi
 
+# Detect attached GPU hardware on startup so operators immediately know whether
+# the container was given a GPU (and which runtime path will accelerate models).
+if [ "${COMPUTE_DEVICE:-auto}" != "cpu" ]; then
+    if command -v nvidia-smi >/dev/null 2>&1; then
+        GPU_SUMMARY="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+        if [ -n "$GPU_SUMMARY" ]; then
+            echo "entrypoint: detected NVIDIA GPU ($GPU_SUMMARY) — GPU acceleration enabled (COMPUTE_DEVICE=${COMPUTE_DEVICE:-auto})"
+        fi
+    elif [ -e /dev/nvidia0 ]; then
+        echo "entrypoint: detected /dev/nvidia0 — NVIDIA GPU acceleration enabled (COMPUTE_DEVICE=${COMPUTE_DEVICE:-auto})"
+    elif [ -e /dev/kfd ]; then
+        echo "entrypoint: detected /dev/kfd (AMD ROCm GPU device)"
+    elif ls /dev/dri/renderD* >/dev/null 2>&1; then
+        echo "entrypoint: detected DRM render device for Vulkan/GPU compute"
+    fi
+fi
+
 CA_DIR="${EXTRA_CA_CERTS_DIR:-/certs/ca}"
 
 ca_files() {

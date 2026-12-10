@@ -228,6 +228,18 @@ CATALOG: dict = {
             _p(r"(image|canvas|stable-diffusion|sd3)", kinds=["image"]),
         ],
     },
+    "llamacpp": {
+        "id_pattern": None,
+        "default_model": None,
+        "fast_model": None,
+        "vision_model": None,
+        "recommended": [],
+        "patterns": [
+            _p(r"embed", kinds=["embedding"]),
+            _p(r"(llava|-vl\b|-vl-|vision|gemma-?3|gemma-?4)", kinds=["chat"], vision=True),
+            _p(r".*", kinds=["chat"], tools=True),
+        ],
+    },
     "openai_compatible": {
         # Any server at all: nothing to recommend, and only the broadest name
         # patterns. Everything here is reported as "pattern".

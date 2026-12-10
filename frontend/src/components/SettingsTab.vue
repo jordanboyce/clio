@@ -1,46 +1,146 @@
 <template>
-  <div class="max-w-4xl mx-auto">
+  <div class="max-w-5xl mx-auto">
 
     <!-- ── Page header: title + basic/advanced depth switch ── -->
     <PageHeader
       title="Settings"
-      :subtitle="advanced ? 'Everything, including expert tuning.' : 'The essentials. Switch to Advanced for expert tuning.'"
+      :subtitle="advanced ? 'Everything, including hardware & engine tuning.' : 'The essentials. Switch to Advanced for expert tuning.'"
       divider
     >
       <template #actions>
-      <div class="join" role="group" aria-label="Settings depth">
-        <button
-          class="btn btn-xs join-item px-3"
-          :class="!advanced ? 'btn-active' : 'btn-ghost'"
-          @click="settingsMode = 'basic'"
-          :aria-pressed="!advanced"
-        >Basic</button>
-        <button
-          class="btn btn-xs join-item px-3"
-          :class="advanced ? 'btn-active' : 'btn-ghost'"
-          @click="settingsMode = 'advanced'"
-          :aria-pressed="advanced"
-        >Advanced</button>
-      </div>
+        <div class="join" role="group" aria-label="Settings depth">
+          <button
+            class="btn btn-xs join-item px-3"
+            :class="!advanced ? 'btn-active' : 'btn-ghost'"
+            @click="settingsMode = 'basic'"
+            :aria-pressed="!advanced"
+          >Basic</button>
+          <button
+            class="btn btn-xs join-item px-3"
+            :class="advanced ? 'btn-active' : 'btn-ghost'"
+            @click="settingsMode = 'advanced'"
+            :aria-pressed="advanced"
+          >Advanced</button>
+        </div>
       </template>
     </PageHeader>
 
+    <!-- ── Quiet active-configuration overview strip ── -->
+    <div
+      class="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-box border border-base-300/80 bg-base-200/35 px-4 py-2.5 text-xs"
+      data-testid="settings-overview-strip"
+    >
+      <button
+        type="button"
+        class="flex items-center gap-1.5 text-left hover:text-base-content transition-colors min-w-0"
+        @click="activeSection = activeProviderId === 'llamacpp' ? 'local-models' : 'providers'"
+      >
+        <span class="text-base-content/50">Answers:</span>
+        <span class="font-medium text-base-content truncate max-w-[200px]">{{ overviewModelLabel }}</span>
+      </button>
+      <span class="text-base-content/20 hidden sm:inline" aria-hidden="true">|</span>
+      <button
+        type="button"
+        class="flex items-center gap-1.5 text-left hover:text-base-content transition-colors min-w-0"
+        @click="activeSection = 'indexing'"
+      >
+        <span class="text-base-content/50">Search:</span>
+        <span class="font-medium text-base-content truncate max-w-[180px]">{{ embeddingInUse || 'Built-in' }}</span>
+      </button>
+      <span class="text-base-content/20 hidden sm:inline" aria-hidden="true">|</span>
+      <button
+        type="button"
+        class="flex items-center gap-1.5 text-left hover:text-base-content transition-colors min-w-0"
+        @click="activeSection = 'system'"
+      >
+        <span class="text-base-content/50">Hardware:</span>
+        <span class="font-medium text-base-content truncate max-w-[220px]">{{ overviewHardwareLabel }}</span>
+      </button>
+      <span v-if="systemInfo.offline_mode" class="inline-flex items-center gap-1 text-success font-medium ml-auto">
+        <ShieldCheck :size="12" aria-hidden="true" /> Air-gapped
+      </span>
+    </div>
+
     <div class="flex flex-col sm:flex-row gap-4 sm:gap-10 items-stretch sm:items-start">
 
-      <!-- ── Section rail ── -->
-      <nav class="w-40 flex-shrink-0 sticky top-2 hidden sm:block" aria-label="Settings sections">
-        <ul class="space-y-0.5">
-          <li v-for="s in SECTIONS" :key="s.id">
-            <button
-              class="w-full text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors"
-              :class="activeSection === s.id
-                ? 'bg-base-200 font-semibold text-base-content'
-                : 'text-base-content/55 hover:text-base-content hover:bg-base-200/50'"
-              @click="activeSection = s.id"
-              :aria-current="activeSection === s.id ? 'true' : undefined"
-            >{{ s.label }}</button>
-          </li>
-        </ul>
+      <!-- ── Grouped section rail + instant settings search ── -->
+      <nav class="w-48 flex-shrink-0 sticky top-2 hidden sm:block space-y-4" aria-label="Settings sections">
+        <div class="relative">
+          <Search :size="13" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-base-content/45 pointer-events-none" aria-hidden="true" />
+          <input
+            v-model.trim="settingsQuery"
+            type="search"
+            placeholder="Find a setting…"
+            aria-label="Search settings"
+            data-testid="settings-search-input"
+            class="input input-bordered input-xs w-full pl-7 pr-6 bg-base-100"
+          />
+          <button
+            v-if="settingsQuery"
+            type="button"
+            class="absolute right-1.5 top-1/2 -translate-y-1/2 text-base-content/45 hover:text-base-content"
+            aria-label="Clear settings search"
+            @click="settingsQuery = ''"
+          >
+            <X :size="12" aria-hidden="true" />
+          </button>
+        </div>
+
+        <!-- Instant search matches -->
+        <div v-if="settingsQuery" class="space-y-1" data-testid="settings-search-results">
+          <p v-if="!settingsSearchResults.length" class="text-xs text-base-content/50 px-2 py-1">
+            No settings matched "{{ settingsQuery }}".
+          </p>
+          <button
+            v-for="hit in settingsSearchResults"
+            :key="`${hit.section}-${hit.label}`"
+            type="button"
+            class="w-full text-left px-2.5 py-1.5 rounded-md text-xs hover:bg-base-200/70 transition-colors"
+            @click="jumpToSetting(hit)"
+          >
+            <span class="block font-medium text-base-content">{{ hit.label }}</span>
+            <span class="block text-[11px] text-base-content/50">
+              {{ sectionLabelById(hit.section) }}<template v-if="hit.advanced"> · Advanced</template>
+            </span>
+          </button>
+        </div>
+
+        <!-- Grouped navigation -->
+        <div v-else class="space-y-4">
+          <div v-for="grp in SECTION_GROUPS" :key="grp.id">
+            <div class="px-2.5 mb-1 text-[10px] uppercase tracking-[0.14em] font-semibold text-base-content/45">
+              {{ grp.title }}
+            </div>
+            <ul class="space-y-0.5">
+              <li v-for="s in grp.items" :key="s.id">
+                <button
+                  class="w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors"
+                  :class="activeSection === s.id
+                    ? 'bg-base-200 font-semibold text-base-content'
+                    : 'text-base-content/60 hover:text-base-content hover:bg-base-200/50'"
+                  @click="activeSection = s.id"
+                  :aria-current="activeSection === s.id ? 'true' : undefined"
+                  :data-testid="`settings-nav-${s.id}`"
+                >
+                  <span class="truncate">{{ s.label }}</span>
+                  <span
+                    v-if="s.id === 'local-models' && localModelsSummary.activeDownloads > 0"
+                    class="text-[10px] font-medium text-primary tabular-nums"
+                  >{{ localModelsSummary.activeDownloads }}↓</span>
+                  <span
+                    v-else-if="s.id === 'local-models' && localModelsSummary.running"
+                    class="w-1.5 h-1.5 rounded-full bg-success flex-shrink-0"
+                    title="Local model running"
+                  ></span>
+                  <span
+                    v-else-if="s.id === 'system' && hardwareProfile?.gpus?.length"
+                    class="text-[10px] font-medium text-success uppercase tracking-wide"
+                  >GPU</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
       </nav>
 
       <!-- Mobile: section picker replaces the rail (inline at the top, so
@@ -51,12 +151,27 @@
           class="select select-bordered select-sm w-full"
           aria-label="Settings section"
         >
-          <option v-for="s in SECTIONS" :key="s.id" :value="s.id">{{ s.label }}</option>
+          <optgroup v-for="grp in SECTION_GROUPS" :key="grp.id" :label="grp.title">
+            <option v-for="s in grp.items" :key="s.id" :value="s.id">{{ s.label }}</option>
+          </optgroup>
         </select>
       </div>
 
       <!-- ── Content column ── -->
       <div class="flex-1 min-w-0 max-w-2xl pb-8">
+
+        <!-- ═══ Local Models (llama.cpp) ═══ -->
+        <section v-show="activeSection === 'local-models'" aria-labelledby="settings-local-models">
+          <h2 id="settings-local-models" class="sr-only">Local Models (llama.cpp)</h2>
+          <LocalModelsSettings
+            :locked="serverConfigLocked"
+            :advanced="advanced"
+            :offline="systemInfo.offline_mode"
+            :active="activeSection === 'local-models'"
+            @activated="onLocalModelActivated"
+            @status-updated="onLocalModelsStatus"
+          />
+        </section>
 
         <!-- ═══ General ═══ -->
         <section v-show="activeSection === 'general'" aria-labelledby="settings-general">
@@ -403,8 +518,28 @@
 
                     <div v-if="expandedProvider === row.id" class="border-t border-base-300 bg-base-200/30 px-4 py-4 space-y-4">
 
+                      <!-- Built-in Local Models (llama.cpp) -->
+                      <template v-if="row.id === 'llamacpp'">
+                        <p class="text-xs text-base-content/65 leading-relaxed max-w-[56ch]">
+                          Clio manages <code class="font-mono">llama.cpp</code> and hardware-matched GGUF downloads
+                          directly on this server. Open <strong>Local Models</strong> to install the runtime, browse
+                          models sized for your GPU/RAM, and download or switch weights.
+                        </p>
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <button type="button" class="btn btn-sm btn-primary" @click="activeSection = 'local-models'">
+                            Open Local Models
+                          </button>
+                          <button v-if="isProviderConfigured('llamacpp') && activeProviderId !== 'llamacpp'" class="btn btn-sm btn-ghost" @click="setDefaultProvider('llamacpp')">
+                            Use as default
+                          </button>
+                          <button v-if="isProviderConfigured('llamacpp')" class="btn btn-sm btn-ghost text-error ml-auto" @click="removeProvider('llamacpp')">
+                            Disconnect
+                          </button>
+                        </div>
+                      </template>
+
                       <!-- Ollama -->
-                      <template v-if="row.id === 'ollama'">
+                      <template v-else-if="row.id === 'ollama'">
                         <div class="form-control">
                           <label class="label p-0 pb-1" for="ollama-base-url"><span class="label-text text-sm font-medium">Address</span></label>
                           <input id="ollama-base-url" v-model="editBuffer.baseUrl" type="url" placeholder="http://localhost:11434" class="input input-bordered input-sm w-full" />
@@ -1121,42 +1256,17 @@
           </div>
         </section>
 
-        <!-- ═══ System ═══ -->
+        <!-- ═══ System & Hardware ═══ -->
         <section v-show="activeSection === 'system'" aria-labelledby="settings-system">
-          <h2 id="settings-system" class="sr-only">System</h2>
-
-          <p class="text-[13px] text-base-content/55 leading-relaxed mb-5">
-            Server configuration — set via <code class="text-xs">.env</code> or the environment, read-only here.
-          </p>
-
-          <dl class="divide-y divide-base-300/50 text-sm">
-            <div class="flex items-center justify-between gap-8 py-3">
-              <dt class="text-base-content/55">Deployment</dt>
-              <dd class="font-medium flex items-center gap-1.5">
-                <ShieldCheck v-if="systemInfo.offline_mode" :size="14" class="text-success" aria-hidden="true" />
-                {{ systemInfo.offline_mode ? 'Air-gapped (offline mode)' : 'Standard' }}
-              </dd>
-            </div>
-            <div class="flex items-center justify-between gap-8 py-3">
-              <dt class="text-base-content/55">Database</dt>
-              <dd class="font-medium">{{ systemInfo.db_backend === 'postgresql' ? 'PostgreSQL' : 'SQLite' }}</dd>
-            </div>
-            <div class="flex items-center justify-between gap-8 py-3">
-              <dt class="text-base-content/55">Private collections</dt>
-              <dd class="font-medium">{{ systemInfo.private_collections ? 'On' : 'Off' }}</dd>
-            </div>
-            <div class="flex items-center justify-between gap-8 py-3">
-              <dt class="text-base-content/55">User</dt>
-              <dd class="font-medium">{{ systemInfo.user_id || 'default' }}</dd>
-            </div>
-          </dl>
-
-          <p v-if="systemInfo.offline_mode" class="text-xs text-base-content/50 mt-4 leading-relaxed max-w-[56ch]">
-            {{ aiText('Cloud AI providers are disabled and models load from the local cache only.') }}
-            This deployment makes no outbound connections beyond the endpoints configured on your network.
-          </p>
-
-          <EnvironmentSettings />
+          <h2 id="settings-system" class="sr-only">System &amp; Hardware</h2>
+          <SystemHardwareSettings
+            :system-info="systemInfo"
+            :locked="serverConfigLocked"
+            :active="activeSection === 'system'"
+            :initial-compute-device="computeDeviceSetting"
+            @hardware-loaded="onHardwareLoaded"
+            @compute-changed="computeDeviceSetting = $event"
+          />
         </section>
 
         <!-- (The Access section moved to the Admin tab, next to usage.) -->
@@ -1226,7 +1336,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import http from '../utils/http'
 import { researchApi } from '../utils/researchApi.js'
-import { ChevronDown, Check, Plus, RefreshCw, ShieldCheck, ShieldAlert, AlertTriangle, X, Pencil, Copy, Upload, Trash2, Moon, SunMedium } from 'lucide-vue-next'
+import { ChevronDown, Check, Plus, RefreshCw, Search, ShieldCheck, ShieldAlert, AlertTriangle, X, Pencil, Copy, Upload, Trash2, Moon, SunMedium } from 'lucide-vue-next'
 import { countOf } from '../utils/format'
 import { copyOrShow } from '../utils/clipboard'
 import PageHeader from './PageHeader.vue'
@@ -1255,7 +1365,8 @@ import { useUserStore } from '../stores/userStore'
 import { useProviderStore } from '../stores/providerStore'
 import CustomFileTypes from './CustomFileTypes.vue'
 import FeatureSettings from './FeatureSettings.vue'
-import EnvironmentSettings from './EnvironmentSettings.vue'
+import LocalModelsSettings from './LocalModelsSettings.vue'
+import SystemHardwareSettings from './SystemHardwareSettings.vue'
 import CoverageReportPanel from './CoverageReportPanel.vue'
 import AnswerModelSelect from './AnswerModelSelect.vue'
 import { chunkFit, embeddingModelFacts, switchCostSentence } from '../utils/embeddingChoice.js'
@@ -1294,23 +1405,120 @@ const props = defineProps({
 const collectionStore = useCollectionStore()
 const backgroundJobsStore = useBackgroundJobsStore()
 
-// ── Settings shell: section rail + basic/advanced depth ──
+// ── Settings shell: grouped rail, instant search, overview strip ──
 const userStore = useUserStore()
 const providerStore = useProviderStore()
 const layoutStore = useLayoutStore()
 
 const ALL_SECTIONS = [
-  { id: 'general', label: 'General' },
-  { id: 'layout', label: 'Layout' },
-  { id: 'providers', label: 'AI Providers' },
-  { id: 'indexing', label: 'Indexing' },
-  { id: 'features', label: 'Features' },
-  { id: 'custom-file-types', label: 'Custom file types' },
-  { id: 'data', label: 'Data' },
-  { id: 'system', label: 'System' },
+  { id: 'local-models', label: 'Local Models', group: 'models' },
+  { id: 'providers', label: 'AI Providers', group: 'models' },
+  { id: 'general', label: 'General', group: 'workspace' },
+  { id: 'layout', label: 'Layout', group: 'workspace' },
+  { id: 'indexing', label: 'Indexing', group: 'knowledge' },
+  { id: 'features', label: 'Features', group: 'knowledge' },
+  { id: 'custom-file-types', label: 'Custom file types', group: 'knowledge' },
+  { id: 'data', label: 'Data', group: 'system' },
+  { id: 'system', label: 'System & Hardware', group: 'system' },
 ]
 const SECTIONS = computed(() =>
   ALL_SECTIONS.map((s) => (s.id === 'providers' ? { ...s, label: aiText('AI Providers') } : s)))
+
+const GROUP_META = [
+  { id: 'models', title: 'Models' },
+  { id: 'workspace', title: 'Workspace' },
+  { id: 'knowledge', title: 'Knowledge' },
+  { id: 'system', title: 'System' },
+]
+const SECTION_GROUPS = computed(() =>
+  GROUP_META.map((g) => ({
+    ...g,
+    items: SECTIONS.value.filter((s) => s.group === g.id),
+  })).filter((g) => g.items.length))
+
+const sectionLabelById = (id) => SECTIONS.value.find((s) => s.id === id)?.label || id
+
+// Instant search across every setting in the application.
+const SETTINGS_SEARCH_INDEX = [
+  { label: 'Local Models (llama.cpp)', section: 'local-models', keywords: 'llama llamacpp gguf download local model runtime huggingface hf weights' },
+  { label: 'Engine context & GPU layers', section: 'local-models', advanced: true, keywords: 'llama ctx context layers unload idle vram' },
+  { label: 'AI Providers & API keys', section: 'providers', keywords: 'anthropic claude openai gpt gemini google grok openrouter ollama endpoint key model' },
+  { label: 'Ollama context window', section: 'providers', advanced: true, keywords: 'ollama num_ctx context window tokens' },
+  { label: 'Theme & custom color schemes', section: 'general', keywords: 'theme dark light color palette custom scheme import json' },
+  { label: 'Terminology (AI / SI)', section: 'general', keywords: 'terminology vocabulary artificial super intelligence' },
+  { label: 'Ask tab visibility', section: 'general', advanced: true, keywords: 'ask chat tab hide show mcp' },
+  { label: 'Ribbon & sources panel layout', section: 'layout', keywords: 'ribbon sidebar icons labels folders tree list sources' },
+  { label: 'Search model (embeddings)', section: 'indexing', keywords: 'embedding search model vector minilm bge fastembed voyage mistral' },
+  { label: 'OCR scanned PDFs', section: 'indexing', keywords: 'ocr scan pdf tesseract docling vision' },
+  { label: 'Re-index collection', section: 'indexing', keywords: 'reindex rebuild index refresh sources' },
+  { label: 'Chunking & passage size', section: 'indexing', advanced: true, keywords: 'chunk passage size overlap characters tokens' },
+  { label: 'AI column detection', section: 'indexing', advanced: true, keywords: 'csv excel schema inference table columns' },
+  { label: 'Reranker, audio & git watch', section: 'features', keywords: 'reranker whisper audio transcription video figures research git watch auto-pull pii mcp' },
+  { label: 'Custom file types', section: 'custom-file-types', keywords: 'extension file type code parser custom' },
+  { label: 'Clear data & generated work', section: 'data', keywords: 'clear delete collection data reviews reports reset' },
+  { label: 'GPU & hardware acceleration', section: 'system', keywords: 'gpu cuda directml metal vulkan hardware vram ram cpu compute device' },
+  { label: 'Deployment readiness check', section: 'system', keywords: 'readiness health preflight check diagnostics offline airgap' },
+  { label: 'Environment overrides', section: 'system', keywords: 'env environment variables database postgres sqlite' },
+]
+
+const settingsQuery = ref('')
+const settingsSearchResults = computed(() => {
+  const q = settingsQuery.value.toLowerCase()
+  if (!q) return []
+  const terms = q.split(/\s+/).filter(Boolean)
+  return SETTINGS_SEARCH_INDEX.filter((item) => {
+    const hay = `${item.label} ${item.keywords}`.toLowerCase()
+    return terms.every((t) => hay.includes(t))
+  }).slice(0, 8)
+})
+
+const jumpToSetting = (hit) => {
+  if (hit.advanced && !advanced.value) settingsMode.value = 'advanced'
+  activeSection.value = hit.section
+  settingsQuery.value = ''
+}
+
+// Live hardware & local models summary for the top overview strip and rail indicators.
+const hardwareProfile = ref(null)
+const computeDeviceSetting = ref('auto')
+const localModelsSummary = ref({ running: false, loadedModel: '', activeDownloads: 0, hardwareSummary: '' })
+
+const onHardwareLoaded = (hw) => {
+  hardwareProfile.value = hw
+  if (hw?.compute?.setting) computeDeviceSetting.value = hw.compute.setting
+}
+const onLocalModelsStatus = (summary) => {
+  localModelsSummary.value = { ...localModelsSummary.value, ...summary }
+}
+const onLocalModelActivated = () => {
+  bumpConfig()
+}
+
+const overviewModelLabel = computed(() => {
+  configVersion.value
+  if (deploymentDefault.value.configured && deploymentIsDefault.value) {
+    return deploymentDefault.value.model
+      ? `${deploymentDefault.value.label} · ${deploymentDefault.value.model}`
+      : deploymentDefault.value.label
+  }
+  const id = providerStore.activeProviderId
+  if (!id) return 'Not connected'
+  const name = getProviderDisplayName(id)
+  const model = providerStore.activeModel
+  return model ? `${name} · ${model}` : name
+})
+
+const overviewHardwareLabel = computed(() => {
+  const hw = hardwareProfile.value
+  if (hw?.gpus?.length) {
+    const g = hw.gpus[0]
+    const vram = g.vram_total_mb ? ` (${g.vram_total_mb >= 10240 ? Math.round(g.vram_total_mb / 1024) : (g.vram_total_mb / 1024).toFixed(1)} GB)` : ''
+    return `${g.name}${vram}`
+  }
+  if (localModelsSummary.value.hardwareSummary) return localModelsSummary.value.hardwareSummary
+  if (hw) return `CPU (${hw.cpu_cores} cores)`
+  return computeDeviceSetting.value === 'cpu' ? 'CPU only' : 'Auto (GPU / CPU)'
+})
 
 // "system" is the absence of a choice: no stored theme, light or dark
 // following the OS. Without it the picker had no way back once someone
@@ -1918,6 +2126,7 @@ const loadServerConfig = async () => {
   try {
     const response = await http.get('/api/config')
     const data = response.data || {}
+    if (data.compute_device) computeDeviceSetting.value = data.compute_device
     loadEmbeddingSettings(data)
     loadOCRSettings(data)
     loadInferenceSettings(data)
@@ -2047,9 +2256,9 @@ const systemInfo = ref({ db_backend: 'sqlite', private_collections: false, user_
 // offer them. Only local Ollama and self-hosted endpoints remain.
 const visibleProviderDefs = computed(() => {
   if (systemInfo.value.offline_mode) return PROVIDER_DEFS.filter(d => d.type === 'local')
-  // Hosted: hide "local machine" providers — localhost is the server there,
-  // not the machine the user is browsing from. Server-side .env still works.
-  if (isRemoteDeployment()) return PROVIDER_DEFS.filter(d => d.type !== 'local')
+  // Hosted: hide client-localhost Ollama (localhost is the server, not the
+  // browser's laptop), while keeping built-in server-side llama.cpp available.
+  if (isRemoteDeployment()) return PROVIDER_DEFS.filter(d => d.type !== 'local' || d.id === 'llamacpp')
   return PROVIDER_DEFS
 })
 const availableEndpointPresets = computed(() => {

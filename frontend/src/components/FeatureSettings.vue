@@ -134,7 +134,7 @@
                   data-testid="feature-ai-url"
                 />
               </div>
-              <div v-if="ai.provider && ai.provider !== 'ollama'" class="form-control">
+              <div v-if="ai.provider && ai.provider !== 'ollama' && ai.provider !== 'llamacpp'" class="form-control">
                 <label class="label p-0 pb-1" for="feature-ai-key"><span class="label-text text-xs font-medium">API key</span></label>
                 <input
                   id="feature-ai-key"
@@ -290,6 +290,7 @@ const WHISPER_MODELS = [
   { id: 'large-v3', label: 'large-v3 (3 GB)' },
 ]
 const LOCAL_AI = [
+  { id: 'llamacpp', label: 'Local Models (llama.cpp)' },
   { id: 'ollama', label: 'Ollama' },
   { id: 'openai_compatible', label: 'OpenAI-compatible server' },
 ]

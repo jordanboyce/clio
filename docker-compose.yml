@@ -36,13 +36,15 @@ services:
       # API instead.
       args:
         BAKE_EMBEDDING: "${BAKE_EMBEDDING:-1}"
-        # Lean image (1.6 GB instead of 4.0 GB): no PyTorch, OCR of scanned
-        # PDFs or audio transcription; indexing, search, the reranker, chat
-        # and MCP all stay. SLIM=1 docker compose build
+        # Lean image: no PyTorch, OCR of scanned PDFs or audio transcription;
+        # indexing, search, the reranker, chat and MCP all stay.
+        # SLIM=1 docker compose build
         SLIM: "${SLIM:-0}"
-        # CUDA builds of the model runtimes, for an NVIDIA GPU. Use it through
-        # docker-compose.gpu.yml, which also gives the container the GPU.
-        GPU: "${GPU:-0}"
+        # GPU=auto (default) builds CUDA 12 GPU acceleration into amd64 images
+        # (both full and slim) with automatic CPU fallback when no GPU is attached.
+        # Pass GPU=0 for a smaller CPU-only build. To give the container an NVIDIA
+        # GPU at runtime, layer docker-compose.gpu.yml or pass --gpus all.
+        GPU: "${GPU:-auto}"
     container_name: clio
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:8473:8473"

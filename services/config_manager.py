@@ -55,6 +55,10 @@ VALID_CONFIG_FIELDS = {
     "enable_screen_text",
     "research_lookup_enabled", "research_contact_email",
     "link_indexing_enabled", "git_allowed_hosts", "source_watch_default_minutes",
+    # Compute device & managed local llama.cpp runtime
+    "compute_device",
+    "llamacpp_base_url", "llamacpp_port", "llamacpp_active_model",
+    "llamacpp_ctx_size", "llamacpp_gpu_layers", "llamacpp_idle_unload_minutes",
     # Classification markings (Admin → Policy)
     "data_classifications", "controlled_data_hosts",
 }
@@ -184,6 +188,13 @@ class ConfigManager:
             "git_allowed_hosts": settings.git_allowed_hosts,
             "source_watch_default_minutes": settings.source_watch_default_minutes,
             "controlled_data_hosts": settings.controlled_data_hosts,
+            "compute_device": settings.compute_device,
+            "llamacpp_base_url": settings.llamacpp_base_url,
+            "llamacpp_port": settings.llamacpp_port,
+            "llamacpp_active_model": settings.llamacpp_active_model,
+            "llamacpp_ctx_size": settings.llamacpp_ctx_size,
+            "llamacpp_gpu_layers": settings.llamacpp_gpu_layers,
+            "llamacpp_idle_unload_minutes": settings.llamacpp_idle_unload_minutes,
         }
 
         # Override with database values if present
@@ -451,9 +462,15 @@ class ConfigManager:
 
             sync_pra_tools()  # the pra_* tools appear or go without a restart
 
-        if embedding_settings_changed:
+        if embedding_settings_changed or "compute_device" in updates:
             try:
+                from services import compute_device
                 from services.indexer_manager import indexer_manager
+
+                if "compute_device" in updates:
+                    compute_device.reset_caches()
+                    compute_device.forget("embedding")
+                    compute_device.forget("reranker")
                 indexer_manager.reset_embedding_services()
             except Exception as e:
                 logger.warning(f"Failed to reset embedding services after settings change: {e}")
@@ -466,6 +483,48 @@ class ConfigManager:
         for key in BOOLEAN_CONFIG_FIELDS & updates.keys():
             if not isinstance(updates[key], bool):
                 return f"{key} must be true or false"
+
+        if "compute_device" in updates:
+            val = str(updates["compute_device"] or "auto").strip().lower()
+            if val not in ("auto", "cpu", "cuda", "directml"):
+                return "compute_device must be one of: auto, cpu, cuda, directml"
+            updates["compute_device"] = val
+
+        if "llamacpp_port" in updates:
+            try:
+                p = int(updates["llamacpp_port"])
+            except (TypeError, ValueError):
+                return "llamacpp_port must be a port number between 1024 and 65535"
+            if p < 1024 or p > 65535:
+                return "llamacpp_port must be a port number between 1024 and 65535"
+            updates["llamacpp_port"] = p
+
+        if "llamacpp_ctx_size" in updates:
+            try:
+                c = int(updates["llamacpp_ctx_size"])
+            except (TypeError, ValueError):
+                return "llamacpp_ctx_size must be 0 (auto) or at least 512"
+            if c != 0 and (c < 512 or c > 262144):
+                return "llamacpp_ctx_size must be 0 (auto) or between 512 and 262144"
+            updates["llamacpp_ctx_size"] = c
+
+        if "llamacpp_gpu_layers" in updates:
+            try:
+                g = int(updates["llamacpp_gpu_layers"])
+            except (TypeError, ValueError):
+                return "llamacpp_gpu_layers must be -1 (auto) or 0 or greater"
+            if g < -1 or g > 999:
+                return "llamacpp_gpu_layers must be between -1 (auto) and 999"
+            updates["llamacpp_gpu_layers"] = g
+
+        if "llamacpp_idle_unload_minutes" in updates:
+            try:
+                m = int(updates["llamacpp_idle_unload_minutes"])
+            except (TypeError, ValueError):
+                return "llamacpp_idle_unload_minutes must be 0 or greater"
+            if m < 0 or m > 1440:
+                return "llamacpp_idle_unload_minutes must be between 0 and 1440"
+            updates["llamacpp_idle_unload_minutes"] = m
 
         if "enable_reranker" in updates:
             value = updates["enable_reranker"]

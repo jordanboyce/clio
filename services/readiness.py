@@ -326,7 +326,7 @@ def _compute_check() -> Dict[str, Any]:
     unused = compute_device.gpu_unused_reason(report)
     if unused:
         return _check("compute", "models", title, WARN, unused + speech,
-                      "Run the :gpu image with the GPU passed in (docker run --gpus all, or "
+                      "Use the standard amd64 image with the GPU passed in (docker run --gpus all, or "
                       "docker-compose.gpu.yml), or on a native install replace onnxruntime with "
                       "onnxruntime-gpu (requirements-gpu.txt).")
     if report["planned"] != "cpu":
@@ -338,11 +338,18 @@ def _compute_check() -> Dict[str, Any]:
         unreachable = (not loaded and report["planned"] == "cuda" and not report["gpus"]
                        and compute_device.cuda_devices() == 0)
         if unreachable or (loaded and all(report[name] == "cpu" for name in loaded)):
-            return _check("compute", "models", title, WARN,
-                          f"This install can drive a GPU through {report['planned']}, but none is reachable, "
-                          f"so the models run on the CPU.{speech}",
-                          "Pass the GPU to the container (docker run --gpus all, docker-compose.gpu.yml, or "
-                          "apptainer run --nv), or set COMPUTE_DEVICE=cpu to say the CPU is intended.")
+            # Standard images now ship CUDA support by default, so on a CPU-only
+            # host COMPUTE_DEVICE=auto falling back to CPU is normal (PASS).
+            # Only warn if the operator explicitly requested CUDA/DirectML.
+            if report["setting"] in ("cuda", "directml"):
+                return _check("compute", "models", title, WARN,
+                              f"COMPUTE_DEVICE={report['setting']} is set, but no GPU is reachable, "
+                              f"so the models run on the CPU.{speech}",
+                              "Pass the GPU to the container (docker run --gpus all, docker-compose.gpu.yml, or "
+                              "apptainer run --nv), or set COMPUTE_DEVICE=auto / cpu.")
+            return _check("compute", "models", title, PASS,
+                          f"GPU support ({report['planned']}) is ready, and no GPU is attached here, "
+                          f"so the models run on the CPU.{speech}")
         if not loaded:
             return _check("compute", "models", title, PASS,
                           f"The search model and reranker will load on the GPU{gpu} through "
@@ -354,7 +361,7 @@ def _compute_check() -> Dict[str, Any]:
         return _check("compute", "models", title, WARN,
                       f"COMPUTE_DEVICE={report['setting']}, but {report['onnxruntime'] or 'onnxruntime'} cannot "
                       f"use it, so the search model and reranker run on the CPU.{speech}",
-                      "Install the matching onnxruntime build (requirements-gpu.txt), or use the :gpu image.")
+                      "Install the matching onnxruntime build (requirements-gpu.txt), or use a GPU-enabled image.")
     return _check("compute", "models", title, PASS,
                   f"No GPU this install can use; the search model and reranker run on the CPU.{speech}")
 

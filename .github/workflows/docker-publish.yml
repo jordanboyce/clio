@@ -70,51 +70,36 @@ jobs:
           - variant: full
             suffix: ""
             slim: "0"
-            gpu: "0"
+            gpu: "auto"
             embedding_model: all-MiniLM-L6-v2
-            moving: latest
+            moving: "latest gpu"
             cache_base: full
           - variant: slim
             suffix: "-slim"
             slim: "1"
-            gpu: "0"
+            gpu: "auto"
             embedding_model: all-MiniLM-L6-v2
-            moving: slim
+            moving: "slim"
             cache_base: slim
           - variant: full-bge
             suffix: "-bge"
             slim: "0"
-            gpu: "0"
+            gpu: "auto"
             embedding_model: BAAI/bge-small-en-v1.5
-            moving: bge
+            moving: "bge bge-gpu"
             cache_base: full
           - variant: slim-bge
             suffix: "-bge-slim"
             slim: "1"
-            gpu: "0"
+            gpu: "auto"
             embedding_model: BAAI/bge-small-en-v1.5
-            moving: bge-slim
+            moving: "bge-slim"
             cache_base: slim
-          - variant: gpu
-            suffix: "-gpu"
-            slim: "0"
-            gpu: "1"
-            embedding_model: all-MiniLM-L6-v2
-            moving: gpu
-            cache_base: full
-          - variant: gpu-bge
-            suffix: "-bge-gpu"
-            slim: "0"
-            gpu: "1"
-            embedding_model: BAAI/bge-small-en-v1.5
-            moving: bge-gpu
-            cache_base: full
     steps:
-      # The GPU image is several GB larger than the runner's free disk allows
-      # for a build plus the smoke test's pull of it. Toolchains this job never
-      # uses free about 30 GB.
+      # GPU-enabled amd64 images are larger than a stock runner's free disk
+      # allows for a build plus the smoke test's pull. Free unused toolchains.
       - name: Free disk space
-        if: matrix.gpu == '1'
+        if: matrix.gpu != '0'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           sudo docker image prune --all --force
@@ -151,9 +136,8 @@ jobs:
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
             type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
           # No tag is pushed by the build. The image goes to the registry by
-          # digest only; the version tags and the moving tag (:latest, :slim,
-          # :bge, :bge-slim, :gpu, :bge-gpu) are added after the smoke test below passes, so a
-          # broken build never reaches a tag anyone pulls.
+          # digest only; the version tags and moving tags (:latest, :gpu,
+          # :slim, :bge, :bge-gpu, :bge-slim) are added after the smoke test passes.
 
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -166,7 +150,7 @@ jobs:
           # shows how to read them and check the signature below.
           sbom: true
           provenance: mode=max
-          platforms: ${{ (inputs.arm64 && matrix.gpu != '1') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          platforms: ${{ inputs.arm64 && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APP_VERSION=${{ steps.meta.outputs.version }}
@@ -176,13 +160,12 @@ jobs:
             GPU=${{ matrix.gpu }}
             EMBEDDING_MODEL=${{ matrix.embedding_model }}
           # One cache per variant: full and slim share base layers but diverge
-          # at the dependency install, and a shared scope would evict each
-          # other. A bge variant also reads its MiniLM twin's cache, since they
-          # are the same image up to the model bake.
+          # at the dependency install. A bge variant also reads its MiniLM twin's
+          # cache, since they are the same image up to the model bake.
           cache-from: |
             type=gha,scope=${{ matrix.variant }}
             type=gha,scope=${{ matrix.cache_base }}
-          cache-to: ${{ matrix.gpu != '1' && format('type=gha,mode=max,scope={0}', matrix.variant) || '' }}
+          cache-to: ${{ matrix.slim == '1' && format('type=gha,mode=max,scope={0}', matrix.variant) || '' }}
 
       # Run the image the way a locked-down site does (non-root, read-only,
       # no capabilities, no network) and check its baked embedding model,
@@ -207,7 +190,7 @@ jobs:
           repo="ghcr.io/${GITHUB_REPOSITORY,,}"
           args=()
           for tag in $TAGS; do args+=(--tag "$tag"); done
-          if [ -n "$MOVING" ]; then args+=(--tag "$repo:$MOVING"); fi
+          for mtag in $MOVING; do args+=(--tag "$repo:$mtag"); done
           if [ ${#args[@]} -eq 0 ]; then echo "No tags to add"; exit 0; fi
           docker buildx imagetools create "${args[@]}" "$repo@$DIGEST"
 
@@ -228,3 +211,27 @@ jobs:
             echo "Pull it on the target host, or carry it in with"
             echo '`scripts/package_image.sh` for a network with no registry access.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Prune outdated GHCR image versions after every successful publish: keeps
+  # all moving tags (:latest, :gpu, :slim, :bge, :bge-gpu, :bge-slim), the
+  # newest 5 semver releases, their multi-arch/SBOM child manifests, and their
+  # cosign signatures; deletes older releases, stale sha-* tags, orphan sigs,
+  # and unreferenced untagged build digests.
+  cleanup:
+    name: prune outdated GHCR images
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Prune outdated package versions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/prune_ghcr_images.py \
+            --owner "${{ github.repository_owner }}" \
+            --package "${{ github.event.repository.name }}" \
+            --keep-releases 5
+

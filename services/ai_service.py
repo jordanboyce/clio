@@ -1330,6 +1330,97 @@ class OpenAICompatibleProvider(OpenAIProvider):
         return True
 
 
+class LlamaCppProvider(OpenAICompatibleProvider):
+    """Built-in local llama.cpp server provider (managed or external llama-server).
+
+    Uses llama-server's OpenAI-compatible ``/v1`` API on loopback, auto-wakes
+    an idle-unloaded managed server when a request arrives, and reports all
+    downloaded GGUF models with hardware-aware capability records.
+    """
+
+    def __init__(self, base_url: str = "", model: str = ""):
+        from services.llamacpp_service import llamacpp_manager
+
+        resolved_url = (base_url or llamacpp_manager.server_base_url).strip().rstrip("/")
+        resolved_model = (model or "").strip()
+        if not resolved_model:
+            st = llamacpp_manager.runtime_status()
+            resolved_model = st.get("loaded_model") or ""
+            if not resolved_model:
+                downloaded = llamacpp_manager.list_downloaded_models()
+                if downloaded:
+                    resolved_model = downloaded[0]["id"]
+        super().__init__("none", base_url=resolved_url, model=resolved_model)
+
+    def _ensure_ready(self, model: Optional[str] = None) -> None:
+        from services.llamacpp_service import llamacpp_manager
+
+        target = (model or self.QUALITY_MODEL or "").strip() or None
+        active = llamacpp_manager.ensure_model_running(target)
+        if active and not self.QUALITY_MODEL:
+            self.FAST_MODEL = active
+            self.QUALITY_MODEL = active
+
+    def complete(self, *args, **kwargs):
+        self._ensure_ready(kwargs.get("model"))
+        return super().complete(*args, **kwargs)
+
+    def complete_stream(self, *args, **kwargs):
+        self._ensure_ready(kwargs.get("model"))
+        return super().complete_stream(*args, **kwargs)
+
+    def complete_with_tools(self, *args, **kwargs):
+        self._ensure_ready(kwargs.get("model"))
+        return super().complete_with_tools(*args, **kwargs)
+
+    def complete_with_image(self, *args, **kwargs):
+        self._ensure_ready(kwargs.get("model"))
+        return super().complete_with_image(*args, **kwargs)
+
+    def list_model_records(self) -> List[dict]:
+        """List downloaded local GGUF models plus any model served by an external llama-server."""
+        from services.llamacpp_service import llamacpp_manager
+
+        records: List[dict] = []
+        seen = set()
+        for m in llamacpp_manager.list_downloaded_models():
+            seen.add(m["id"])
+            records.append({
+                "id": m["id"],
+                "label": f"{m['name']} ({m['quant']})",
+                "kinds": ["chat"],
+                "vision": bool(m.get("vision", False)),
+                "tools": bool(m.get("tools", True)),
+                "context_tokens": int(m.get("recommended_ctx") or 16384),
+            })
+        # Also include models from an external llama-server if reachable
+        try:
+            for item in super().list_model_records():
+                mid = item.get("id")
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    if not item.get("kinds"):
+                        item["kinds"] = ["chat"]
+                    records.append(item)
+        except Exception:  # noqa: BLE001
+            pass
+        if not records:
+            raise ValueError("No local llama.cpp models are downloaded yet.")
+        return records
+
+    def validate(self) -> bool:
+        from services.llamacpp_service import llamacpp_manager
+
+        st = llamacpp_manager.runtime_status()
+        if st.get("running"):
+            return True
+        if st.get("installed") and llamacpp_manager.list_downloaded_models():
+            return True
+        raise ValueError(
+            "llama.cpp is not ready yet. Install the runtime and download a model under Settings -> Local Models."
+        )
+
+
 def _endpoint_identity(url: str) -> str:
     """A base URL reduced to what decides where a request goes: lowercased
     scheme and host, default ports dropped, trailing slashes and a trailing
@@ -1373,7 +1464,7 @@ def server_key_allowed(provider_name: str, base_url) -> bool:
 
 # Providers whose requests go to the base URL they are given. The rest have a
 # fixed endpoint and ignore one.
-_BASE_URL_PROVIDERS = ("openai", "openai_compatible", "ollama")
+_BASE_URL_PROVIDERS = ("openai", "openai_compatible", "ollama", "llamacpp")
 
 
 def _under(url_identity: str, entry_identity: str) -> bool:
@@ -1444,7 +1535,7 @@ def base_url_allowed(provider_name: str, base_url) -> bool:
     if raw == "any":
         return True
     wanted = _endpoint_identity(base_url)
-    own = [settings.ai_base_url, settings.ollama_base_url]
+    own = [settings.ai_base_url, settings.ollama_base_url, settings.llamacpp_base_url]
     entries = [] if raw == "none" else [e for e in raw.split(",") if e.strip()]
     return any(_under(wanted, _endpoint_identity(e)) for e in own + entries)
 
@@ -1563,11 +1654,11 @@ def _build_provider(provider_name: str, api_key: str = None, **kwargs) -> AIProv
     """Create an AI provider instance.
 
     Args:
-        provider_name: Provider name — anthropic, openai, grok, google, openrouter, bedrock, openai_compatible, ollama, ollama_cloud
-        api_key: API key for cloud providers (not needed for local Ollama, Bedrock's AWS chain, or key-less endpoints)
+        provider_name: Provider name — anthropic, openai, grok, google, openrouter, bedrock, openai_compatible, ollama, llamacpp, ollama_cloud
+        api_key: API key for cloud providers (not needed for local Ollama, llama.cpp, Bedrock's AWS chain, or key-less endpoints)
         **kwargs:
             model         – model name override
-            base_url      – custom base URL (for openai, openai_compatible, ollama)
+            base_url      – custom base URL (for openai, openai_compatible, ollama, llamacpp)
             region        – AWS region (for bedrock)
             aws_access_key, aws_secret_key – explicit AWS creds (for bedrock; omit to use the default chain)
 
@@ -1578,15 +1669,15 @@ def _build_provider(provider_name: str, api_key: str = None, **kwargs) -> AIProv
     # Air-gap enforcement: this factory is the single chokepoint every AI
     # surface goes through (chat, artifacts, vision OCR, schema inference,
     # connection tests). In offline mode only providers that stay on the
-    # user's own network are allowed — local Ollama and self-hosted
-    # OpenAI-compatible endpoints (vLLM, LM Studio, llama.cpp, …).
+    # user's own network are allowed — local llama.cpp, Ollama, and self-hosted
+    # OpenAI-compatible endpoints (vLLM, LM Studio, …).
     from config import RETIRED_AI_PROVIDERS, settings
     if provider_name in RETIRED_AI_PROVIDERS:
         raise ValueError(RETIRED_AI_PROVIDERS[provider_name])
-    if settings.offline_mode and provider_name not in ("ollama", "openai_compatible"):
+    if settings.offline_mode and provider_name not in ("ollama", "llamacpp", "openai_compatible"):
         raise ValueError(
             f"Provider '{provider_name}' is disabled: this deployment runs in "
-            f"offline (air-gapped) mode. Use 'ollama' or a self-hosted "
+            f"offline (air-gapped) mode. Use 'llamacpp', 'ollama', or a self-hosted "
             f"'openai_compatible' endpoint, or unset OFFLINE_MODE."
         )
 
@@ -1620,6 +1711,11 @@ def _build_provider(provider_name: str, api_key: str = None, **kwargs) -> AIProv
             api_key or "none",
             base_url=base_url,
             model=kwargs.get("model") or "",
+        )
+    elif provider_name == "llamacpp":
+        return LlamaCppProvider(
+            base_url=kwargs.get("base_url") or settings.llamacpp_base_url,
+            model=kwargs.get("model") or settings.llamacpp_active_model or "",
         )
     elif provider_name == "ollama":
         # The fallback is the configured daemon, not a hardcoded localhost:

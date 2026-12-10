@@ -102,25 +102,29 @@ ENV PATH="/opt/venv/bin:$PATH"
 # regex set still finds emails, phones, cards, IBANs, SSNs and IPs:
 #   docker compose build --build-arg WITH_PII=1
 #
-# GPU=1 builds the :gpu image: the full image with CUDA 12 builds of the three
-# runtimes Clio's own models use, so the search model, the reranker and
-# Whisper run on an NVIDIA GPU when the container is given one (docker run
-# --gpus all, docker-compose.gpu.yml, apptainer --nv). Without a GPU it runs
-# on the CPU like the full image. About 10 GB unpacked against the full
-# image's 3 GB: the CUDA and cuDNN libraries are most of it.
-#   onnxruntime-gpu  (search model, reranker) from onnxruntime's CUDA 12 feed:
-#                    PyPI's onnxruntime-gpu moved to CUDA 13, which needs a
-#                    2025 driver (580+) and drops GPUs older than 2018
-#   torch            the CUDA 12 build (TORCH_CUDA), for sentence-transformers
-#                    models and Docling; its nvidia-* packages bring the CUDA
-#                    and cuDNN libraries the other two load as well
-#   ctranslate2      (Whisper) the PyPI wheel is already built for CUDA 12
+# GPU=auto (the default) bakes CUDA 12 GPU support right into the standard
+# amd64 images — both full and slim — so any container given an NVIDIA GPU
+# (docker run --gpus all, docker-compose.gpu.yml, apptainer --nv) uses it
+# automatically, while a container without a GPU falls back to the CPU cleanly.
+# On linux/arm64, GPU=auto stays CPU-only. Pass --build-arg GPU=0 to build a
+# smaller CPU-only image, or --build-arg GPU=1 to force CUDA.
+#   full + GPU:
+#     onnxruntime-gpu  (search model, reranker) from onnxruntime's CUDA 12 feed:
+#                      PyPI's onnxruntime-gpu moved to CUDA 13, which needs a
+#                      2025 driver (580+) and drops GPUs older than 2018
+#     torch            the CUDA 12 build (TORCH_CUDA), for sentence-transformers
+#                      models and Docling; its nvidia-* packages bring the CUDA
+#                      and cuDNN libraries the other two load as well
+#     ctranslate2      (Whisper) the PyPI wheel is already built for CUDA 12
+#   slim + GPU:
+#     onnxruntime-gpu + minimal CUDA 12 runtime libs (requirements-gpu.txt),
+#     still without PyTorch, OCR or Whisper.
 # The driver comes from the host; the image needs no CUDA base image.
-#   docker compose build --build-arg GPU=1
+ARG TARGETARCH
 ARG WITH_DOCLING=0
 ARG WITH_PII=0
 ARG SLIM=0
-ARG GPU=0
+ARG GPU=auto
 # cu128 has kernels for Turing (2018, sm_75) to Blackwell; cu126 instead for
 # a V100 or a Pascal card (GTX 10xx, P100). That only decides where
 # sentence-transformers models and Docling run: onnxruntime and Whisper use
@@ -131,14 +135,20 @@ ARG ORT_CUDA12_INDEX=https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packa
 # constraints.txt holds the exact version of every package the default image
 # installs (scripts/update_constraints.sh), so a rebuild gets what was tested.
 # The opt-in Docling and Presidio extras are not in it and resolve freely.
-COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt constraints.txt ./
-RUN pip install --no-cache-dir --upgrade pip \
-    && if [ "$GPU" = "1" ] && [ "$SLIM" = "1" ]; then \
-         echo "ERROR: GPU=1 builds the full image; drop SLIM=1." >&2; exit 1; \
-       fi \
-    && if [ "$SLIM" = "1" ]; then \
+COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt requirements-gpu.txt constraints.txt ./
+RUN use_gpu="$GPU"; \
+    if [ "$use_gpu" = "auto" ]; then \
+      arch="${TARGETARCH:-$(uname -m)}"; \
+      case "$arch" in amd64|x86_64) use_gpu=1 ;; *) use_gpu=0 ;; esac; \
+    fi; \
+    pip install --no-cache-dir --upgrade pip \
+    && if [ "$SLIM" = "1" ] && [ "$use_gpu" = "1" ]; then \
+         pip install --no-cache-dir -r requirements.txt -c constraints.txt \
+         && pip uninstall -y onnxruntime \
+         && pip install --no-cache-dir -r requirements-gpu.txt --extra-index-url "${ORT_CUDA12_INDEX}"; \
+       elif [ "$SLIM" = "1" ]; then \
          pip install --no-cache-dir -r requirements.txt -c constraints.txt; \
-       elif [ "$GPU" = "1" ]; then \
+       elif [ "$use_gpu" = "1" ]; then \
          pip install --no-cache-dir "torch==2.11.0" --index-url "https://download.pytorch.org/whl/${TORCH_CUDA}" \
          && pip install --no-cache-dir -r requirements.txt -r requirements-torch.txt -r requirements-ocr.txt -r requirements-audio.txt -c constraints.txt \
          && pip uninstall -y onnxruntime \
@@ -148,7 +158,7 @@ RUN pip install --no-cache-dir --upgrade pip \
          && pip install --no-cache-dir -r requirements.txt -r requirements-torch.txt -r requirements-ocr.txt -r requirements-audio.txt -c constraints.txt; \
        fi \
     && if [ "$WITH_DOCLING" = "1" ] && [ "$SLIM" != "1" ]; then \
-         pip install --no-cache-dir torchvision --index-url "https://download.pytorch.org/whl/$([ "$GPU" = "1" ] && echo "$TORCH_CUDA" || echo cpu)" \
+         pip install --no-cache-dir torchvision --index-url "https://download.pytorch.org/whl/$([ "$use_gpu" = "1" ] && echo "$TORCH_CUDA" || echo cpu)" \
          && pip install --no-cache-dir -r requirements-docling.txt; \
        fi \
     && if [ "$WITH_PII" = "1" ]; then \
@@ -183,6 +193,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     openssh-client \
     libgomp1 \
+    libvulkan1 \
     && if [ "$SLIM" != "1" ]; then \
          apt-get install -y --no-install-recommends \
            libgl1 \
@@ -226,19 +237,30 @@ RUN if [ "$SLIM" = "1" ]; then \
     fi \
     && if [ "$WITH_DOCLING" = "1" ] && [ "$SLIM" != "1" ]; then python -c "import cv2; print('docling deps ok')"; fi
 
-# GPU=1: put the CUDA and cuDNN libraries the nvidia-* pip packages installed
-# on the system library path. onnxruntime-gpu and CTranslate2 find cuBLAS and
-# cuDNN by name, and nothing else points them into site-packages. Then fail the
-# build if onnxruntime's CUDA provider still lacks a library: only libcuda.so.1
-# may be missing, because the driver brings it at run time.
-ARG GPU=0
-RUN if [ "$GPU" = "1" ]; then \
+# GPU-enabled builds (GPU=auto on amd64, or GPU=1): put the CUDA and cuDNN
+# libraries the nvidia-* pip packages installed on the system library path.
+# onnxruntime-gpu, CTranslate2 and llama.cpp CUDA builds find cuBLAS and cuDNN
+# by name, and nothing else points them into site-packages. Then fail the build
+# if onnxruntime's CUDA provider still lacks a library: only libcuda.so.1 may
+# be missing, because the host driver brings it at run time.
+ARG TARGETARCH
+ARG GPU=auto
+RUN use_gpu="$GPU"; \
+    if [ "$use_gpu" = "auto" ]; then \
+      arch="${TARGETARCH:-$(uname -m)}"; \
+      case "$arch" in amd64|x86_64) use_gpu=1 ;; *) use_gpu=0 ;; esac; \
+    fi; \
+    if [ "$use_gpu" = "1" ]; then \
       find /opt/venv/lib/python3*/site-packages/nvidia -mindepth 2 -maxdepth 2 -type d -name lib > /etc/ld.so.conf.d/clio-cuda.conf \
       && ldconfig \
       && cuda_ep="$(python -c "import onnxruntime, os; print(os.path.join(os.path.dirname(onnxruntime.__file__), 'capi', 'libonnxruntime_providers_cuda.so'))")" \
       && missing="$(ldd "$cuda_ep" | grep 'not found' | grep -v 'libcuda.so.1' || true)" \
       && if [ -n "$missing" ]; then echo "ERROR: onnxruntime's CUDA provider cannot load: $missing" >&2; exit 1; fi \
-      && python -c "import onnxruntime as o; p = o.get_available_providers(); assert 'CUDAExecutionProvider' in p, p; import ctranslate2, torch; print('gpu runtimes ok: onnxruntime', o.__version__, '| torch', torch.__version__, torch.version.cuda, torch._C._cuda_getArchFlags(), '| ctranslate2', ctranslate2.__version__)"; \
+      && if [ "$SLIM" = "1" ]; then \
+           python -c "import onnxruntime as o; p = o.get_available_providers(); assert 'CUDAExecutionProvider' in p, p; print('slim gpu runtime ok: onnxruntime', o.__version__)"; \
+         else \
+           python -c "import onnxruntime as o; p = o.get_available_providers(); assert 'CUDAExecutionProvider' in p, p; import ctranslate2, torch; print('gpu runtimes ok: onnxruntime', o.__version__, '| torch', torch.__version__, torch.version.cuda, torch._C._cuda_getArchFlags(), '| ctranslate2', ctranslate2.__version__)"; \
+         fi; \
     fi
 
 # Bake the embedding model into the image. Cold starts stay fast on platforms

@@ -20,8 +20,10 @@ param(
     [switch]$WithDocling,
     # 1.5 GB: no PyTorch, OCR or audio.
     [switch]$Slim,
-    # CUDA builds of the model runtimes, for an NVIDIA GPU (10 GB).
+    # CUDA builds of the model runtimes, for an NVIDIA GPU (built in by default on amd64).
     [switch]$Gpu,
+    # Build a smaller CPU-only image without CUDA libraries.
+    [switch]$CpuOnly,
     # Also carry nginx, for a host with no registry.
     [switch]$WithProxyImage,
     [string]$WhisperModel = "base",
@@ -44,7 +46,8 @@ try { $vcsRef = (git rev-parse --short HEAD).Trim() } catch { }
 $offline = "0"; if ($OfflineBundle) { $offline = "1" }
 $docling = "0"; if ($WithDocling) { $docling = "1" }
 $slimArg = "0"; if ($Slim) { $slimArg = "1" }
-$gpuArg = "0"; if ($Gpu) { $gpuArg = "1" }
+$gpuArg = "auto"
+if ($CpuOnly) { $gpuArg = "0" } elseif ($Gpu) { $gpuArg = "1" }
 $proxyIncluded = "0"; if ($WithProxyImage) { $proxyIncluded = "1" }
 # Keep in step with the default in docker-compose.proxy.yml.
 $proxyImage = "nginx:1.29-alpine"

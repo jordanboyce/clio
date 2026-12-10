@@ -39,6 +39,7 @@ from api import (
     documents,
     expertise,
     governance,
+    llamacpp,
     mcp,
     pra,
     research,
@@ -338,6 +339,11 @@ async def lifespan(app: FastAPI):
         watcher_task.cancel()
         index_unload_task.cancel()
         reindex_service.request_shutdown()
+        try:
+            from services.llamacpp_service import llamacpp_manager
+            await asyncio.to_thread(llamacpp_manager.shutdown)
+        except Exception as e:
+            logger.warning(f"Failed to stop managed llama-server during shutdown: {e}")
         await asyncio.to_thread(upload_service.request_shutdown, 5.0)
         indexer_manager.save_all()
         logger.info("Shutdown complete")
@@ -974,7 +980,7 @@ async def _call_with_user_context(request, call_next):
         reset_request_groups(groups_token)
         reset_request_identity(identity_token)
 
-for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, tasks, bootstrap):
+for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, tasks, bootstrap, llamacpp):
     app.include_router(module.router)
 
 

@@ -82,9 +82,9 @@ MAX_CLASSIFICATIONS = 24
 # vocabulary an administrator writes in their own alphabet.
 _ID = re.compile(r"^[^\W_][\w]{0,39}$", re.UNICODE)
 
-# Providers that are always someone else's servers. Ollama and an
+# Providers that are always someone else's servers. Ollama, llama.cpp and an
 # OpenAI-compatible endpoint are judged by their address instead.
-_ADDRESSED_PROVIDERS = ("ollama", "openai_compatible")
+_ADDRESSED_PROVIDERS = ("ollama", "llamacpp", "openai_compatible")
 
 BLOCKED_CODE = "external_service_blocked"
 
@@ -255,6 +255,8 @@ def model_is_external(provider_name: str, base_url: str = "") -> bool:
         return True
     if name == "ollama":
         base_url = base_url or settings.ollama_base_url
+    elif name == "llamacpp":
+        base_url = base_url or settings.llamacpp_base_url
     return not url_is_internal(base_url)
 
 

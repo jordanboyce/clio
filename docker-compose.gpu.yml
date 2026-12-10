@@ -1,14 +1,17 @@
-# Clio on an NVIDIA GPU: the search model, the reranker and Whisper run on
-# the GPU instead of the CPU. Layered over docker-compose.yml:
+# Clio on an NVIDIA GPU: reserves the host GPU(s) for the container.
+# The standard amd64 Clio images (:latest, :slim, :bge, :bge-slim) already
+# include CUDA 12 GPU support and detect the GPU automatically on startup —
+# no separate :gpu image build is required.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# Layer over docker-compose.yml:
 #
-# or, without building, with the published image:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 #
-#   CLIO_IMAGE=ghcr.io/jordanboyce/clio:gpu docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+# Or with a published image:
 #
-# On premises, over docker-compose.onprem.yml, with the image carried in
-# (scripts/package_image.sh --gpu) named by CLIO_IMAGE in .env:
+#   CLIO_IMAGE=ghcr.io/jordanboyce/clio:latest docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# On premises, over docker-compose.onprem.yml:
 #
 #   docker compose -f docker-compose.onprem.yml -f docker-compose.gpu.yml up -d
 #
@@ -18,21 +21,16 @@
 #
 #   docker run --rm --gpus all ubuntu nvidia-smi
 #
-# Then Settings, Readiness (or GET /api/system/readiness) says whether the
-# models loaded on the GPU, and why not when they did not. COMPUTE_DEVICE=cpu
-# in .env keeps them on the CPU in this image too.
-#
-# The chat model is separate: Ollama on the host uses the GPU by itself.
-# On a host with one GPU both share its memory; Clio's models take well
-# under 1 GB of it.
+# Then Settings -> System & Hardware (or GET /api/system/readiness) shows the
+# detected GPU and which device each model uses. COMPUTE_DEVICE=cpu in .env
+# (or Settings) keeps models on the CPU.
 
 services:
   clio:
-    image: ${CLIO_IMAGE:-clio:local-gpu}
+    image: ${CLIO_IMAGE:-clio:local}
     build:
       args:
-        GPU: "1"
-        SLIM: "0"
+        GPU: "${GPU:-1}"
     deploy:
       resources:
         reservations:

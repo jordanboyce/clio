@@ -37,7 +37,7 @@ EMBEDDING_MODEL="all-MiniLM-L6-v2"
 WHISPER_MODEL="base"
 PLATFORM=""
 SLIM=0
-GPU=0
+GPU=auto
 WITH_PROXY_IMAGE=0
 # Keep in step with the default in docker-compose.proxy.yml.
 PROXY_IMAGE="nginx:1.29-alpine"
@@ -60,6 +60,7 @@ while [ $# -gt 0 ]; do
         --embedding-model) EMBEDDING_MODEL="$2"; shift 2 ;;
         --slim) SLIM=1; shift ;;
         --gpu) GPU=1; shift ;;
+        --cpu-only) GPU=0; shift ;;
         --with-proxy-image) WITH_PROXY_IMAGE=1; shift ;;
         --whisper-model) WHISPER_MODEL="$2"; shift 2 ;;
         # Build for the target's architecture when it differs from this

@@ -16,6 +16,15 @@
 // is the one plain line the provider list shows under the name.
 export const PROVIDER_DEFS = [
   {
+    id: 'llamacpp',
+    name: 'Local Models (llama.cpp)',
+    type: 'local',
+    badge: 'local',
+    description: 'Open GGUF models downloaded and run right inside Clio on your GPU or CPU.',
+    hasBaseUrl: true,
+    defaultBaseUrl: 'http://127.0.0.1:8089/v1',
+  },
+  {
     id: 'ollama',
     name: 'Ollama',
     type: 'local',
@@ -188,7 +197,7 @@ export function getProviderConfig(id) {
 export function getActiveProviderConfig(id) {
   const cfg = getProviderConfig(id)
   if (!cfg) return null
-  if (id === 'ollama' && !cfg.available) return null
+  if ((id === 'ollama' || id === 'llamacpp') && !cfg.available) return null
   return cfg
 }
 
@@ -370,6 +379,10 @@ export function buildProviderHeaders(providerId, modelOverride = null) {
   if (cfg.isCustom) {
     if (cfg.apiKey && cfg.apiKey !== 'none') headers['X-AI-Key'] = cfg.apiKey
     if (cfg.baseUrl) headers['X-AI-Base-URL'] = cfg.baseUrl
+    if (resolvedModel) headers['X-AI-Model'] = resolvedModel
+  } else if (providerId === 'llamacpp') {
+    const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8089/v1'
+    if (baseUrl !== 'http://127.0.0.1:8089/v1') headers['X-AI-Base-URL'] = baseUrl
     if (resolvedModel) headers['X-AI-Model'] = resolvedModel
   } else if (providerId === 'ollama') {
     const baseUrl = cfg.baseUrl || 'http://localhost:11434'

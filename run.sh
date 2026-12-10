@@ -18,6 +18,14 @@ source venv/bin/activate
 if [ ! -f "venv/.installed" ]; then
     echo "Installing dependencies..."
     pip install -r requirements.txt -c constraints.txt
+    if [ "${COMPUTE_DEVICE:-auto}" != "cpu" ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+        echo "NVIDIA GPU detected — installing CUDA GPU runtime (onnxruntime-gpu)..."
+        pip uninstall -y onnxruntime >/dev/null 2>&1 || true
+        if ! pip install -r requirements-gpu.txt --extra-index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/; then
+            echo "WARNING: GPU runtime install failed; falling back to CPU onnxruntime."
+            pip install -r requirements.txt -c constraints.txt
+        fi
+    fi
     touch venv/.installed
 fi
 

@@ -381,7 +381,7 @@ def test_readiness_warns_when_a_gpu_is_here_but_the_install_cannot_use_it(monkey
 
     assert check["status"] == "warn"
     assert "NVIDIA L4" in check["detail"] and "onnxruntime 1.32.0" in check["detail"]
-    assert ":gpu image" in check["fix"]
+    assert "onnxruntime-gpu" in check["fix"]
 
 
 def test_readiness_passes_when_the_models_are_on_the_gpu(monkeypatch):
@@ -405,14 +405,19 @@ def test_readiness_says_so_when_a_gpu_model_quietly_landed_on_the_cpu(monkeypatc
     assert check["status"] == "warn" and "cuDNN" in check["detail"]
 
 
-def test_readiness_warns_for_a_gpu_image_given_no_gpu(monkeypatch):
+def test_readiness_passes_for_auto_gpu_capable_image_on_cpu_host_and_warns_if_cuda_forced(monkeypatch):
     _providers(monkeypatch, "CUDAExecutionProvider", "CPUExecutionProvider")
     _gpus(monkeypatch)
     compute_device.note("embedding", "cpu")
 
-    check = _check(monkeypatch)
+    # Standard images now include CUDA by default, so auto on a CPU host is PASS.
+    check_auto = _check(monkeypatch)
+    assert check_auto["status"] == "pass" and "no GPU is attached" in check_auto["detail"]
 
-    assert check["status"] == "warn" and "--gpus all" in check["fix"]
+    # Explicit COMPUTE_DEVICE=cuda with no GPU attached warns with actionable fix.
+    monkeypatch.setattr(settings, "compute_device", "cuda")
+    check_cuda = _check(monkeypatch)
+    assert check_cuda["status"] == "warn" and "--gpus all" in check_cuda["fix"]
 
 
 def test_readiness_before_any_model_loads_says_will_not_does(monkeypatch):
@@ -424,8 +429,10 @@ def test_readiness_before_any_model_loads_says_will_not_does(monkeypatch):
 
     assert check["status"] == "pass" and "will load on the GPU" in check["detail"]
 
-    # The :gpu image started without --gpus: CTranslate2 counts no GPU.
+    # Standard GPU-capable image on a CPU-only host: PASS in auto, WARN if cuda forced.
     monkeypatch.setattr(compute_device, "cuda_devices", lambda: 0)
+    assert _check(monkeypatch)["status"] == "pass"
+    monkeypatch.setattr(settings, "compute_device", "cuda")
     assert _check(monkeypatch)["status"] == "warn"
 
 
@@ -457,3 +464,29 @@ def test_status_names_hardware_and_packages_only(monkeypatch):
     assert report["planned"] == "cuda" and report["reranker"] == "cuda" and report["embedding"] is None
     assert report["onnx_providers"] == ["CUDAExecutionProvider", "CPUExecutionProvider"]
     assert report["gpus"] == ["NVIDIA L4 (23034 MiB)"]
+
+
+def test_hardware_profile_recommends_cuda_for_nvidia_and_cpu_when_forced(monkeypatch):
+    monkeypatch.setattr(compute_device, "gpu_devices", lambda: [{
+        "name": "NVIDIA RTX 4090",
+        "vendor": "nvidia",
+        "backend": "cuda",
+        "vram_total_mb": 24576,
+        "vram_free_mb": 23000,
+        "unified_memory": False,
+        "driver_version": "560.35",
+        "compute_capability": "8.9",
+    }])
+    monkeypatch.setattr(compute_device, "_memory_info_mb", lambda: (65536, 48000))
+    monkeypatch.setattr(compute_device, "_disk_info_mb", lambda: (500000, 200000))
+    monkeypatch.setattr(compute_device, "_cpu_info", lambda: ("AMD Ryzen 9", 16))
+
+    prof = compute_device.hardware_profile()
+    assert prof["recommended_llama_backend"] == "cuda"
+    assert prof["vram_total_mb"] == 24576
+    assert "NVIDIA RTX 4090" in prof["summary"]
+    assert "24 GB VRAM" in prof["summary"]
+
+    monkeypatch.setattr(settings, "compute_device", "cpu")
+    assert compute_device.hardware_profile()["recommended_llama_backend"] == "cpu"
+
