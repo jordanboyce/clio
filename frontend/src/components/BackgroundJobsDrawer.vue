@@ -355,7 +355,12 @@
 
       <!-- Drawer Footer -->
       <div v-if="jobsStore.finishedJobs.length" class="px-4 py-3 border-t border-base-300 bg-base-200/30">
-        <button type="button" class="btn btn-ghost btn-sm w-full" @click="jobsStore.clearFinishedJobs()">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm w-full"
+          data-testid="jobs-clear-finished"
+          @click="jobsStore.clearFinishedJobs()"
+        >
           Clear {{ jobsStore.finishedJobs.length }} finished job{{ jobsStore.finishedJobs.length === 1 ? '' : 's' }}
         </button>
       </div>

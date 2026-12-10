@@ -25,9 +25,87 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
   const reindexJob = ref(null) // Only one reindex job at a time
   const pollingInterval = ref(null)
   const eventSources = ref({}) // SSE connections per job
-  // Job ids the person has cleared from the drawer. Kept so a history
-  // reload does not resurrect what they just dismissed.
-  const dismissedJobIds = ref(new Set())
+  // Job ids the person has cleared from the drawer, plus the newest server
+  // completion timestamp cleared via "Clear finished". Persisted in
+  // localStorage (user-scoped by storageScope) so refreshing the page does
+  // not resurrect old or dismissed jobs.
+  const DISMISSED_KEY = 'clio_dismissed_job_ids'
+  const CLEARED_BEFORE_KEY = 'clio_jobs_cleared_before'
+  const MAX_DISMISSED_IDS = 250
+  // How long finished jobs remain eligible to restore on a fresh page load
+  // if the person never explicitly dismissed them: cleanly completed jobs
+  // fade quickly, while failed/partial jobs stay visible for a day so
+  // overnight errors are still surfaced.
+  const FINISHED_CLEAN_MAX_AGE_MS = 60 * 60 * 1000 // 1 hour
+  const FINISHED_ISSUE_MAX_AGE_MS = 24 * 60 * 60 * 1000 // 24 hours
+
+  function readDismissedIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]')
+      if (!Array.isArray(raw)) return new Set()
+      return new Set(raw.slice(-MAX_DISMISSED_IDS).map(String))
+    } catch {
+      return new Set()
+    }
+  }
+
+  function saveDismissedIds() {
+    try {
+      const list = Array.from(dismissedJobIds.value).slice(-MAX_DISMISSED_IDS)
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(list))
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  function readClearedBefore() {
+    try {
+      const raw = Number(localStorage.getItem(CLEARED_BEFORE_KEY))
+      return Number.isFinite(raw) && raw > 0 ? raw : null
+    } catch {
+      return null
+    }
+  }
+
+  function saveClearedBefore(ms) {
+    clearedBeforeMs.value = ms
+    try {
+      if (ms == null) localStorage.removeItem(CLEARED_BEFORE_KEY)
+      else localStorage.setItem(CLEARED_BEFORE_KEY, String(ms))
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  function parseServerTimestamp(iso) {
+    if (!iso) return null
+    const str = String(iso).trim()
+    if (!str) return null
+    const normalized = /[zZ]|[+-]\d{2}:\d{2}$/.test(str) ? str : `${str}Z`
+    const ms = Date.parse(normalized)
+    return Number.isNaN(ms) ? null : ms
+  }
+
+  function hasJobIssues(jobData) {
+    if (!jobData) return false
+    if (jobData.status === 'failed' || jobData.can_rerun) return true
+    const failed = jobData.result_summary?.failed_files
+    return Array.isArray(failed) && failed.length > 0
+  }
+
+  function shouldRestoreFinishedJob(jobData) {
+    if (dismissedJobIds.value.has(String(jobData.job_id))) return false
+    const finishedMs = parseServerTimestamp(jobData.completed_at) ?? parseServerTimestamp(jobData.started_at)
+    if (finishedMs != null) {
+      if (clearedBeforeMs.value != null && finishedMs <= clearedBeforeMs.value) return false
+      const maxAge = hasJobIssues(jobData) ? FINISHED_ISSUE_MAX_AGE_MS : FINISHED_CLEAN_MAX_AGE_MS
+      if (Date.now() - finishedMs > maxAge) return false
+    }
+    return true
+  }
+
+  const dismissedJobIds = ref(readDismissedIds())
+  const clearedBeforeMs = ref(readClearedBefore())
 
   const ACTIVE_STATUSES = ['pending', 'queued', 'running', 'cancelling']
   const isActiveStatus = (status) => ACTIVE_STATUSES.includes(status)
@@ -375,7 +453,9 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     if (localPaths?.length) {
       sourcePaths.set(record.jobId, new Map(localPaths.map(p => [String(p).split(/[\\/]/).pop(), p])))
     }
-    dismissedJobIds.value.delete(record.jobId)
+    if (dismissedJobIds.value.delete(String(record.jobId))) {
+      saveDismissedIds()
+    }
     uploadJobs.value = uploadJobs.value.filter(j => j.jobId !== record.jobId)
     uploadJobs.value.push(record)
 
@@ -675,22 +755,34 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
   function removeUploadJob(jobId) {
     closeSSEStream(jobId)
     sseFallbackJobIds.delete(jobId)
-    dismissedJobIds.value.add(jobId)
+    dismissedJobIds.value.add(String(jobId))
+    saveDismissedIds()
     uploadJobs.value = uploadJobs.value.filter(j => j.jobId !== jobId)
     promoteSSEStreams()
     stopPollingIfNoActiveJobs()
   }
 
   // Clear the finished jobs out of the drawer (client-side only; the
-  // server keeps its history).
+  // server keeps its history). Persisted so a refresh does not bring them back.
   function clearFinishedJobs() {
+    let newestClearedMs = clearedBeforeMs.value ?? 0
+    let changed = false
     uploadJobs.value = uploadJobs.value.filter(job => {
       if (isActiveStatus(job.status)) return true
       closeSSEStream(job.jobId)
       sseFallbackJobIds.delete(job.jobId)
-      dismissedJobIds.value.add(job.jobId)
+      dismissedJobIds.value.add(String(job.jobId))
+      changed = true
+      const finishedMs = parseServerTimestamp(job.completedAt) ?? parseServerTimestamp(job.startedAt)
+      if (finishedMs != null && finishedMs > newestClearedMs) {
+        newestClearedMs = finishedMs
+      }
       return false
     })
+    if (changed) saveDismissedIds()
+    if (newestClearedMs > 0 && newestClearedMs !== clearedBeforeMs.value) {
+      saveClearedBefore(newestClearedMs)
+    }
     if (reindexJob.value && !isActiveStatus(reindexJob.value.status)) {
       clearReindexJob()
     }
@@ -904,13 +996,20 @@ export const useBackgroundJobsStore = defineStore('backgroundJobs', () => {
     }
 
     try {
+      // Pick up dismissals saved by another tab before evaluating history.
+      for (const id of readDismissedIds()) dismissedJobIds.value.add(id)
+      const storedCleared = readClearedBefore()
+      if (storedCleared != null && (clearedBeforeMs.value == null || storedCleared > clearedBeforeMs.value)) {
+        clearedBeforeMs.value = storedCleared
+      }
+
       const response = await http.get('/documents/jobs', { params: { limit: 15 } })
       for (const job of response.data || []) {
-        if (dismissedJobIds.value.has(job.job_id)) continue
         if (uploadJobs.value.some(j => j.jobId === job.job_id)) {
           updateUploadJob(job)
           continue
         }
+        if (!isActiveStatus(job.status) && !shouldRestoreFinishedJob(job)) continue
         const record = addUploadJob(job)
         // History restored at startup is already known, so it does not
         // toast. A job restored while still running keeps its flags clear:

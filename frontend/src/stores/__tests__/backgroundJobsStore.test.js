@@ -31,6 +31,7 @@ const job = (id, over = {}) => ({
 
 let jobs
 beforeEach(() => {
+  localStorage.clear()
   setActivePinia(createPinia())
   FakeEventSource.open = []
   vi.stubGlobal('EventSource', FakeEventSource)
@@ -265,3 +266,94 @@ describe('what the drawer shows', () => {
     expect(msg).toContain('Open Background jobs for recovery options.')
   })
 })
+
+describe('restoring jobs across page refreshes', () => {
+  const isoAgo = (ms) => new Date(Date.now() - ms).toISOString()
+  const HOUR = 60 * 60 * 1000
+
+  function mockHistoryResponse(serverJobs) {
+    http.get.mockImplementation(async (url) => {
+      if (url === '/api/reindex/status') return { data: null }
+      if (url === '/documents/jobs') return { data: serverJobs }
+      return { data: {} }
+    })
+  }
+
+  function simulatePageRefresh() {
+    jobs.cleanup()
+    setActivePinia(createPinia())
+    jobs = useBackgroundJobsStore()
+    return jobs
+  }
+
+  it('does not resurrect individually dismissed jobs after a page refresh', async () => {
+    const serverJobs = [
+      job(10, { status: 'completed', completed_at: isoAgo(5 * 60 * 1000) }),
+      job(11, { status: 'completed', completed_at: isoAgo(2 * 60 * 1000) }),
+    ]
+    mockHistoryResponse(serverJobs)
+
+    await jobs.checkActiveJobs()
+    expect(jobs.allJobs.map(j => j.id)).toEqual([10, 11])
+
+    jobs.removeUploadJob(10)
+    expect(jobs.allJobs.map(j => j.id)).toEqual([11])
+
+    const refreshed = simulatePageRefresh()
+    await refreshed.checkActiveJobs()
+    expect(refreshed.allJobs.map(j => j.id)).toEqual([11])
+  })
+
+  it('keeps cleared finished jobs gone across refreshes while still showing active and newer jobs', async () => {
+    const clearedAt = isoAgo(10 * 60 * 1000)
+    const olderAt = isoAgo(20 * 60 * 1000)
+    const newerAt = isoAgo(1 * 60 * 1000)
+
+    mockHistoryResponse([
+      job(20, { status: 'completed', completed_at: clearedAt }),
+      job(21, { status: 'running', started_at: isoAgo(30 * 60 * 1000) }),
+    ])
+
+    await jobs.checkActiveJobs()
+    jobs.clearFinishedJobs()
+    expect(jobs.allJobs.map(j => j.id)).toEqual([21])
+
+    // On refresh: job 20 (dismissed), job 19 (older than clear watermark),
+    // job 21 (still active), and job 22 (finished after the clear).
+    mockHistoryResponse([
+      job(22, { status: 'completed', completed_at: newerAt }),
+      job(21, { status: 'running', started_at: isoAgo(30 * 60 * 1000) }),
+      job(20, { status: 'completed', completed_at: clearedAt }),
+      job(19, { status: 'completed', completed_at: olderAt }),
+    ])
+
+    const refreshed = simulatePageRefresh()
+    await refreshed.checkActiveJobs()
+    expect(refreshed.allJobs.map(j => j.id)).toEqual([21, 22])
+  })
+
+  it('skips old cleanly finished jobs on refresh while keeping recent ones, recent issues, and active jobs', async () => {
+    mockHistoryResponse([
+      // Active job started 2 days ago: always restored
+      job(30, { status: 'running', started_at: isoAgo(48 * HOUR) }),
+      // Cleanly finished 15 minutes ago: restored
+      job(31, { status: 'completed', completed_at: isoAgo(15 * 60 * 1000) }),
+      // Cleanly finished 3 hours ago: too old, skipped
+      job(32, { status: 'completed', completed_at: isoAgo(3 * HOUR) }),
+      // Failed 6 hours ago: within 24h issue window, restored
+      job(33, { status: 'failed', error: 'disk full', completed_at: isoAgo(6 * HOUR) }),
+      // Partial failures 12 hours ago: within 24h issue window, restored
+      job(34, {
+        status: 'completed',
+        completed_at: isoAgo(12 * HOUR),
+        result_summary: { documents_processed: 5, failed_files: [{ filename: 'bad.pdf', error: 'corrupt' }] },
+      }),
+      // Failed 3 days ago: past 24h window, skipped
+      job(35, { status: 'failed', error: 'old error', completed_at: isoAgo(72 * HOUR) }),
+    ])
+
+    await jobs.checkActiveJobs()
+    expect(jobs.allJobs.map(j => j.id).sort((a, b) => a - b)).toEqual([30, 31, 33, 34])
+  })
+})
+

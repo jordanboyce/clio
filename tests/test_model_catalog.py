@@ -76,8 +76,8 @@ def test_every_default_model_in_the_table_is_well_formed(provider):
     rec_ids = [m for m, _, _ in entry["recommended"]]
     for field in ("default_model", "fast_model", "vision_model"):
         model = entry.get(field)
-        if provider == "openai_compatible":
-            assert model is None  # any server at all: nothing to name
+        if provider in ("openai_compatible", "llamacpp"):
+            assert model is None  # any server or downloaded GGUF: nothing to name
             continue
         assert isinstance(model, str) and model == model.strip() and model, (provider, field)
         assert not re.search(r"\s", model), (provider, field, model)

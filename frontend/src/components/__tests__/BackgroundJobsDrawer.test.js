@@ -205,4 +205,38 @@ describe('BackgroundJobsDrawer & store hardening', () => {
     await flushPromises()
     expect(w.get('[data-testid="reindex-recover-resume"]').text()).toContain('Resume re-index')
   })
+
+  it('persists Clear finished jobs across a simulated page refresh', async () => {
+    const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+    http.get.mockImplementation(async (url) => {
+      if (url === '/api/reindex/status') return { data: null }
+      if (url === '/documents/jobs') {
+        return {
+          data: [
+            {
+              job_id: 41, collection_id: 'default', status: 'completed', total_files: 3, processed_files: 3,
+              progress_percent: 100, job_type: 'upload', completed_at: recent,
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+
+    const jobs = useBackgroundJobsStore()
+    await jobs.checkActiveJobs()
+    const w = mount(BackgroundJobsDrawer, { props: { open: true } })
+    expect(w.find('[data-testid="job-card-upload-41"]').exists()).toBe(true)
+
+    await w.get('[data-testid="jobs-clear-finished"]').trigger('click')
+    expect(w.find('[data-testid="job-card-upload-41"]').exists()).toBe(false)
+
+    // Simulate a full page reload with a fresh Pinia store
+    jobs.cleanup()
+    setActivePinia(createPinia())
+    const reloaded = useBackgroundJobsStore()
+    await reloaded.checkActiveJobs()
+    expect(reloaded.allJobs).toHaveLength(0)
+  })
 })
+
