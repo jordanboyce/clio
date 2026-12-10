@@ -42,11 +42,13 @@ describe('browser state per signed-in person', () => {
     expect(localStorage.getItem('clio_chat_history_v2')).toBe('["mine"]')
   })
 
-  it('keeps the theme per device', () => {
+  it('keeps the theme and custom palettes per device', () => {
     localStorage.setItem('theme', 'dark')
+    localStorage.setItem('clio_custom_themes', '[{"id":"custom-inl"}]')
     installStorageScope('alice@example.com')
 
     expect(localStorage.getItem('theme')).toBe('dark')
+    expect(localStorage.getItem('clio_custom_themes')).toBe('[{"id":"custom-inl"}]')
   })
 
   it('scopes to who /api/me says is signed in', async () => {

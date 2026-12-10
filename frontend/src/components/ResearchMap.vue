@@ -1721,11 +1721,16 @@ function onKey(event) {
   else if (settingsOpen.value) settingsOpen.value = false
   else if (selectedId.value && !props.detailsId) selectedId.value = null
 }
-onMounted(() => window.addEventListener('keydown', onKey))
+const onThemeChanged = () => { readColors(); labelCache.clear(); redraw() }
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  window.addEventListener('theme-changed', onThemeChanged)
+})
 
 onBeforeUnmount(() => {
   stopTimelinePlay()
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('theme-changed', onThemeChanged)
   resizeObserver?.disconnect()
   frameObserver?.disconnect()
   themeObserver?.disconnect()

@@ -744,6 +744,11 @@ class SyncFolderRequest(BaseModel):
                     "Omitted leaves the folder's current setting alone.",
     )
     interval_minutes: Optional[int] = Field(None, ge=1, le=10080, description="How often a watched source is checked")
+    git_pull: Optional[bool] = Field(
+        None,
+        description="Run git pull --ff-only before syncing a local git checkout (only when clean; never overwrites local edits). "
+                    "Omitted leaves the folder's current setting alone.",
+    )
     all_pictures: bool = Field(
         False,
         description="With a vision model set, send it every picture in the folder. By default only "
@@ -771,6 +776,10 @@ class SyncWatchRequest(BaseModel):
     path: str = Field(..., description="The source's path as listed by /documents/sync-folders")
     watch: bool
     interval_minutes: Optional[int] = Field(None, ge=1, le=10080)
+    git_pull: Optional[bool] = Field(
+        None,
+        description="Run git pull --ff-only before syncing a local git checkout (only when clean)",
+    )
 
 
 class SyncFolderResponse(BaseModel):
@@ -825,6 +834,8 @@ class SyncFolderRecord(BaseModel):
     indexing: bool = Field(False, description="The last sync's indexing job is still running")
     watch: bool = False
     interval_minutes: Optional[int] = None
+    git_pull: bool = Field(False, description="Run git pull --ff-only before syncing a local git checkout")
+    last_pull_note: Optional[str] = Field(None, description="Note from the last auto-pull attempt (e.g. skipped due to local edits)")
     last_checked_at: Optional[str] = Field(None, description="When the source was last checked (synced or probed)")
     last_error: Optional[str] = None
     label: Optional[str] = Field(None, description="Display name (the repository name for a remote clone)")
@@ -836,4 +847,8 @@ class SyncFoldersResponse(BaseModel):
     local_source_roots: List[str] = Field(
         default_factory=list,
         description="Folders that may be added by path (LOCAL_SOURCE_ROOTS); empty means no limit is set",
+    )
+    default_watch_minutes: int = Field(
+        15,
+        description="Server default watch interval in minutes (SOURCE_WATCH_DEFAULT_MINUTES)",
     )

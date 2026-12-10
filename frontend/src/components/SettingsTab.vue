@@ -64,36 +64,187 @@
 
           <!-- Theme -->
           <div class="pb-8">
-            <div class="text-sm font-medium">Theme</div>
-            <p class="text-xs text-base-content/55 mt-1 mb-4">System matches your device's light or dark setting.</p>
-            <div class="grid gap-2 grid-cols-[repeat(auto-fill,minmax(104px,1fr))] max-w-2xl">
+            <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+              <div>
+                <div class="text-sm font-medium">Theme</div>
+                <p class="text-xs text-base-content/55 mt-1">
+                  System matches your device's light or dark setting. Create custom light and dark themes with your own colors.
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs border border-base-300 text-base-content/75 font-normal"
+                  data-testid="import-theme-toggle"
+                  @click="toggleImportTheme"
+                >
+                  <Upload :size="12" aria-hidden="true" />
+                  Import
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs border border-base-300 text-base-content font-medium"
+                  data-testid="new-custom-theme-btn"
+                  @click="startNewCustomTheme"
+                >
+                  <Plus :size="12" aria-hidden="true" />
+                  Custom theme
+                </button>
+              </div>
+            </div>
+
+            <div class="grid gap-2 grid-cols-[repeat(auto-fill,minmax(108px,1fr))] max-w-2xl">
               <button
-                v-for="t in THEMES"
+                v-for="t in allThemeCards"
                 :key="t.id"
                 type="button"
                 class="rounded-lg p-0 overflow-hidden text-left border transition-all"
                 :class="selectedTheme === t.id
                   ? 'border-base-content/50 ring-1 ring-base-content/25'
                   : 'border-base-300 hover:border-base-content/30'"
-                @click="selectedTheme = t.id; applyTheme()"
+                :data-testid="`theme-swatch-${t.id}`"
+                @click="selectThemeCard(t.id)"
                 :aria-pressed="selectedTheme === t.id"
                 :aria-label="`Theme: ${t.label}`"
               >
                 <!-- The inner div renders IN the candidate theme, so the
                      swatch is a live preview, not a hard-coded palette. -->
-                <div :data-theme="t.id === 'system' ? systemTheme() : t.id" class="bg-base-100 px-3 pt-3 pb-2.5">
-                  <div class="flex gap-1" aria-hidden="true">
-                    <span class="w-3.5 h-3.5 rounded-full bg-primary"></span>
-                    <span class="w-3.5 h-3.5 rounded-full bg-secondary"></span>
-                    <span class="w-3.5 h-3.5 rounded-full bg-accent"></span>
+                <div
+                  :data-theme="t.id === 'system' ? systemTheme() : t.id"
+                  :data-theme-mode="t.mode"
+                  class="bg-base-100 px-3 pt-3 pb-2.5"
+                >
+                  <div class="flex items-center justify-between gap-1" aria-hidden="true">
+                    <div class="flex gap-1">
+                      <span class="w-3.5 h-3.5 rounded-full bg-primary"></span>
+                      <span class="w-3.5 h-3.5 rounded-full bg-secondary"></span>
+                      <span class="w-3.5 h-3.5 rounded-full bg-accent"></span>
+                    </div>
+                    <span
+                      v-if="t.custom"
+                      class="text-[9px] uppercase tracking-wider font-semibold text-base-content/45"
+                    >
+                      {{ t.mode }}
+                    </span>
                   </div>
                   <div class="mt-2 text-[11px] font-medium text-base-content flex items-center justify-between gap-1">
-                    {{ t.label }}
-                    <Check v-if="selectedTheme === t.id" :size="11" aria-hidden="true" />
+                    <span class="truncate">{{ t.label }}</span>
+                    <Check v-if="selectedTheme === t.id" :size="11" class="flex-shrink-0" aria-hidden="true" />
                   </div>
                 </div>
               </button>
             </div>
+
+            <!-- Selected custom theme actions -->
+            <div
+              v-if="selectedCustomTheme && !themeEditorOpen"
+              class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/40 px-3 py-2"
+              data-testid="custom-theme-actions"
+            >
+              <div class="text-xs text-base-content/75 min-w-0">
+                <span class="font-medium text-base-content">{{ selectedCustomTheme.name }}</span>
+                <span class="mx-1.5 text-base-content/30">·</span>
+                <span>{{ selectedCustomTheme.mode === 'dark' ? 'Dark' : 'Light' }} theme</span>
+                <template v-if="selectedCustomPartner">
+                  <span class="mx-1.5 text-base-content/30">·</span>
+                  <span>Paired with {{ selectedCustomPartner.name }}</span>
+                </template>
+              </div>
+              <div class="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs font-normal"
+                  data-testid="edit-custom-theme-btn"
+                  @click="editCustomTheme(selectedCustomTheme)"
+                >
+                  <Pencil :size="12" aria-hidden="true" />
+                  Edit colors
+                </button>
+                <button
+                  v-if="!selectedCustomPartner"
+                  type="button"
+                  class="btn btn-ghost btn-xs font-normal"
+                  data-testid="create-counterpart-theme-btn"
+                  @click="createCounterpartTheme(selectedCustomTheme)"
+                >
+                  <Moon v-if="selectedCustomTheme.mode === 'light'" :size="12" aria-hidden="true" />
+                  <SunMedium v-else :size="12" aria-hidden="true" />
+                  Create {{ selectedCustomTheme.mode === 'light' ? 'dark' : 'light' }} version
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs font-normal"
+                  data-testid="copy-custom-theme-btn"
+                  @click="handleCopySavedTheme(selectedCustomTheme)"
+                >
+                  <Copy :size="12" aria-hidden="true" />
+                  {{ selectedCustomPartner ? 'Copy pair JSON' : 'Copy JSON' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs font-normal text-error"
+                  data-testid="delete-custom-theme-btn"
+                  @click="handleDeleteCustomTheme(selectedCustomTheme.id)"
+                >
+                  <Trash2 :size="12" aria-hidden="true" />
+                  Delete
+                </button>
+              </div>
+            </div>
+
+            <!-- Inline JSON import -->
+            <div
+              v-if="importThemeOpen"
+              class="mt-3 rounded-lg border border-base-300 bg-base-200/40 p-3.5"
+              data-testid="import-theme-panel"
+            >
+              <label for="import-theme-json" class="block text-xs font-medium mb-1">
+                Paste theme JSON
+              </label>
+              <p class="text-[11px] text-base-content/55 mb-2">
+                Import a single theme or a light and dark pair copied from another Clio instance.
+              </p>
+              <textarea
+                id="import-theme-json"
+                v-model="importThemeText"
+                rows="4"
+                spellcheck="false"
+                :placeholder="IMPORT_THEME_PLACEHOLDER"
+                class="textarea textarea-bordered textarea-xs font-mono w-full bg-base-100 leading-relaxed"
+                data-testid="import-theme-input"
+              ></textarea>
+              <p v-if="importThemeError" class="text-xs text-error mt-1.5" role="alert">
+                {{ importThemeError }}
+              </p>
+              <div class="flex items-center justify-end gap-2 mt-2.5">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs font-normal"
+                  @click="importThemeOpen = false; importThemeError = ''"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  data-testid="import-theme-submit"
+                  @click="submitImportTheme"
+                >
+                  Import &amp; apply
+                </button>
+              </div>
+            </div>
+
+            <!-- Inline 5-color custom theme editor -->
+            <CustomThemeEditor
+              v-if="themeEditorOpen && themeEditorDraft"
+              :initial="themeEditorDraft"
+              :is-editing="themeEditorEditing"
+              @save="handleSaveCustomTheme"
+              @cancel="closeThemeEditor"
+              @delete="handleDeleteCustomTheme"
+              @copy="handleCopyDraftTheme"
+            />
           </div>
 
           <!-- Terminology: what the interface calls the technology -->
@@ -519,6 +670,9 @@
               </p>
               <p v-if="reindexSuccess" class="text-success text-xs mt-1.5" role="status">Re-indexing started</p>
               <p v-if="reindexCompleted" class="text-success text-xs mt-1.5" role="status">Re-index complete — sources refreshed</p>
+              <p v-if="reindexOtherCollectionName" class="text-xs text-base-content/60 mt-1.5" role="status">
+                Another collection ({{ reindexOtherCollectionName }}) is currently re-indexing; you can keep searching and editing here while it finishes.
+              </p>
               <p v-if="reindexError" class="text-error text-xs mt-1.5" role="alert">{{ reindexError }}</p>
             </div>
             <button
@@ -1069,13 +1223,30 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import http from '../utils/http'
 import { researchApi } from '../utils/researchApi.js'
-import { ChevronDown, Check, Plus, RefreshCw, ShieldCheck, ShieldAlert, AlertTriangle, X } from 'lucide-vue-next'
+import { ChevronDown, Check, Plus, RefreshCw, ShieldCheck, ShieldAlert, AlertTriangle, X, Pencil, Copy, Upload, Trash2, Moon, SunMedium } from 'lucide-vue-next'
 import { countOf } from '../utils/format'
+import { copyOrShow } from '../utils/clipboard'
 import PageHeader from './PageHeader.vue'
+import CustomThemeEditor from './CustomThemeEditor.vue'
 import { terminologyId, setTerminology, aiText } from '../utils/terminology'
+import {
+  BUILTIN_THEMES,
+  DEFAULT_PALETTES,
+  customThemes,
+  systemThemeId,
+  getStoredThemePreference,
+  setThemePreference,
+  saveCustomTheme,
+  deleteCustomTheme,
+  deriveCounterpartTheme,
+  exportCustomThemesJson,
+  importCustomThemesJson,
+  refreshCustomThemesFromStorage,
+  clearDraftThemePreview,
+} from '../utils/themes'
 import { useCollectionStore } from '../stores/collectionStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useLayoutStore } from '../stores/layoutStore'
@@ -1145,15 +1316,18 @@ const SECTIONS = computed(() =>
 // following the OS. Without it the picker had no way back once someone
 // clicked a swatch, and on first visit it showed Light as "chosen".
 const THEMES = [
-  { id: 'system', label: 'System' },
-  { id: 'clio', label: 'Clio Parchment' },
-  { id: 'clio-dark', label: 'Clio Nocturne' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
-  { id: 'cupcake', label: 'Cupcake' },
-  { id: 'nord', label: 'Nord' },
-  { id: 'dracula', label: 'Dracula' },
+  { id: 'system', label: 'System', mode: undefined },
+  ...BUILTIN_THEMES,
 ]
+const allThemeCards = computed(() => [
+  ...THEMES,
+  ...customThemes.value.map((t) => ({
+    id: t.id,
+    label: t.name,
+    mode: t.mode,
+    custom: true,
+  })),
+])
 
 // What the interface calls the technology (utils/terminology.js). The labels
 // name both vocabularies, so they stay literal.
@@ -1769,6 +1943,13 @@ const reindexInProgress = computed(() => {
   const job = backgroundJobsStore.reindexJob
   return job && (job.status === 'pending' || job.status === 'running')
 })
+const reindexOtherCollectionName = computed(() => {
+  if (!reindexInProgress.value) return ''
+  const targetId = backgroundJobsStore.reindexJob?.collection_id
+  if (!targetId || targetId === collectionStore.currentCollectionId) return ''
+  const col = collectionStore.collections.find(c => c.id === targetId)
+  return col?.name || targetId
+})
 
 // Chunk settings (per-collection)
 const chunkSize = ref(600)
@@ -2277,18 +2458,136 @@ const loadAIState = () => {
   migrateLegacySettings()
 }
 
-// Theme
-const systemTheme = () =>
-  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'clio-dark' : 'clio'
-const applyTheme = () => {
-  if (selectedTheme.value === 'system') {
-    document.documentElement.setAttribute('data-theme', systemTheme())
-    localStorage.removeItem('theme')
-  } else {
-    document.documentElement.setAttribute('data-theme', selectedTheme.value)
-    localStorage.setItem('theme', selectedTheme.value)
+// Theme & custom color schemes
+const systemTheme = () => systemThemeId()
+const themeEditorOpen = ref(false)
+const themeEditorEditing = ref(false)
+const themeEditorDraft = ref(null)
+const importThemeOpen = ref(false)
+const importThemeText = ref('')
+const importThemeError = ref('')
+const IMPORT_THEME_PLACEHOLDER = '{"name": "INL Light", "mode": "light", "colors": {"base": "#ffffff", "text": "#102a43", "primary": "#005195", "secondary": "#0076ce", "accent": "#d97706"}}'
+
+const selectedCustomTheme = computed(() =>
+  customThemes.value.find((t) => t.id === selectedTheme.value) || null)
+const selectedCustomPartner = computed(() => {
+  const current = selectedCustomTheme.value
+  if (!current?.pairId) return null
+  return customThemes.value.find((t) => t.id === current.pairId) || null
+})
+
+const selectThemeCard = (id) => {
+  if (themeEditorOpen.value) {
+    clearDraftThemePreview()
+    themeEditorOpen.value = false
+    themeEditorDraft.value = null
   }
-  window.dispatchEvent(new CustomEvent('theme-changed'))
+  selectedTheme.value = id
+  setThemePreference(id)
+}
+
+const startNewCustomTheme = () => {
+  importThemeOpen.value = false
+  importThemeError.value = ''
+  const defaultMode = systemTheme() === 'clio-dark' ? 'dark' : 'light'
+  themeEditorEditing.value = false
+  themeEditorDraft.value = {
+    id: '',
+    name: '',
+    mode: defaultMode,
+    pairId: '',
+    colors: { ...DEFAULT_PALETTES[defaultMode] },
+  }
+  themeEditorOpen.value = true
+}
+
+const editCustomTheme = (theme) => {
+  if (!theme) return
+  importThemeOpen.value = false
+  importThemeError.value = ''
+  themeEditorEditing.value = true
+  themeEditorDraft.value = {
+    id: theme.id,
+    name: theme.name,
+    mode: theme.mode,
+    pairId: theme.pairId || '',
+    colors: { ...theme.colors },
+  }
+  themeEditorOpen.value = true
+}
+
+const createCounterpartTheme = (source) => {
+  if (!source) return
+  importThemeOpen.value = false
+  importThemeError.value = ''
+  themeEditorEditing.value = false
+  themeEditorDraft.value = deriveCounterpartTheme(source)
+  themeEditorOpen.value = true
+}
+
+const closeThemeEditor = () => {
+  clearDraftThemePreview()
+  themeEditorOpen.value = false
+  themeEditorDraft.value = null
+}
+
+const handleSaveCustomTheme = (draft) => {
+  const saved = saveCustomTheme(draft, { activate: true })
+  selectedTheme.value = saved.id
+  themeEditorOpen.value = false
+  themeEditorDraft.value = null
+  ui.notify(`Applied "${saved.name}" theme`, 'success')
+}
+
+const handleDeleteCustomTheme = (id) => {
+  const target = customThemes.value.find((t) => t.id === id)
+  if (themeEditorOpen.value) closeThemeEditor()
+  deleteCustomTheme(id)
+  selectedTheme.value = getStoredThemePreference()
+  ui.notify(`Deleted "${target?.name || 'custom'}" theme`, 'info')
+}
+
+const handleCopySavedTheme = async (theme) => {
+  if (!theme) return
+  const partner = theme.pairId ? customThemes.value.find((t) => t.id === theme.pairId) : null
+  const list = partner ? [theme, partner] : [theme]
+  const json = exportCustomThemesJson(list)
+  const copied = await copyOrShow(json, partner ? 'Theme pair JSON' : 'Theme JSON')
+  if (copied) ui.notify(partner ? 'Copied light & dark theme JSON' : 'Copied theme JSON', 'success')
+}
+
+const handleCopyDraftTheme = async (draft) => {
+  const json = exportCustomThemesJson(draft)
+  const copied = await copyOrShow(json, 'Theme JSON')
+  if (copied) ui.notify('Copied theme JSON', 'success')
+}
+
+const toggleImportTheme = () => {
+  if (themeEditorOpen.value) closeThemeEditor()
+  importThemeError.value = ''
+  importThemeOpen.value = !importThemeOpen.value
+}
+
+const submitImportTheme = () => {
+  const { saved, error } = importCustomThemesJson(importThemeText.value, { activate: true })
+  if (error) {
+    importThemeError.value = error
+    return
+  }
+  selectedTheme.value = getStoredThemePreference()
+  importThemeText.value = ''
+  importThemeError.value = ''
+  importThemeOpen.value = false
+  const label = saved.length > 1
+    ? `Imported ${saved.length} themes (${saved.map((t) => t.name).join(' & ')})`
+    : `Imported "${saved[0].name}"`
+  ui.notify(label, 'success')
+}
+
+const syncSelectedThemeFromOutside = () => {
+  if (!themeEditorOpen.value) {
+    selectedTheme.value = getStoredThemePreference()
+  }
 }
 
 // Clear data
@@ -2426,10 +2725,17 @@ onMounted(() => {
     bumpConfig()
   })
 
-  // Load theme
-  selectedTheme.value = localStorage.getItem('theme') || 'system'
+  // Load theme & custom palettes
+  refreshCustomThemesFromStorage()
+  selectedTheme.value = getStoredThemePreference()
+  window.addEventListener('theme-changed', syncSelectedThemeFromOutside)
 
   loadServerConfig()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('theme-changed', syncSelectedThemeFromOutside)
+  clearDraftThemePreview()
 })
 </script>
 

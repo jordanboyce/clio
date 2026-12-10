@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import './style.css'
 import { migrateBrowserStorage } from './utils/storageMigration'
+import { initThemes } from './utils/themes'
 import { startBootstrap } from './utils/http'
 import { prepareStorageScope } from './utils/storageScope'
 import { installErrorHandler } from './utils/errorHandler'
@@ -12,6 +13,7 @@ import App from './App.vue'
 // Carry browser state over from the pre-rename key names before any store
 // (Pinia or module-level) reads it.
 migrateBrowserStorage()
+initThemes()
 
 /* global __CLIO_BUILD__ */
 // Lineage, filled in at build time (frontend/vite.config.js). It is set on

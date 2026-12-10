@@ -471,3 +471,100 @@ def remote_head(url: str, branch: str = "") -> Optional[str]:
                remote=info)
     first = out.split("\n", 1)[0].split("\t", 1)[0].strip()
     return first or None
+
+
+def _is_file_remote(url: str) -> bool:
+    """True when ``url`` points to a local path or file:// URI (only allowed when FILE_PROTOCOL permits it)."""
+    raw = (url or "").strip()
+    if raw.startswith("file://"):
+        return True
+    if _SCP_LIKE.match(raw):
+        return False
+    parsed = urlparse(raw)
+    return parsed.scheme == "" or (len(parsed.scheme) == 1 and raw[1:2] == ":")
+
+
+def pull_local_worktree(path: Path) -> Dict[str, Optional[str]]:
+    """Fast-forward a clean local checkout from its upstream tracking branch.
+
+    Designed to be strictly non-destructive on a person's working copy:
+    * skips if the repository is in detached HEAD;
+    * skips if tracked files have uncommitted edits or staged changes;
+    * skips if the current branch has no upstream tracking branch;
+    * validates the remote URL against Clio's git host/network policy;
+    * runs ``git pull --ff-only --no-tags --no-recurse-submodules`` with hooks
+      and prompts disabled; skips cleanly if the branch diverged.
+
+    Returns ``{"status": "pulled" | "unchanged" | "skipped", "before": sha,
+    "after": sha, "reason": str | None}``.
+    """
+    path = Path(path)
+    if not is_worktree(path):
+        return {"status": "skipped", "before": None, "after": None, "reason": "Not a git repository"}
+    if not git_available():
+        raise GitError("git is not installed on this server")
+
+    with clone_lock(path):
+        info = head_info(path)
+        if info is None:
+            return {"status": "skipped", "before": None, "after": None, "reason": "Repository has no commits yet"}
+        before = info["head"]
+        if info["branch"] == "HEAD":
+            return {"status": "skipped", "before": before, "after": before,
+                    "reason": "Detached HEAD — switch to a branch to auto-pull"}
+
+        dirty = _run(["status", "--porcelain=v1", "--untracked-files=no"], cwd=path, safe_dir=path, timeout=60)
+        if dirty.strip():
+            return {"status": "skipped", "before": before, "after": before,
+                    "reason": "Uncommitted local changes — pull skipped"}
+
+        try:
+            upstream = _run(
+                ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+                cwd=path, safe_dir=path, timeout=30,
+            ).strip()
+        except GitError:
+            return {"status": "skipped", "before": before, "after": before,
+                    "reason": "Current branch has no upstream remote"}
+
+        remote_name = upstream.split("/", 1)[0]
+        try:
+            remote_url = _run(
+                ["remote", "get-url", remote_name], cwd=path, safe_dir=path, timeout=30,
+            ).strip()
+        except GitError as e:
+            raise GitError(f"Could not read remote '{remote_name}': {e}") from e
+
+        remote_info: Optional[Dict[str, object]] = None
+        env: Dict[str, str] = {}
+        if FILE_PROTOCOL != "never" and _is_file_remote(remote_url):
+            remote_info = None
+        else:
+            remote_info = validate_remote(remote_url)
+            env = _auth_env(str(remote_info["url"]), str(remote_info["host"]))
+
+        try:
+            _run(
+                ["pull", "--ff-only", "--no-tags", "--no-recurse-submodules"],
+                cwd=path, safe_dir=path, env_extra=env, remote=remote_info,
+            )
+        except GitError as e:
+            msg = str(e).lower()
+            if (
+                "not possible to fast-forward" in msg
+                or "diverging branches" in msg
+                or "would be overwritten by merge" in msg
+            ):
+                return {"status": "skipped", "before": before, "after": before,
+                        "reason": "Branch diverged or has conflicting local files — pull skipped"}
+            raise
+
+        after_info = head_info(path)
+        after = after_info["head"] if after_info else before
+        return {
+            "status": "pulled" if after != before else "unchanged",
+            "before": before,
+            "after": after,
+            "reason": None,
+        }
+

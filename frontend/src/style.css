@@ -195,7 +195,8 @@ mark {
   -webkit-box-decoration-break: clone;
   box-shadow: inset 0 -1.5px 0 color-mix(in oklch, var(--color-secondary) 65%, transparent);
 }
-[data-theme="clio-dark"] mark {
+[data-theme="clio-dark"] mark,
+[data-theme-mode="dark"] mark {
   background-color: color-mix(in oklch, var(--color-primary) 22%, transparent);
   box-shadow: inset 0 -1.5px 0 color-mix(in oklch, var(--color-primary) 70%, transparent);
 }
@@ -589,7 +590,8 @@ html, body { overscroll-behavior-y: none; }
 }
 [data-theme="clio-dark"] .brand-art,
 [data-theme="dark"] .brand-art,
-[data-theme="dracula"] .brand-art {
+[data-theme="dracula"] .brand-art,
+[data-theme-mode="dark"] .brand-art {
   background-image: var(--brand-art-dark);
 }
 @media (prefers-color-scheme: dark) {

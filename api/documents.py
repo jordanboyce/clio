@@ -1157,6 +1157,25 @@ def sync_folder(  # sync: hashing and pruning run in FastAPI's threadpool, not o
         remember["watch_owner"] = get_request_user()
     if request.interval_minutes:
         remember["interval_minutes"] = request.interval_minutes
+    if request.git_pull is not None:
+        remember["git_pull"] = request.git_pull
+
+    should_pull = (
+        request.git_pull
+        if request.git_pull is not None
+        else bool(remembered_entry and remembered_entry.get("git_pull"))
+    )
+    if not (remembered_entry and remembered_entry.get("git_url")) and should_pull and git_source.is_worktree(folder):
+        try:
+            pull_result = git_source.pull_local_worktree(folder)
+        except git_source.GitRefused as e:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+        except git_source.GitError as e:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Could not pull the repository: {e}",
+            )
+        remember["last_pull_note"] = pull_result.get("reason")
 
     try:
         outcome = upload_service.sync_folder(
@@ -1291,6 +1310,9 @@ def watch_sync_folder(request: SyncWatchRequest) -> SyncFolderRecord:
     fields = {"watch": request.watch, "watch_owner": get_request_user(), "last_error": None}
     if request.interval_minutes:
         fields["interval_minutes"] = request.interval_minutes
+    if request.git_pull is not None:
+        fields["git_pull"] = request.git_pull
+        fields["last_pull_note"] = None
     entry = upload_service.update_sync_folder(request.collection_id, request.path, **fields)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="That source is not in this collection")
@@ -1341,8 +1363,12 @@ def list_sync_folders(collection_id: str = "default") -> SyncFoldersResponse:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
     folders = [_sync_record(entry) for entry in upload_service.list_sync_folders(collection_id)]
-    return SyncFoldersResponse(collection_id=collection_id, folders=folders,
-                               local_source_roots=local_roots.configured())
+    return SyncFoldersResponse(
+        collection_id=collection_id,
+        folders=folders,
+        local_source_roots=local_roots.configured(),
+        default_watch_minutes=int(config.settings.source_watch_default_minutes),
+    )
 
 
 # A folder drop sends every path in one request, so this is a ceiling on

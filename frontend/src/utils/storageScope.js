@@ -19,7 +19,7 @@
 import http from './http'
 
 // Read before the app starts (or by the browser itself), so per device.
-const UNSCOPED = new Set(['theme', 'clio_storage_migrated'])
+const UNSCOPED = new Set(['theme', 'clio_custom_themes', 'clio_storage_migrated'])
 
 let prefix = ''
 let installed = false

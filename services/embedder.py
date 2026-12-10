@@ -593,8 +593,11 @@ class FastEmbedService:
 
         # onnxruntime sessions are re-entrant, but indexing threads and live
         # searches would otherwise compete for every core at once; one batch
-        # at a time keeps query latency bounded, like the torch backend.
-        self._encode_lock = threading.Lock()
+        # at a time keeps query latency bounded, and query-priority ordering
+        # ensures a live search/Ask in another collection jumps ahead of
+        # queued bulk-indexing batches.
+        from services.rw_lock import QueryPriorityLock
+        self._encode_lock = QueryPriorityLock()
         self._query_prompt_name: Optional[str] = None
         self._document_prompt_name: Optional[str] = None
         self._query_prompt, self._document_prompt = retrieval_prompts(model_name)
@@ -628,7 +631,7 @@ class FastEmbedService:
             batch = texts[start:start + EMBED_BATCH_SIZE]
             if self._document_prompt:
                 batch = [f"{self._document_prompt}{t}" for t in batch]
-            with self._encode_lock:
+            with self._encode_lock.background():
                 batches.append(self._vectors(self.model.passage_embed(batch, batch_size=EMBED_BATCH_SIZE)))
             if progress_callback:
                 progress_callback(min(start + len(batch), len(texts)), len(texts))
@@ -637,7 +640,7 @@ class FastEmbedService:
     def embed_query(self, query: str) -> np.ndarray:
         logger.debug(f"fastembed embed_query: {query[:50]}...")
         text = f"{self._query_prompt}{query}" if self._query_prompt else query
-        with self._encode_lock:
+        with self._encode_lock.interactive():
             return self._vectors(self.model.query_embed([text]))[0]
 
 
@@ -867,8 +870,10 @@ class EmbeddingService:
         compute_device.note("embedding", self.device)
         # encode() is reached from background indexing threads and live search
         # requests at once; PyTorch inference isn't guaranteed re-entrant on a
-        # shared model, so serialize per batch (bounded wait for queries).
-        self._encode_lock = threading.Lock()
+        # shared model, so serialize per batch with query priority so live
+        # searches in other collections jump ahead of bulk-indexing batches.
+        from services.rw_lock import QueryPriorityLock
+        self._encode_lock = QueryPriorityLock()
         self._query_prompt_name: Optional[str] = None
         self._document_prompt_name: Optional[str] = None
         self._query_prompt: Optional[str] = None
@@ -913,6 +918,7 @@ class EmbeddingService:
         texts: Union[str, List[str]],
         prompt_name: Optional[str] = None,
         prompt: Optional[str] = None,
+        priority: bool = False,
     ) -> np.ndarray:
         """Encode text with optional prompt support and compatibility fallback."""
         import torch  # dependency of sentence-transformers; lazy like the model import
@@ -922,7 +928,8 @@ class EmbeddingService:
             "convert_to_numpy": True,
         }
 
-        with self._encode_lock, torch.inference_mode():
+        lock_ctx = self._encode_lock.interactive() if priority else self._encode_lock.background()
+        with lock_ctx, torch.inference_mode():
             if prompt_name:
                 try:
                     return self.model.encode(texts, prompt_name=prompt_name, **encode_kwargs)
@@ -972,6 +979,7 @@ class EmbeddingService:
                 batch,
                 prompt_name=self._document_prompt_name,
                 prompt=self._document_prompt,
+                priority=False,
             ))
             if progress_callback:
                 progress_callback(min(start + len(batch), len(texts)), len(texts))
@@ -992,6 +1000,7 @@ class EmbeddingService:
             query,
             prompt_name=self._query_prompt_name,
             prompt=self._query_prompt,
+            priority=True,
         )
 
 

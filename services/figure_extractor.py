@@ -200,25 +200,51 @@ def _encode(image, prefer_jpeg: bool) -> Tuple[bytes, str]:
 # ── PDF ─────────────────────────────────────────────────────────────────
 
 
+_PDF_FIGURE_PAGE_BATCH = 16
+
+
 def _pdf_figures(path: Path, page_texts: Optional[Dict[int, str]], collector: _Collector) -> None:
     from services.pdfium_lock import PDFIUM_LOCK
 
-    with PDFIUM_LOCK:
-        _pdf_figures_locked(path, page_texts, collector)
-
-
-def _pdf_figures_locked(path: Path, page_texts: Optional[Dict[int, str]], collector: _Collector) -> None:
-    """Call with PDFIUM_LOCK held. Every image handed to the collector is a
-    copy, so nothing it keeps still points into memory PDFium owns."""
-    import pypdfium2 as pdfium
-
-    doc = pdfium.PdfDocument(str(path))
-    try:
-        for index in range(len(doc)):
+    start = 0
+    while not collector.full:
+        with PDFIUM_LOCK:
+            pages, skipped_small, done = _pdf_figure_chunk_locked(
+                path, start, _PDF_FIGURE_PAGE_BATCH
+            )
+        collector.skipped_small += skipped_small
+        for page_number, images in pages:
             if collector.full:
                 break
+            kept = []
+            for image, is_jpeg in images:
+                figure = collector.add(page_number, image=image, prefer_jpeg=is_jpeg)
+                if figure is not None:
+                    kept.append(figure)
+            _assign_page_captions(kept, (page_texts or {}).get(page_number))
+        if done:
+            break
+        start += _PDF_FIGURE_PAGE_BATCH
+
+
+def _pdf_figure_chunk_locked(
+    path: Path, start_index: int, page_count: int
+) -> Tuple[List[Tuple[int, List[Tuple[object, bool]]]], int, bool]:
+    """Call with PDFIUM_LOCK held. Reads up to ``page_count`` pages, copying
+    each raster image out of PDFium memory so PNG/JPEG encoding happens outside
+    the lock and never blocks live page previews in other collections."""
+    import pypdfium2 as pdfium
+
+    pages: List[Tuple[int, List[Tuple[object, bool]]]] = []
+    skipped_small = 0
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        total = len(doc)
+        end = min(total, start_index + page_count)
+        for index in range(start_index, end):
             page_number = index + 1
             page = doc[index]
+            page_images: List[Tuple[object, bool]] = []
             try:
                 objects = [
                     obj for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)
@@ -233,12 +259,11 @@ def _pdf_figures_locked(path: Path, page_texts: Optional[Dict[int, str]], collec
                     placed.append((-top, left, obj))
                 placed.sort(key=lambda t: (t[0], t[1]))
 
-                kept = []
                 for _, _, obj in placed:
                     try:
                         w, h = obj.get_px_size()
                         if w < MIN_FIGURE_PX or h < MIN_FIGURE_PX:
-                            collector.skipped_small += 1
+                            skipped_small += 1
                             continue
                         is_jpeg = "DCTDecode" in (obj.get_filters() or [])
                         # The bitmap belongs to the page (pypdfium2 warns on
@@ -250,12 +275,12 @@ def _pdf_figures_locked(path: Path, page_texts: Optional[Dict[int, str]], collec
                     except Exception as e:
                         logger.debug(f"pdf figure on page {page_number} of {path.name} skipped: {e}")
                         continue
-                    figure = collector.add(page_number, image=image, prefer_jpeg=is_jpeg)
-                    if figure is not None:
-                        kept.append(figure)
-                _assign_page_captions(kept, (page_texts or {}).get(page_number))
+                    page_images.append((image, is_jpeg))
             finally:
                 page.close()
+            if page_images:
+                pages.append((page_number, page_images))
+        return pages, skipped_small, end >= total
     finally:
         doc.close()
 

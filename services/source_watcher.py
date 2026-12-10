@@ -148,6 +148,11 @@ def check_source(entry: Dict[str, Any]) -> str:
         elif not local_roots.allowed(path):
             # Remembered from before LOCAL_SOURCE_ROOTS was set, or narrowed since.
             raise PermissionError(local_roots.REFUSAL)
+        elif entry.get("git_pull") and git_source.is_worktree(Path(path)):
+            pull_result = git_source.pull_local_worktree(Path(path))
+            upload_service.update_sync_folder(
+                cid, path, last_pull_note=pull_result.get("reason"),
+            )
         upload_service.sync_folder(
             path=path, collection_id=cid,
             recursive=entry.get("recursive", True) is not False,

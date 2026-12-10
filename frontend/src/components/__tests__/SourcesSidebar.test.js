@@ -417,3 +417,111 @@ describe('Pasted text', () => {
     expect(rows.map(r => r.text())).toEqual(expect.arrayContaining([expect.stringContaining('Pasted text')]))
   })
 })
+
+describe('Local git auto-pull, watch intervals, and cross-collection background jobs', () => {
+  it('sends git_pull and custom interval_minutes when adding a watched local repo folder', async () => {
+    http.get.mockImplementation(async (url) => {
+      if (url === '/documents') return { data: { documents: [], total_documents: 0, kind_counts: {} } }
+      if (url === '/documents/sync-folders') return { data: { folders: [], local_source_roots: ['/sources'], default_watch_minutes: 15 } }
+      if (url === '/api/capabilities') return { data: { link_indexing: true, git_sources: true, native_file_picker: false } }
+      if (url === '/api/expertise/packs') return { data: [] }
+      if (url.endsWith('/expertise')) return { data: { packs: [] } }
+      return { data: {} }
+    })
+    http.post.mockResolvedValue({ data: { job_id: 11, queued: 2, status: 'queued' } })
+
+    const w = await mountPanel()
+    await w.findAll('button').find(b => b.text() === 'Link').trigger('click')
+    await w.findAll('[aria-label="What to add"] button').find(b => b.text() === 'Server folder').trigger('click')
+
+    const panel = w.get('[data-testid="server-folder-panel"]')
+    await panel.get('input[type="text"]').setValue('/sources/local-repo')
+    await panel.get('[data-testid="folder-watch-interval"]').setValue('60')
+    await panel.get('[data-testid="folder-git-pull"]').setValue(true)
+    await panel.findAll('button').find(b => b.text() === 'Add folder').trigger('click')
+    await flushPromises()
+
+    const [url, body] = http.post.mock.calls.find(c => c[0] === '/documents/sync-folder')
+    expect(url).toBe('/documents/sync-folder')
+    expect(body).toEqual({
+      path: '/sources/local-repo',
+      git_pull: true,
+      collection_id: 'lab',
+      watch: true,
+      interval_minutes: 60,
+    })
+  })
+
+  it('toggles auto-pull and updates check interval on a synced local git checkout', async () => {
+    const syncedFolder = {
+      path: '/sources/local-repo',
+      exists: true,
+      git: true,
+      git_branch: 'main',
+      git_head: 'abcdef123456',
+      watch: true,
+      interval_minutes: 15,
+      git_pull: false,
+      last_pull_note: 'Uncommitted local changes — pull skipped',
+      last_synced_at: '2026-12-09T22:00:00Z',
+    }
+    http.get.mockImplementation(async (url) => {
+      if (url === '/documents') return { data: { documents: [], total_documents: 0, kind_counts: {} } }
+      if (url === '/documents/sync-folders') return { data: { folders: [syncedFolder], local_source_roots: ['/sources'], default_watch_minutes: 15 } }
+      if (url === '/api/capabilities') return { data: { link_indexing: true, git_sources: true, native_file_picker: false } }
+      if (url === '/api/expertise/packs') return { data: [] }
+      if (url.endsWith('/expertise')) return { data: { packs: [] } }
+      return { data: {} }
+    })
+    http.post.mockResolvedValue({ data: { ...syncedFolder, git_pull: true } })
+
+    const w = await mountPanel()
+
+    expect(w.get('[data-testid="source-pull-note"]').text()).toContain('Uncommitted local changes')
+
+    await w.get('[data-testid="source-auto-pull"]').trigger('click')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/documents/sync-folders/watch', {
+      collection_id: 'lab',
+      path: '/sources/local-repo',
+      watch: true,
+      git_pull: true,
+    })
+
+    await w.get('[data-testid="source-watch-interval"]').setValue('360')
+    await flushPromises()
+    expect(http.post).toHaveBeenCalledWith('/documents/sync-folders/watch', {
+      collection_id: 'lab',
+      path: '/sources/local-repo',
+      watch: true,
+      interval_minutes: 360,
+    })
+  })
+
+  it('does not reload the current collection source list when a background job finishes in another collection', async () => {
+    serve(docs(2))
+    const collections = useCollectionStore()
+    collections.currentCollectionId = 'col-b'
+    collections.collections = [
+      { id: 'col-a', name: 'Col A', permission: 'owner' },
+      { id: 'col-b', name: 'Col B', permission: 'owner' },
+    ]
+    const w = await mountPanel()
+    const initialDocGets = http.get.mock.calls.filter(c => c[0] === '/documents').length
+
+    const jobs = useBackgroundJobsStore()
+    jobs.uploadJobs.push({
+      jobId: 99,
+      collectionId: 'col-a',
+      status: 'completed',
+      jobType: 'index',
+      reloaded: false,
+    })
+    await flushPromises()
+
+    const afterDocGets = http.get.mock.calls.filter(c => c[0] === '/documents').length
+    expect(afterDocGets).toBe(initialDocGets)
+    expect(w.emitted('document-deleted')).toBeTruthy()
+  })
+})
+

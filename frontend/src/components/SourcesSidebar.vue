@@ -296,22 +296,33 @@
                 :disabled="gitSubmitting"
                 @keydown.enter.prevent="indexGit"
               />
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <input
                   v-model="gitBranch"
                   type="text"
-                  class="input input-bordered input-xs flex-1 min-w-0 font-mono"
+                  class="input input-bordered input-xs flex-1 min-w-[6rem] font-mono"
                   placeholder="Branch (default)"
                   aria-label="Branch"
                   :disabled="gitSubmitting"
                 />
-                <label class="flex items-center gap-1.5 text-xs cursor-pointer select-none" title="Check the repository every 15 minutes and tell me when it changes">
+                <label class="flex items-center gap-1.5 text-xs cursor-pointer select-none" :title="`Check the repository every ${watchIntervalLabel(gitIntervalMinutes || defaultWatchMinutes)} and tell me when it changes`">
                   <input v-model="gitWatch" type="checkbox" class="toggle toggle-xs toggle-primary" :disabled="gitSubmitting" />
                   Watch
                 </label>
+                <select
+                  v-if="gitWatch"
+                  v-model.number="gitIntervalMinutes"
+                  class="select select-bordered select-xs h-6 min-h-0 text-[11px]"
+                  aria-label="Watch interval"
+                  data-testid="git-watch-interval"
+                  :disabled="gitSubmitting"
+                >
+                  <option :value="0">Default ({{ watchIntervalLabel(defaultWatchMinutes) }})</option>
+                  <option v-for="opt in WATCH_INTERVAL_OPTIONS" :key="opt.minutes" :value="opt.minutes">{{ opt.label }}</option>
+                </select>
               </div>
               <div class="flex items-center gap-2 text-xs">
-                <span class="flex-1 text-base-content/50 leading-tight">Cloned on the server (read-only). Files in .gitignore are skipped. Private repositories use the server's git credentials.</span>
+                <span class="flex-1 text-base-content/50 leading-tight">Any https:// or ssh:// git server. Cloned on the server (read-only); files in .gitignore are skipped.</span>
                 <button class="btn btn-primary btn-xs gap-1 flex-shrink-0" @click="indexGit" :disabled="gitSubmitting || !gitUrl.trim()">
                   <span v-if="gitSubmitting" class="loading loading-spinner loading-xs"></span>
                   <GitBranch v-else :size="11" />
@@ -332,15 +343,33 @@
                 :disabled="gitSubmitting"
                 @keydown.enter.prevent="indexServerFolder"
               />
-              <div class="flex items-center gap-2 text-xs">
-                <span class="flex-1 min-w-0 text-base-content/50 leading-tight break-words">Read in place, never changed. In a git checkout, files in .gitignore are skipped. Allowed under {{ localRoots.join(', ') }}.</span>
-                <label class="flex items-center gap-1.5 cursor-pointer select-none flex-shrink-0" title="Check the folder every 15 minutes and tell me when it changes">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                <label class="flex items-center gap-1.5 cursor-pointer select-none flex-shrink-0" :title="`Check the folder every ${watchIntervalLabel(gitIntervalMinutes || defaultWatchMinutes)} and tell me when it changes`">
                   <input v-model="gitWatch" type="checkbox" class="toggle toggle-xs toggle-primary" :disabled="gitSubmitting" />
                   Watch
                 </label>
+                <select
+                  v-if="gitWatch"
+                  v-model.number="gitIntervalMinutes"
+                  class="select select-bordered select-xs h-6 min-h-0 text-[11px]"
+                  aria-label="Folder watch interval"
+                  data-testid="folder-watch-interval"
+                  :disabled="gitSubmitting"
+                >
+                  <option :value="0">Default ({{ watchIntervalLabel(defaultWatchMinutes) }})</option>
+                  <option v-for="opt in WATCH_INTERVAL_OPTIONS" :key="opt.minutes" :value="opt.minutes">{{ opt.label }}</option>
+                </select>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none flex-shrink-0" title="For a local git checkout, run git pull --ff-only before syncing when the working tree is clean. Never overwrites local edits.">
+                  <input v-model="serverFolderGitPull" type="checkbox" class="toggle toggle-xs toggle-primary" data-testid="folder-git-pull" :disabled="gitSubmitting" />
+                  Auto-pull git
+                </label>
               </div>
-              <div class="flex justify-end">
-                <button class="btn btn-primary btn-xs gap-1" @click="indexServerFolder" :disabled="gitSubmitting || !serverPath.trim()">
+              <div class="flex items-center gap-2 text-xs">
+                <span class="flex-1 min-w-0 text-base-content/50 leading-tight break-words">
+                  {{ serverFolderGitPull ? 'Fast-forwards clean local git checkouts before syncing (never overwrites local edits).' : 'Read in place, never changed. In a git checkout, files in .gitignore are skipped.' }}
+                  Allowed under {{ localRoots.join(', ') }}.
+                </span>
+                <button class="btn btn-primary btn-xs gap-1 flex-shrink-0" @click="indexServerFolder" :disabled="gitSubmitting || !serverPath.trim()">
                   <span v-if="gitSubmitting" class="loading loading-spinner loading-xs"></span>
                   <FolderOpen v-else :size="11" />
                   {{ gitSubmitting ? 'Adding…' : 'Add folder' }}
@@ -394,52 +423,100 @@
             <div
               v-for="folder in syncFolders"
               :key="folder.path"
-              class="group flex items-center gap-1.5 text-xs rounded-md px-1 py-1 hover:bg-base-content/[0.05]"
+              class="group rounded-md px-1 py-1 hover:bg-base-content/[0.05] text-xs"
             >
-              <GitBranch v-if="folder.git" :size="12" class="flex-shrink-0 text-base-content/45" aria-hidden="true" />
-              <FolderSync v-else :size="12" class="flex-shrink-0 text-base-content/45" aria-hidden="true" />
-              <span class="flex-1 min-w-0">
-                <span class="block truncate text-base-content/80" :title="folder.git_url || folder.path">{{ folder.label || folderLabel(folder.path) }}</span>
-                <span class="block text-[10px] text-base-content/45 truncate" data-testid="source-state">
-                  <template v-if="!folder.exists && !folder.git_url">Folder not found</template>
-                  <template v-else-if="folder.last_error"><span class="text-error" :title="folder.last_error">Check failed: {{ folder.last_error }}</span></template>
-                  <template v-else-if="folder.indexing">Indexing…</template>
-                  <template v-else-if="folder.out_of_date"><span class="text-warning" :title="`${folder.stale_reason}. Sync brings the index up to date.`">Out of date: {{ folder.stale_reason }}</span><template v-if="folder.last_synced_at"> · synced {{ formatSyncTime(folder.last_synced_at) }}</template></template>
-                  <template v-else-if="folder.last_synced_at">
-                    <template v-if="folder.git && folder.git_branch">{{ folder.git_branch }}<template v-if="folder.git_head"> @ {{ folder.git_head.slice(0, 7) }}</template> · </template>Synced {{ formatSyncTime(folder.last_synced_at) }}<template v-if="checkedAfterSync(folder)"> · checked {{ formatSyncTime(folder.last_checked_at) }}</template><template v-if="folder.pruned_count"> · {{ folder.pruned_count }} pruned</template>
-                  </template>
+              <div class="flex items-center gap-1.5">
+                <GitBranch v-if="folder.git" :size="12" class="flex-shrink-0 text-base-content/45" aria-hidden="true" />
+                <FolderSync v-else :size="12" class="flex-shrink-0 text-base-content/45" aria-hidden="true" />
+                <span class="flex-1 min-w-0">
+                  <span class="block truncate text-base-content/80" :title="folder.git_url || folder.path">{{ folder.label || folderLabel(folder.path) }}</span>
+                  <span class="block text-[10px] text-base-content/45 truncate" data-testid="source-state">
+                    <template v-if="!folder.exists && !folder.git_url">Folder not found</template>
+                    <template v-else-if="folder.last_error"><span class="text-error" :title="folder.last_error">Check failed: {{ folder.last_error }}</span></template>
+                    <template v-else-if="folder.indexing">Indexing…</template>
+                    <template v-else-if="folder.out_of_date"><span class="text-warning" :title="`${folder.stale_reason}. Sync brings the index up to date.`">Out of date: {{ folder.stale_reason }}</span><template v-if="folder.last_synced_at"> · synced {{ formatSyncTime(folder.last_synced_at) }}</template></template>
+                    <template v-else-if="folder.last_synced_at">
+                      <template v-if="folder.git && folder.git_branch">{{ folder.git_branch }}<template v-if="folder.git_head"> @ {{ folder.git_head.slice(0, 7) }}</template> · </template>Synced {{ formatSyncTime(folder.last_synced_at) }}<template v-if="checkedAfterSync(folder)"> · checked {{ formatSyncTime(folder.last_checked_at) }}</template><template v-if="folder.pruned_count"> · {{ folder.pruned_count }} pruned</template>
+                    </template>
+                  </span>
                 </span>
-              </span>
-              <button
-                class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5"
-                :class="folder.watch ? 'text-primary' : 'hover-reveal text-base-content/60'"
-                :disabled="watchingPath === folder.path"
-                :aria-pressed="!!folder.watch"
-                :title="folder.watch ? 'Watching: checked automatically and changes appear under source updates. Click to stop.' : 'Watch this source: check it automatically and tell me when it changes'"
-                :aria-label="folder.watch ? `Stop watching ${folder.label || folderLabel(folder.path)}` : `Watch ${folder.label || folderLabel(folder.path)}`"
-                @click="toggleWatch(folder)"
+                <button
+                  v-if="folder.git && !folder.git_url"
+                  class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5"
+                  :class="folder.git_pull ? 'text-primary' : 'hover-reveal text-base-content/60'"
+                  :disabled="watchingPath === folder.path"
+                  :aria-pressed="!!folder.git_pull"
+                  :title="folder.git_pull ? 'Auto-pull (--ff-only) enabled: fast-forwards this local repo before syncing when clean. Click to turn off.' : 'Auto-pull (--ff-only) before syncing when this local git repo is clean'"
+                  :aria-label="folder.git_pull ? `Stop auto-pulling ${folder.label || folderLabel(folder.path)}` : `Auto-pull ${folder.label || folderLabel(folder.path)}`"
+                  data-testid="source-auto-pull"
+                  @click="toggleGitPull(folder)"
+                >
+                  <Download :size="12" />
+                </button>
+                <button
+                  class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5"
+                  :class="folder.watch ? 'text-primary' : 'hover-reveal text-base-content/60'"
+                  :disabled="watchingPath === folder.path"
+                  :aria-pressed="!!folder.watch"
+                  :title="folder.watch ? `Watching every ${watchIntervalLabel(folder.interval_minutes || defaultWatchMinutes)}: checked automatically and changes appear under source updates. Click to stop.` : 'Watch this source: check it automatically and tell me when it changes'"
+                  :aria-label="folder.watch ? `Stop watching ${folder.label || folderLabel(folder.path)}` : `Watch ${folder.label || folderLabel(folder.path)}`"
+                  @click="toggleWatch(folder)"
+                >
+                  <Eye v-if="folder.watch" :size="12" />
+                  <EyeOff v-else :size="12" />
+                </button>
+                <button
+                  class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5"
+                  :class="folder.out_of_date ? 'text-warning' : 'hover-reveal'"
+                  :disabled="indexing || syncingPath === folder.path || (!folder.exists && !folder.git_url)"
+                  :title="folder.git_url ? 'Fetch the latest commits and index what changed' : (folder.git_pull ? 'Pull the latest commits (--ff-only) and index what changed' : `Index new and changed files in ${folder.path}`)"
+                  data-testid="source-sync"
+                  @click="runFolderSync(folder, false)"
+                >
+                  <span v-if="syncingPath === folder.path" class="loading loading-spinner loading-xs"></span>
+                  <template v-else>Sync</template>
+                </button>
+                <button
+                  v-if="!folder.git_url"
+                  class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5 hover-reveal text-base-content/60"
+                  :disabled="indexing || syncingPath === folder.path || !folder.exists"
+                  title="Sync, and remove sources whose file was deleted from this folder"
+                  @click="runFolderSync(folder, true)"
+                >Prune</button>
+              </div>
+              <div
+                v-if="folder.watch || folder.git_pull || folder.last_pull_note"
+                class="mt-1 pl-[18px] flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-base-content/55"
               >
-                <Eye v-if="folder.watch" :size="12" />
-                <EyeOff v-else :size="12" />
-              </button>
-              <button
-                class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5"
-                :class="folder.out_of_date ? 'text-warning' : 'hover-reveal'"
-                :disabled="indexing || syncingPath === folder.path || (!folder.exists && !folder.git_url)"
-                :title="folder.git_url ? 'Fetch the latest commits and index what changed' : `Index new and changed files in ${folder.path}`"
-                data-testid="source-sync"
-                @click="runFolderSync(folder, false)"
-              >
-                <span v-if="syncingPath === folder.path" class="loading loading-spinner loading-xs"></span>
-                <template v-else>Sync</template>
-              </button>
-              <button
-                v-if="!folder.git_url"
-                class="btn btn-ghost btn-xs h-6 min-h-0 px-1.5 hover-reveal text-base-content/60"
-                :disabled="indexing || syncingPath === folder.path || !folder.exists"
-                title="Sync, and remove sources whose file was deleted from this folder"
-                @click="runFolderSync(folder, true)"
-              >Prune</button>
+                <label v-if="folder.watch" class="inline-flex items-center gap-1">
+                  <span>Every</span>
+                  <select
+                    class="select select-ghost select-xs h-5 min-h-0 px-1 text-[10px] text-base-content/75 border border-base-300/70"
+                    :value="folder.interval_minutes || defaultWatchMinutes"
+                    :disabled="watchingPath === folder.path"
+                    :aria-label="`Check interval for ${folder.label || folderLabel(folder.path)}`"
+                    data-testid="source-watch-interval"
+                    @change="changeWatchInterval(folder, Number($event.target.value))"
+                  >
+                    <option
+                      v-if="!WATCH_INTERVAL_OPTIONS.some(o => o.minutes === (folder.interval_minutes || defaultWatchMinutes))"
+                      :value="folder.interval_minutes || defaultWatchMinutes"
+                    >{{ watchIntervalLabel(folder.interval_minutes || defaultWatchMinutes) }}</option>
+                    <option v-for="opt in WATCH_INTERVAL_OPTIONS" :key="opt.minutes" :value="opt.minutes">{{ opt.short }}</option>
+                  </select>
+                </label>
+                <span v-if="folder.git_pull && !folder.git_url" class="text-primary/80" data-testid="source-auto-pull-badge">
+                  Auto-pull (--ff-only)
+                </span>
+                <span
+                  v-if="folder.last_pull_note"
+                  class="text-warning truncate max-w-full"
+                  :title="folder.last_pull_note"
+                  data-testid="source-pull-note"
+                >
+                  {{ folder.last_pull_note }}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -1479,10 +1556,28 @@ const activeLinkKind = computed(() => {
   if (webLinksAvailable.value) return 'web'
   return gitAvailable.value ? 'git' : 'path'
 })
+const WATCH_INTERVAL_OPTIONS = [
+  { minutes: 5, label: 'Every 5 min', short: '5m' },
+  { minutes: 15, label: 'Every 15 min', short: '15m' },
+  { minutes: 30, label: 'Every 30 min', short: '30m' },
+  { minutes: 60, label: 'Every hour', short: '1h' },
+  { minutes: 360, label: 'Every 6 hours', short: '6h' },
+  { minutes: 1440, label: 'Daily', short: '24h' },
+]
+const watchIntervalLabel = (minutes) => {
+  const m = Number(minutes) || 15
+  if (m < 60) return `${m}m`
+  if (m % 1440 === 0) return m === 1440 ? '24h' : `${m / 1440}d`
+  if (m % 60 === 0) return `${m / 60}h`
+  return `${m}m`
+}
+const defaultWatchMinutes = ref(15)
 const serverPath = ref('')
 const gitUrl = ref('')
 const gitBranch = ref('')
 const gitWatch = ref(true)
+const gitIntervalMinutes = ref(0)
+const serverFolderGitPull = ref(false)
 const gitSubmitting = ref(false)
 const parsedLinks = computed(() => [...new Set(linkInput.value.split(/\s+/).map(s => s.trim()).filter(Boolean))])
 const isLinkDoc = (doc) => doc?.source_type === 'url' && /^https?:\/\//i.test(doc.source_path || '')
@@ -2268,25 +2363,30 @@ const indexFiles = async () => {
   }
 
   if (refused.length) backgroundJobsStore.rememberRefused(collectionId, refused)
+  const stillViewing = collectionStore.currentCollectionId === collectionId
 
   if (jobsStarted > 0) {
-    indexSuccess.value = true
-    indexResult.value = { count: filesQueued, jobs: jobsStarted, background: true }
-    justIndexed.value = true
-    // Open while there is something to read or send again; closed, the
-    // error line below is out of sight.
-    addSectionOpen.value = errors.length > 0
-    selectedPaths.value = unsent
-    // The job may land its first documents before anyone looks again;
-    // the store's throttled refresh tick keeps the list growing after this.
-    loadDocuments()
+    if (stillViewing) {
+      indexSuccess.value = true
+      indexResult.value = { count: filesQueued, jobs: jobsStarted, background: true }
+      justIndexed.value = true
+      // Open while there is something to read or send again; closed, the
+      // error line below is out of sight.
+      addSectionOpen.value = errors.length > 0
+      selectedPaths.value = unsent
+      // The job may land its first documents before anyone looks again;
+      // the store's throttled refresh tick keeps the list growing after this.
+      loadDocuments()
+    }
     emit('document-deleted')
   }
 
   if (errors.length > 0) {
-    indexError.value = errors.join('; ')
-    if (jobsStarted === 0 && unsent.length) selectedPaths.value = unsent
-  } else {
+    if (stillViewing) {
+      indexError.value = errors.join('; ')
+      if (jobsStarted === 0 && unsent.length) selectedPaths.value = unsent
+    }
+  } else if (stillViewing) {
     selectedPaths.value = []
     // Every file was refused: the reasons are in the row above the list.
     if (jobsStarted === 0 && refused.length) addSectionOpen.value = false
@@ -2379,8 +2479,12 @@ const addSyncedSource = async (url, body, label, fallbackError) => {
   const collectionId = collectionStore.currentCollectionId
   gitSubmitting.value = true
   indexError.value = ''
+  const payload = { ...body, collection_id: collectionId, watch: gitWatch.value }
+  if (gitWatch.value && gitIntervalMinutes.value > 0) {
+    payload.interval_minutes = gitIntervalMinutes.value
+  }
   try {
-    const { data } = await http.post(url, { ...body, collection_id: collectionId, watch: gitWatch.value }, { timeout: 0 })
+    const { data } = await http.post(url, payload, { timeout: 0 })
     if (data.job_id) {
       backgroundJobsStore.addUploadJob({
         job_id: data.job_id, collection_id: collectionId, status: 'pending',
@@ -2388,20 +2492,24 @@ const addSyncedSource = async (url, body, label, fallbackError) => {
       })
       emit('background-job-started')
     }
-    ui.notify(`${label}: ${data.queued ? `${data.queued.toLocaleString()} files queued` : 'up to date'}${gitWatch.value ? ' · watching for changes' : ''}`, data.job_id ? 'info' : 'success')
+    const watchNote = gitWatch.value
+      ? ` · watching every ${watchIntervalLabel(gitIntervalMinutes.value || defaultWatchMinutes.value)}`
+      : ''
+    ui.notify(`${label}: ${data.queued ? `${data.queued.toLocaleString()} files queued` : 'up to date'}${watchNote}`, data.job_id ? 'info' : 'success')
     gitUrl.value = ''
     gitBranch.value = ''
     serverPath.value = ''
+    serverFolderGitPull.value = false
     linkPanelOpen.value = false
     addSectionOpen.value = false
-    loadDocuments()
+    if (collectionStore.currentCollectionId === collectionId) loadDocuments()
     emit('document-deleted')
   } catch (err) {
     // The server's reason (policy refusal, unreachable host) is the useful part.
     indexError.value = err?.message || fallbackError
   } finally {
     gitSubmitting.value = false
-    loadSyncFolders()
+    if (collectionStore.currentCollectionId === collectionId) loadSyncFolders()
   }
 }
 
@@ -2415,7 +2523,8 @@ const indexGit = () => {
 const indexServerFolder = () => {
   const path = serverPath.value.trim()
   if (!path || gitSubmitting.value) return
-  return addSyncedSource('/documents/sync-folder', { path }, folderLabel(path), 'Could not add the folder')
+  const body = serverFolderGitPull.value ? { path, git_pull: true } : { path }
+  return addSyncedSource('/documents/sync-folder', body, folderLabel(path), 'Could not add the folder')
 }
 
 const watchingPath = ref('')
@@ -2430,6 +2539,49 @@ const toggleWatch = async (folder) => {
     ui.notify(folder.watch ? 'No longer watching this source' : 'Watching: changes will show under source updates', 'success')
   } catch (err) {
     ui.toastError(err, 'Could not change watching')
+  } finally {
+    watchingPath.value = ''
+    loadSyncFolders()
+  }
+}
+
+const changeWatchInterval = async (folder, minutes) => {
+  if (!minutes || minutes < 1) return
+  watchingPath.value = folder.path
+  try {
+    await http.post('/documents/sync-folders/watch', {
+      collection_id: collectionStore.currentCollectionId,
+      path: folder.path,
+      watch: true,
+      interval_minutes: minutes,
+    })
+    ui.notify(`Checking every ${watchIntervalLabel(minutes)}`, 'success')
+  } catch (err) {
+    ui.toastError(err, 'Could not update watch interval')
+  } finally {
+    watchingPath.value = ''
+    loadSyncFolders()
+  }
+}
+
+const toggleGitPull = async (folder) => {
+  watchingPath.value = folder.path
+  const nextPull = !folder.git_pull
+  try {
+    await http.post('/documents/sync-folders/watch', {
+      collection_id: collectionStore.currentCollectionId,
+      path: folder.path,
+      watch: Boolean(folder.watch),
+      git_pull: nextPull,
+    })
+    ui.notify(
+      nextPull
+        ? 'Auto-pull enabled (--ff-only when clean)'
+        : 'Auto-pull turned off',
+      'success',
+    )
+  } catch (err) {
+    ui.toastError(err, 'Could not change auto-pull setting')
   } finally {
     watchingPath.value = ''
     loadSyncFolders()
@@ -2891,6 +3043,7 @@ const loadSyncFolders = async () => {
     const { data } = await http.get('/documents/sync-folders', { params: { collection_id: collectionStore.currentCollectionId } })
     syncFolders.value = data.folders || []
     localRoots.value = data.local_source_roots || []
+    if (data.default_watch_minutes) defaultWatchMinutes.value = data.default_watch_minutes
   } catch { syncFolders.value = []; localRoots.value = [] }
 }
 const runFolderSync = async (folder, prune) => {
@@ -2932,14 +3085,14 @@ const runFolderSync = async (folder, prune) => {
     }
     ui.notify(`${folderLabel(folder.path)}: ${bits.join(' · ') || 'up to date'}`, data.job_id ? 'info' : 'success')
     if (data.pruned_count || data.replaced_count) {
-      await loadDocuments()
+      if (collectionStore.currentCollectionId === collectionId) await loadDocuments()
       emit('document-deleted')
     }
   } catch (err) {
     ui.toastError(err, 'Folder sync failed')
   } finally {
     syncingPath.value = ''
-    loadSyncFolders()
+    if (collectionStore.currentCollectionId === collectionId) loadSyncFolders()
   }
 }
 
@@ -3043,15 +3196,25 @@ watch(() => backgroundJobsStore.dataRefreshTick, async () => {
 
 // Watch for finished background jobs to reload documents. A delete that was
 // stopped or failed has changed the list too, unlike indexing that did.
+// Only reload this sidebar's list when a finished job belongs to the collection
+// currently on screen; still emit document-deleted so collection counts update.
 watch(() => backgroundJobsStore.uploadJobs, (jobs) => {
-  const finishedJob = jobs.find(j => !j.reloaded && (
+  const newlyFinished = jobs.filter(j => !j.reloaded && (
     j.status === 'completed' || (j.jobType === 'delete' && !backgroundJobsStore.isActiveStatus(j.status))
   ))
-  if (finishedJob) {
-    finishedJob.reloaded = true
-    loadDocuments()
-    emit('document-deleted')
+  if (!newlyFinished.length) return
+  let affectsCurrent = false
+  for (const job of newlyFinished) {
+    job.reloaded = true
+    if (!job.collectionId || job.collectionId === collectionStore.currentCollectionId) {
+      affectsCurrent = true
+    }
   }
+  if (affectsCurrent) {
+    loadDocuments()
+    loadSyncFolders()
+  }
+  emit('document-deleted')
 }, { deep: true })
 
 // Sources added from another surface (the sample set in an empty chat)
@@ -3061,7 +3224,10 @@ watch(() => ui.sourcesVersion, () => { loadDocuments() })
 // still rebuilt the index, without the files it names.
 watch(() => backgroundJobsStore.reindexJob?.status, (newStatus, oldStatus) => {
   if (oldStatus && backgroundJobsStore.isActiveStatus(oldStatus) && newStatus && !backgroundJobsStore.isActiveStatus(newStatus)) {
-    loadDocuments()
+    const targetId = backgroundJobsStore.reindexJob?.collection_id
+    if (!targetId || targetId === collectionStore.currentCollectionId) {
+      loadDocuments()
+    }
     emit('document-deleted')
   }
 })

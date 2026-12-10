@@ -54,7 +54,7 @@ VALID_CONFIG_FIELDS = {
     "enable_screen_text",
     "enable_screen_text",
     "research_lookup_enabled", "research_contact_email",
-    "link_indexing_enabled", "git_allowed_hosts",
+    "link_indexing_enabled", "git_allowed_hosts", "source_watch_default_minutes",
     # Classification markings (Admin → Policy)
     "data_classifications", "controlled_data_hosts",
 }
@@ -182,6 +182,7 @@ class ConfigManager:
             "research_contact_email": settings.research_contact_email,
             "link_indexing_enabled": settings.link_indexing_enabled,
             "git_allowed_hosts": settings.git_allowed_hosts,
+            "source_watch_default_minutes": settings.source_watch_default_minutes,
             "controlled_data_hosts": settings.controlled_data_hosts,
         }
 

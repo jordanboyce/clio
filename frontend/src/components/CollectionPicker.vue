@@ -50,6 +50,13 @@
               data-testid="collection-local-only"
             ><ShieldBan :size="12" aria-hidden="true" /></span>
             <span v-if="c.shared" class="text-[10px] uppercase tracking-wider text-base-content/40">shared</span>
+            <span
+              v-if="isIndexing(c.id)"
+              class="text-warning flex-shrink-0"
+              title="Indexing in the background — you can keep using other collections"
+              aria-label="Indexing in the background"
+              data-testid="collection-indexing"
+            ><Loader2 :size="11" class="animate-spin" aria-hidden="true" /></span>
             <span class="text-xs tabular-nums text-base-content/45">{{ c.document_count || 0 }}</span>
             <Check v-if="c.id === current?.id" :size="12" class="text-primary flex-shrink-0" aria-hidden="true" />
           </button>
@@ -67,14 +74,21 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { aiText } from '../utils/terminology'
-import { AlertTriangle, Check, ChevronDown, Layers, Plus, ShieldBan } from 'lucide-vue-next'
+import { AlertTriangle, Check, ChevronDown, Layers, Loader2, Plus, ShieldBan } from 'lucide-vue-next'
 
 const props = defineProps({
   collections: { type: Array, default: () => [] },
   current: { type: Object, default: null },
   overview: { type: Boolean, default: false },
+  indexingCollectionIds: { type: [Array, Object], default: () => [] },
 })
 const emit = defineEmits(['select', 'overview', 'create'])
+
+const isIndexing = (id) => {
+  const ids = props.indexingCollectionIds
+  if (!ids) return false
+  return typeof ids.has === 'function' ? ids.has(id) : Array.isArray(ids) && ids.includes(id)
+}
 
 const query = ref('')
 const visible = computed(() => {

@@ -178,3 +178,69 @@ class ReadWriteLock:
             yield
         finally:
             self.release_shared()
+
+
+class QueryPriorityLock:
+    """Exclusive lock that lets interactive callers (live Search/Ask queries)
+    jump ahead of queued background callers (bulk indexing batches).
+
+    Background indexing loops over many batches in succession; with a plain
+    ``threading.Lock`` an interactive query in another collection can get
+    starved behind multiple batches. Here, background callers yield whenever
+    any interactive caller is waiting, so a live query waits at most for the
+    single in-flight batch to finish.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition(threading.Lock())
+        self._busy = False
+        self._interactive_waiting = 0
+
+    def acquire(self, priority: bool = False) -> None:
+        with self._cond:
+            if priority:
+                self._interactive_waiting += 1
+                try:
+                    while self._busy:
+                        self._cond.wait()
+                except BaseException:
+                    self._interactive_waiting -= 1
+                    if not self._busy and self._interactive_waiting == 0:
+                        self._cond.notify_all()
+                    raise
+                self._interactive_waiting -= 1
+            else:
+                while self._busy or self._interactive_waiting > 0:
+                    self._cond.wait()
+            self._busy = True
+
+    def release(self) -> None:
+        with self._cond:
+            if not self._busy:
+                raise RuntimeError("release unlocked QueryPriorityLock")
+            self._busy = False
+            self._cond.notify_all()
+
+    @contextmanager
+    def interactive(self) -> Iterator[None]:
+        self.acquire(priority=True)
+        try:
+            yield
+        finally:
+            self.release()
+
+    @contextmanager
+    def background(self) -> Iterator[None]:
+        self.acquire(priority=False)
+        try:
+            yield
+        finally:
+            self.release()
+
+    def __enter__(self) -> "QueryPriorityLock":
+        self.acquire(priority=False)
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.release()
+

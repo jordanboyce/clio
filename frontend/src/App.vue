@@ -46,6 +46,7 @@
         :collections="collectionStore.sortedCollections"
         :current="collectionStore.currentCollection"
         :overview="isCollectionsView"
+        :indexing-collection-ids="indexingCollectionIds"
         @select="pickCollection"
         @overview="activeTab = 'collections'"
         @create="openCreateCollectionModal"
@@ -89,12 +90,12 @@
            Phones get the provider list in the overflow menu instead. -->
       <ModelPicker class="hidden md:block" @connect="openSettingsSection('providers')" />
 
-      <!-- Quick switch between Clio Parchment and Clio Nocturne -->
+      <!-- Quick switch between light and dark themes (paired custom themes toggle together) -->
       <button
         type="button"
         class="hidden md:inline-flex side-icon-btn text-base-content/60 hover:text-base-content"
-        :title="isDarkTheme ? 'Switch to Clio Parchment (light)' : 'Switch to Clio Nocturne (dark)'"
-        :aria-label="isDarkTheme ? 'Switch to Clio Parchment (light)' : 'Switch to Clio Nocturne (dark)'"
+        :title="themeToggleLabel"
+        :aria-label="themeToggleLabel"
         data-testid="header-theme-toggle"
         @click="toggleClioTheme"
       >
@@ -1264,6 +1265,15 @@ import { aiText } from './utils/terminology'
 import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Sparkles, Quote, ListChecks } from 'lucide-vue-next'
 import CommandPalette from './components/CommandPalette.vue'
 import { clearThisBrowser } from './utils/storageScope'
+import {
+  CUSTOM_THEMES_KEY,
+  customThemes,
+  activeThemeMode,
+  applyStoredTheme,
+  setThemePreference,
+  getToggleTargetTheme,
+  refreshCustomThemesFromStorage,
+} from './utils/themes'
 import BackgroundJobsDrawer from './components/BackgroundJobsDrawer.vue'
 import ShortcutsDialog from './components/ShortcutsDialog.vue'
 import AboutDialog from './components/AboutDialog.vue'
@@ -1619,6 +1629,14 @@ const toggleNotes = () => {
   else openNotes()
 }
 
+const indexingCollectionIds = computed(() => {
+  const ids = new Set()
+  for (const j of backgroundJobsStore.allJobs) {
+    if (backgroundJobsStore.isActiveStatus(j.status) && j.collectionId) ids.add(j.collectionId)
+  }
+  return ids
+})
+
 // Most recent active job, surfaced inline in the footer.
 // The status bar has room for one job, so it shows the one doing work.
 // A job waiting for a slot is the less informative of the two, and it
@@ -1634,9 +1652,16 @@ const footerActiveJob = computed(() => {
 const footerJobLabel = computed(() => {
   const job = footerActiveJob.value
   if (!job) return ''
-  if (job.cancelRequested) return 'Cancelling…'
-  if (job.queuePosition) return `Queued — ${ordinal(job.queuePosition)} in line`
-  return job.currentFile || (job.type === 'delete' && job.phaseDetail) || job.phase || jobTitle(job)
+  let detail
+  if (job.cancelRequested) detail = 'Cancelling…'
+  else if (job.queuePosition) detail = `Queued — ${ordinal(job.queuePosition)} in line`
+  else detail = job.currentFile || (job.type === 'delete' && job.phaseDetail) || job.phase || jobTitle(job)
+  if (job.collectionId && job.collectionId !== collectionStore.currentCollectionId) {
+    const col = collectionStore.collections.find(c => c.id === job.collectionId)
+    const name = col?.name || job.collectionId
+    return `${name}: ${detail}`
+  }
+  return detail
 })
 
 function jobTitle(job) {
@@ -1893,19 +1918,22 @@ const firstSharedIndex = computed(() => {
   return i > 0 ? i : -1
 })
 
-const activeTheme = ref('clio')
-const DARK_THEMES = new Set(['clio-dark', 'dark', 'dracula'])
-const isDarkTheme = computed(() => DARK_THEMES.has(activeTheme.value))
+const themeTick = ref(0)
+const isDarkTheme = computed(() => activeThemeMode.value === 'dark')
+const toggleTarget = computed(() => {
+  void themeTick.value
+  void customThemes.value
+  return getToggleTargetTheme()
+})
+const themeToggleLabel = computed(() => `Switch to ${toggleTarget.value.label} (${toggleTarget.value.mode})`)
 
 const updateThemeFromStorage = () => {
-  const savedTheme = localStorage.getItem('theme')
-  const resolved = savedTheme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'clio-dark' : 'clio')
-  activeTheme.value = resolved
-  document.documentElement.setAttribute('data-theme', resolved)
+  applyStoredTheme()
+  themeTick.value++
 }
 
 const toggleClioTheme = () => {
-  setTheme(isDarkTheme.value ? 'clio' : 'clio-dark')
+  setTheme(toggleTarget.value.id)
 }
 
 const handleDocumentDeleted = async () => {
@@ -2074,9 +2102,7 @@ const THEME_CHOICES = [
   { id: 'dracula', label: 'Dracula', icon: Palette },
 ]
 const setTheme = (id) => {
-  if (id) localStorage.setItem('theme', id)
-  else localStorage.removeItem('theme')
-  window.dispatchEvent(new CustomEvent('theme-changed'))
+  setThemePreference(id || 'system')
 }
 
 const focusChatInput = () => {
@@ -2099,6 +2125,7 @@ const openAddSources = () => {
 }
 
 const paletteCommands = computed(() => {
+  void themeTick.value
   const current = collectionStore.currentCollectionId
   const currentTheme = localStorage.getItem('theme')
   const cmds = []
@@ -2149,7 +2176,15 @@ const paletteCommands = computed(() => {
   for (const t of THEME_CHOICES) {
     add('Theme', t.label, t.icon, () => setTheme(t.id), { hint: currentTheme === t.id ? 'current' : undefined, keywords: 'theme appearance colour color' })
   }
+  for (const t of customThemes.value) {
+    add('Theme', t.name, t.mode === 'dark' ? Moon : SunMedium, () => setTheme(t.id), {
+      swatch: t.colors.primary,
+      hint: currentTheme === t.id ? 'current' : undefined,
+      keywords: `theme custom appearance colour color ${t.mode}`,
+    })
+  }
   add('Theme', 'Follow system', MonitorCog, () => setTheme(null), { hint: !currentTheme ? 'current' : undefined, keywords: 'theme auto os' })
+  add('Theme', 'Customize color scheme', Palette, () => openSettingsSection('general'), { keywords: 'theme custom colors palette brand' })
 
   add('Help', 'Keyboard shortcuts', Keyboard, () => { showShortcuts.value = true }, { keys: ['?'] })
   add('Help', 'Documentation', BookOpen, () => window.open('https://github.com/jordanboyce/clio#readme', '_blank', 'noopener'))
@@ -2555,9 +2590,10 @@ onMounted(async () => {
     updateThemeFromStorage()
   })
 
-  // Listen for storage changes (theme changed in another tab)
+  // Listen for storage changes (theme or custom palettes changed in another tab)
   window.addEventListener('storage', (e) => {
-    if (e.key === 'theme') {
+    if (e.key === 'theme' || e.key === CUSTOM_THEMES_KEY) {
+      refreshCustomThemesFromStorage()
       updateThemeFromStorage()
     }
   })

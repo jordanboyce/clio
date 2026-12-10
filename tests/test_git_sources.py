@@ -713,3 +713,135 @@ def test_clone_lock_is_shared_per_clone(tmp_path):
     a = git_source.clone_lock(tmp_path / "x")
     assert a is git_source.clone_lock(tmp_path / "x")
     assert a is not git_source.clone_lock(tmp_path / "y")
+
+
+# ── Local checkout opt-in auto-pull (--ff-only) ──────────────────────────
+
+
+def _local_clone(tmp_path, remote):
+    checkout = tmp_path / "local-checkout"
+    out = subprocess.run(
+        ["git", "-c", "protocol.file.allow=always", "clone", "-q", remote["url"], str(checkout)],
+        capture_output=True, text=True,
+    )
+    assert out.returncode == 0, out.stderr
+    return checkout
+
+
+def test_local_repo_auto_pull_fast_forwards_and_indexes_new_commits(env, service, tmp_path, remote, monkeypatch):
+    import services.upload_service as us
+
+    monkeypatch.setattr(us, "upload_service", service)
+    checkout = _local_clone(tmp_path, remote)
+    service.sync_folder(str(checkout), COLLECTION, remember={"watch": True, "git_pull": True, "interval_minutes": 15})
+    assert "a.txt" in _names(env) and "b.txt" not in _names(env)
+
+    # New commit arrives upstream
+    (remote["work"] / "b.txt").write_text(_text("b"), encoding="utf-8")
+    _commit(remote["work"], "upstream addition")
+    upstream_tip = _git(remote["work"], "rev-parse", "HEAD")
+
+    # Watcher pass pulls (--ff-only) and indexes the new file
+    counts = source_watcher.run_due(now=utcnow() + timedelta(minutes=20))
+    assert counts == _counts(synced=1)
+    assert _git(checkout, "rev-parse", "HEAD") == upstream_tip
+    assert "b.txt" in _names(env)
+    assert _entry(service).get("last_pull_note") is None
+
+
+def test_local_repo_auto_pull_off_by_default_never_modifies_checkout(env, service, tmp_path, remote, monkeypatch):
+    import services.upload_service as us
+
+    monkeypatch.setattr(us, "upload_service", service)
+    checkout = _local_clone(tmp_path, remote)
+    initial_head = _git(checkout, "rev-parse", "HEAD")
+    service.sync_folder(str(checkout), COLLECTION, remember={"watch": True, "interval_minutes": 15})
+
+    (remote["work"] / "b.txt").write_text(_text("b"), encoding="utf-8")
+    _commit(remote["work"], "upstream addition")
+
+    counts = source_watcher.run_due(now=utcnow() + timedelta(minutes=20))
+    assert counts == _counts(synced=1)
+    assert _git(checkout, "rev-parse", "HEAD") == initial_head
+    assert "b.txt" not in _names(env)
+
+
+def test_local_repo_auto_pull_skips_dirty_worktree_without_losing_edits(env, service, tmp_path, remote, monkeypatch):
+    import services.upload_service as us
+
+    monkeypatch.setattr(us, "upload_service", service)
+    checkout = _local_clone(tmp_path, remote)
+    initial_head = _git(checkout, "rev-parse", "HEAD")
+    service.sync_folder(str(checkout), COLLECTION, remember={"watch": True, "git_pull": True, "interval_minutes": 15})
+
+    # Upstream advances, while developer has an uncommitted local edit
+    (remote["work"] / "b.txt").write_text(_text("b"), encoding="utf-8")
+    _commit(remote["work"], "upstream change")
+    local_edit = _text("local uncommitted work", salt=99)
+    (checkout / "a.txt").write_text(local_edit, encoding="utf-8")
+
+    counts = source_watcher.run_due(now=utcnow() + timedelta(minutes=20))
+    assert counts == _counts(synced=1)
+    # Local edit is untouched, HEAD did not move, and a clear note is recorded
+    assert (checkout / "a.txt").read_text(encoding="utf-8") == local_edit
+    assert _git(checkout, "rev-parse", "HEAD") == initial_head
+    assert "uncommitted" in (_entry(service).get("last_pull_note") or "").lower()
+
+
+def test_local_repo_auto_pull_skips_diverged_branch(env, service, tmp_path, remote, monkeypatch):
+    import services.upload_service as us
+
+    monkeypatch.setattr(us, "upload_service", service)
+    checkout = _local_clone(tmp_path, remote)
+    service.sync_folder(str(checkout), COLLECTION, remember={"watch": True, "git_pull": True, "interval_minutes": 15})
+
+    # Diverge local and upstream
+    (remote["work"] / "upstream.txt").write_text(_text("up"), encoding="utf-8")
+    _commit(remote["work"], "upstream branch commit")
+    (checkout / "local.txt").write_text(_text("local"), encoding="utf-8")
+    _commit(checkout, "local unpushed commit")
+    local_head = _git(checkout, "rev-parse", "HEAD")
+
+    counts = source_watcher.run_due(now=utcnow() + timedelta(minutes=20))
+    assert counts == _counts(synced=1)
+    assert _git(checkout, "rev-parse", "HEAD") == local_head
+    assert "local.txt" in _names(env)
+    assert "diverged" in (_entry(service).get("last_pull_note") or "").lower()
+
+
+def test_watch_and_sync_endpoints_persist_git_pull_and_interval(client, env, tmp_path, remote):
+    checkout = _local_clone(tmp_path, remote)
+    r = client.post(
+        "/documents/sync-folder",
+        json={"path": str(checkout), "collection_id": COLLECTION, "watch": True, "interval_minutes": 60, "git_pull": True},
+    )
+    assert r.status_code in (200, 202), r.text
+    if r.json()["job_id"]:
+        assert _wait_for_job(client, r.json()["job_id"])["status"] == "completed"
+
+    listing = client.get("/documents/sync-folders", params={"collection_id": COLLECTION}).json()
+    assert listing["default_watch_minutes"] == int(settings.source_watch_default_minutes)
+    entry = listing["folders"][0]
+    assert entry["git"] is True
+    assert entry["watch"] is True
+    assert entry["git_pull"] is True
+    assert entry["interval_minutes"] == 60
+
+    # Push upstream and trigger manual Sync — should auto-pull and index b.txt
+    (remote["work"] / "b.txt").write_text(_text("b"), encoding="utf-8")
+    _commit(remote["work"], "manual sync pull")
+    r2 = client.post("/documents/sync-folder", json={"path": str(checkout), "collection_id": COLLECTION})
+    assert r2.status_code == 202, r2.text
+    assert _wait_for_job(client, r2.json()["job_id"])["status"] == "completed"
+    assert "b.txt" in {Path(d["source_path"]).name for d in env["indexer"].list_documents()}
+
+    # Update interval & toggle git_pull off via /documents/sync-folders/watch
+    r3 = client.post(
+        "/documents/sync-folders/watch",
+        json={"collection_id": COLLECTION, "path": str(checkout), "watch": True, "interval_minutes": 360, "git_pull": False},
+    )
+    assert r3.status_code == 200, r3.text
+    updated = r3.json()
+    assert updated["interval_minutes"] == 360
+    assert updated["git_pull"] is False
+

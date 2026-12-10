@@ -168,16 +168,40 @@
             </p>
           </div>
 
-          <div v-if="f.id === 'git'" class="mt-3 max-w-xl">
-            <label class="text-xs font-medium" for="feature-git-hosts">Git servers that may be cloned</label>
-            <div class="flex gap-2 mt-1">
-              <input id="feature-git-hosts" v-model.trim="form.git_allowed_hosts" class="input input-bordered input-sm flex-1 font-mono" placeholder="git.corp.example, *.corp.example" data-testid="feature-git-hosts" />
-              <button type="button" class="btn btn-sm btn-outline" data-testid="feature-git-save" @click="save('git', { git_allowed_hosts: form.git_allowed_hosts })">Save</button>
+          <div v-if="f.id === 'git'" class="mt-3 max-w-xl space-y-3">
+            <div>
+              <label class="text-xs font-medium" for="feature-git-hosts">Git servers that may be cloned</label>
+              <div class="flex gap-2 mt-1">
+                <input id="feature-git-hosts" v-model.trim="form.git_allowed_hosts" class="input input-bordered input-sm flex-1 font-mono" placeholder="git.corp.example, *.corp.example" data-testid="feature-git-hosts" />
+                <button type="button" class="btn btn-sm btn-outline" data-testid="feature-git-save" @click="save('git', { git_allowed_hosts: form.git_allowed_hosts })">Save</button>
+              </div>
+              <p class="text-xs text-base-content/45 mt-1 max-w-[60ch]">
+                Empty allows any public host. With hosts listed, only those can be cloned or auto-pulled,
+                including ones on your own network.
+              </p>
             </div>
-            <p class="text-xs text-base-content/45 mt-1 max-w-[60ch]">
-              Empty allows any public host. With hosts listed, only those can be cloned, including ones on
-              your own network.
-            </p>
+            <div>
+              <label class="text-xs font-medium" for="feature-watch-interval">Default check &amp; pull interval for watched sources</label>
+              <div class="flex items-center gap-2 mt-1">
+                <select
+                  id="feature-watch-interval"
+                  class="select select-bordered select-sm w-44"
+                  :value="form.source_watch_default_minutes"
+                  data-testid="feature-watch-interval"
+                  @change="save('git', { source_watch_default_minutes: Number($event.target.value) })"
+                >
+                  <option :value="5">Every 5 minutes</option>
+                  <option :value="15">Every 15 minutes</option>
+                  <option :value="30">Every 30 minutes</option>
+                  <option :value="60">Every hour</option>
+                  <option :value="360">Every 6 hours</option>
+                  <option :value="1440">Once a day</option>
+                </select>
+              </div>
+              <p class="text-xs text-base-content/45 mt-1 max-w-[60ch]">
+                Used when a watched folder or git repository does not set its own schedule.
+              </p>
+            </div>
           </div>
 
           <p v-if="f.id === 'mcp'" class="text-xs text-base-content/45 mt-2 max-w-[60ch]">
@@ -296,6 +320,7 @@ const form = reactive({
   research_contact_email: '',
   link_indexing_enabled: true,
   git_allowed_hosts: '',
+  source_watch_default_minutes: 15,
   enable_mcp: true,
   pii_scan_action: 'label',
   trust_no_one: false,
