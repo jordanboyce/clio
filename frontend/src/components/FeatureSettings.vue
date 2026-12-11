@@ -253,6 +253,7 @@ import { aiText } from '../utils/terminology'
 import { CheckCircle2, CircleAlert, MinusCircle, ShieldAlert, ShieldCheck, XCircle } from 'lucide-vue-next'
 import http from '../utils/http'
 import { useProviderStore } from '../stores/providerStore'
+import { setPraEnabled } from '../utils/praFormat'
 
 const props = defineProps({
   // Deployment settings are admin-only under private collections.
@@ -281,6 +282,7 @@ const TOGGLES = {
   links: 'link_indexing_enabled',
   mcp: 'enable_mcp',
   pii: 'trust_no_one',
+  pra: 'enable_pra',
   finance: 'enable_finance',
 }
 const WHISPER_MODELS = [
@@ -326,6 +328,7 @@ const form = reactive({
   enable_mcp: true,
   pii_scan_action: 'label',
   trust_no_one: false,
+  enable_pra: false,
   enable_finance: false,
 })
 const ai = reactive({ provider: '', loadedProvider: '', model: '', baseUrl: '', key: '', keySet: false, label: '' })
@@ -354,6 +357,7 @@ async function load() {
     for (const key of Object.keys(form)) {
       if (data[key] !== undefined) form[key] = data[key]
     }
+    setPraEnabled(Boolean(form.enable_pra))
     ai.provider = data.ai_provider || ''
     ai.loadedProvider = ai.provider
     ai.model = data.ai_model || ''
@@ -376,6 +380,7 @@ async function save(id, payload) {
   try {
     await http.post('/api/config', payload)
     Object.assign(form, Object.fromEntries(Object.entries(payload).filter(([key]) => key in form)))
+    if ('enable_pra' in payload) setPraEnabled(Boolean(form.enable_pra))
     saved.value = id
     setTimeout(() => { if (saved.value === id) saved.value = '' }, 4000)
     emit('changed', id)
@@ -398,6 +403,7 @@ async function reloadForm() {
     for (const key of Object.keys(form)) {
       if (data[key] !== undefined) form[key] = data[key]
     }
+    setPraEnabled(Boolean(form.enable_pra))
     ai.keySet = Boolean(data.ai_api_key_set)
   } catch {
     // The next visit to the section reads it again.
