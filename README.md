@@ -203,7 +203,7 @@ The [full guide](docs/GUIDE.md) covers every install route, client, setting,
 the API and the FAQ. See also [How Clio retrieves](docs/RETRIEVAL.md) ·
 [Architecture](docs/ARCHITECTURE.md) · [App API](docs/APP_API.md) ·
 [Deep search for agents](docs/AGENTIC_RESEARCH.md) · [PRA models](docs/PRA.md) ·
-[Provenance](docs/PROVENANCE.md) · [Roadmap](docs/ROADMAP.md) ·
+[Financial analysis](docs/FINANCE.md) · [Provenance](docs/PROVENANCE.md) · [Roadmap](docs/ROADMAP.md) ·
 [Engineering conventions](docs/ENGINEERING.md).
 
 Clio is named for the Muse of history, who saw that what happened was written

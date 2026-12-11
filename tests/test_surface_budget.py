@@ -15,7 +15,7 @@ import services.mcp_server as mcp
 ROOT = Path(__file__).resolve().parent.parent
 
 # Raise only together with a reason in the commit message.
-SETTINGS_BUDGET = 207
+SETTINGS_BUDGET = 208
 MCP_TOOLS_BUDGET = 32
 # Characters of tools/list, about four to a token.
 FULL_TOOLS_CHARS_BUDGET = 70_000
@@ -52,8 +52,8 @@ def _chars(tools) -> int:
 
 
 def test_the_mcp_tool_surface_is_held():
-    # The pra_ tools exist only while ENABLE_PRA is on (the tests turn it on).
-    tools = [t for t in _tools() if not t.name.startswith("pra_")]
+    # The pra_ and fin_ tools exist only while ENABLE_PRA / ENABLE_FINANCE are on.
+    tools = [t for t in _tools() if not t.name.startswith(("pra_", "fin_"))]
     assert len(tools) <= MCP_TOOLS_BUDGET, f"{len(tools)} MCP tools, budget {MCP_TOOLS_BUDGET}"
     assert _chars(tools) <= FULL_TOOLS_CHARS_BUDGET, _chars(tools)
     for profile, budget in PROFILE_CHARS_BUDGET.items():

@@ -324,7 +324,17 @@ def _pra() -> Dict[str, Any]:
                     "SAPHIRE and Open-PSA models are read as fault trees, event trees and cut sets.")
 
 
-_CHECKS = (_semantic, _reranker, _ocr, _transcription, _figures, _ai, _research, _links, _git, _mcp, _pii, _pra)
+def _finance() -> Dict[str, Any]:
+    label = "Financial analysis"
+    if not settings.enable_finance:
+        return _feature("finance", label, OFF,
+                        "Off. Spreadsheets still run as SQL tables, without the financial analysis endpoints or MCP tools.",
+                        "Turn it on in Settings, Features (or set ENABLE_FINANCE=true).")
+    return _feature("finance", label, ON,
+                    "Deterministic portfolio rollups, IPS drift, tax-loss harvesting, statement ratios and variance bridges are active.")
+
+
+_CHECKS = (_semantic, _reranker, _ocr, _transcription, _figures, _ai, _research, _links, _git, _mcp, _pii, _pra, _finance)
 
 
 def feature_status() -> List[Dict[str, Any]]:

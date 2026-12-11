@@ -140,6 +140,13 @@ class IndexerManager:
                 sync_pra_tools()  # a choice saved in Settings outlives a restart
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"Could not apply the saved PRA setting: {e}")
+        if "enable_finance" in db_config:
+            try:
+                from services.mcp_server import sync_finance_tools
+
+                sync_finance_tools()  # a choice saved in Settings outlives a restart
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"Could not apply the saved finance setting: {e}")
 
     def _create_document_extractor(self) -> DocumentExtractor:
         """Create a DocumentExtractor with current settings."""

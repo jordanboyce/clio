@@ -50,8 +50,7 @@ VALID_CONFIG_FIELDS = {
     "aup_required", "aup_version", "aup_text",
     # The rest of what the footer reports (Settings → Features), so every
     # feature shown there can be changed without editing the environment.
-    "enable_reranker", "extract_figures", "enable_transcription", "whisper_model", "enable_pra",
-    "enable_screen_text",
+    "enable_reranker", "extract_figures", "enable_transcription", "whisper_model", "enable_pra", "enable_finance",
     "enable_screen_text",
     "research_lookup_enabled", "research_contact_email",
     "link_indexing_enabled", "git_allowed_hosts", "source_watch_default_minutes",
@@ -72,7 +71,7 @@ DATABASE_ONLY_FIELDS = {"data_classifications", "aup_text"}
 # .env and stop the next start.
 BOOLEAN_CONFIG_FIELDS = {
     "extract_figures", "enable_transcription", "research_lookup_enabled", "link_indexing_enabled",
-    "enable_pra", "enable_screen_text",
+    "enable_pra", "enable_finance", "enable_screen_text",
 }
 # Whisper models by name. WHISPER_MODEL may also be a folder, but only from the
 # environment: a path typed in a browser would probe the server's disk.
@@ -160,6 +159,7 @@ class ConfigManager:
             # UI feature flags
             "enable_chat_tab": settings.enable_chat_tab,
             "enable_pra": settings.enable_pra,
+            "enable_finance": settings.enable_finance,
             # Content governance
             "trust_no_one": settings.trust_no_one,
             "content_policy_action": settings.content_policy_action,
@@ -461,6 +461,11 @@ class ConfigManager:
             from services.mcp_server import sync_pra_tools
 
             sync_pra_tools()  # the pra_* tools appear or go without a restart
+
+        if "enable_finance" in updates:
+            from services.mcp_server import sync_finance_tools
+
+            sync_finance_tools()  # the fin_* tools appear or go without a restart
 
         if embedding_settings_changed or "compute_device" in updates:
             try:

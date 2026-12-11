@@ -281,6 +281,7 @@ const TOGGLES = {
   links: 'link_indexing_enabled',
   mcp: 'enable_mcp',
   pii: 'trust_no_one',
+  finance: 'enable_finance',
 }
 const WHISPER_MODELS = [
   { id: 'tiny', label: 'tiny (39 MB)' },
@@ -325,6 +326,7 @@ const form = reactive({
   enable_mcp: true,
   pii_scan_action: 'label',
   trust_no_one: false,
+  enable_finance: false,
 })
 const ai = reactive({ provider: '', loadedProvider: '', model: '', baseUrl: '', key: '', keySet: false, label: '' })
 

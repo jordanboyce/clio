@@ -38,6 +38,7 @@ from api import (
     custom_file_types,
     documents,
     expertise,
+    finance,
     governance,
     llamacpp,
     mcp,
@@ -985,7 +986,7 @@ async def _call_with_user_context(request, call_next):
         reset_request_groups(groups_token)
         reset_request_identity(identity_token)
 
-for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, tasks, bootstrap, llamacpp):
+for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, finance, tasks, bootstrap, llamacpp):
     app.include_router(module.router)
 
 

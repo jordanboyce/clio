@@ -1069,6 +1069,10 @@ class Settings(BaseSettings):
     # model viewer. A file added while it was off is read as a model only
     # after it is turned on and the file is indexed again.
     enable_pra: bool = False
+    # Deterministic financial analysis tools (docs/FINANCE.md): portfolio rollups,
+    # IPS drift, wash-sale-aware TLH, corporate ratios, and variance bridges over
+    # indexed CSV/XLSX tables. Off by default; toggleable live in Settings.
+    enable_finance: bool = False
     # PRA models (Open-PSA MEF, SAPHIRE MAR-D; docs/PRA.md): the most one
     # model may hold, as file size in MB (a zip export: its files unpacked,
     # together) and as elements (XML elements of an MEF file, lines of the

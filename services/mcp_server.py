@@ -3530,6 +3530,21 @@ PRA_TOOLS = ("pra_models", "pra_fault_tree", "pra_event_tree", "pra_cut_sets", "
 _pra_tool_objects = {name: _clio_mcp._tool_manager.get_tool(name) for name in PRA_TOOLS}
 _BASE_INSTRUCTIONS = _clio_mcp._mcp_server.instructions or ""
 
+_FINANCE_INSTRUCTIONS = (
+    " For financial analysis over indexed CSV/XLSX tables start with fin_tables, "
+    "then fin_portfolio, fin_ips_drift, fin_tlh, fin_ratios, or fin_variance; all "
+    "figures are computed deterministically from SQLite tables, never guessed."
+)
+
+
+def _refresh_optional_instructions() -> None:
+    parts = [_BASE_INSTRUCTIONS]
+    if bool(getattr(settings, "enable_pra", False)):
+        parts.append(_PRA_INSTRUCTIONS)
+    if bool(getattr(settings, "enable_finance", False)):
+        parts.append(_FINANCE_INSTRUCTIONS)
+    _clio_mcp._mcp_server.instructions = "".join(parts)
+
 
 def sync_pra_tools() -> None:
     """List the pra_* tools and say how to use them only while PRA models are on.
@@ -3546,10 +3561,157 @@ def sync_pra_tools() -> None:
             manager._tools[name] = tool
         elif not on and listed:
             _clio_mcp.remove_tool(name)
-    _clio_mcp._mcp_server.instructions = _BASE_INSTRUCTIONS + (_PRA_INSTRUCTIONS if on else "")
+    _refresh_optional_instructions()
 
 
 sync_pra_tools()
+
+
+# ---------------------------------------------------------------------------
+# Financial analysis tools (ENABLE_FINANCE) — deterministic portfolio, IPS,
+# TLH, corporate statement ratio, and variance queries over StructuredStore.
+# ---------------------------------------------------------------------------
+
+
+def _finance_indexer_and_visible(collection_id: str | None):
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    docs = governance.visible_documents(indexer.vector_store.metadata_store.list_documents())
+    visible_ids = {d["document_id"] for d in docs if d.get("document_id")}
+    return resolved, indexer, visible_ids
+
+
+@_clio_mcp.tool(title="List financial tables", annotations=_read_only("List financial tables"))
+def fin_tables(collection_id: str | None = None) -> dict[str, Any]:
+    """List indexed CSV/XLSX tables in a collection with detected financial column roles
+    (portfolio_holdings, financial_statement, budget_actual) and supported fin_* analyses."""
+    from services.financial import queries as fin_queries
+
+    resolved, indexer, visible_ids = _finance_indexer_and_visible(collection_id)
+    return _tool_response({"collection_id": resolved, **fin_queries.list_financial_tables(indexer, visible_ids)}, "fin_tables")
+
+
+@_clio_mcp.tool(title="Portfolio summary", annotations=_read_only("Portfolio summary"))
+def fin_portfolio(table: str, top_n: int = 10, collection_id: str | None = None) -> dict[str, Any]:
+    """Deterministic portfolio rollup over an indexed holdings table: total market value,
+    cost basis, unrealized P&L, concentration (top-5/top-10/HHI), and asset-class/sector/account breakdowns."""
+    from services.financial import queries as fin_queries
+
+    resolved, indexer, visible_ids = _finance_indexer_and_visible(collection_id)
+    return _tool_response(
+        {"collection_id": resolved, **fin_queries.portfolio_summary(indexer, table, top_n=top_n, visible_doc_ids=visible_ids)},
+        "fin_portfolio",
+    )
+
+
+@_clio_mcp.tool(title="IPS allocation drift", annotations=_read_only("IPS allocation drift"))
+def fin_ips_drift(
+    table: str,
+    targets: dict[str, float],
+    max_single_position_pct: float | None = None,
+    prohibited_tickers: list[str] | None = None,
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Compare live portfolio weights against IPS target percentages. Reports per-class
+    drift, rebalance dollars, explicit unmatched gaps, concentration breaches, and prohibited tickers."""
+    from services.financial import queries as fin_queries
+
+    resolved, indexer, visible_ids = _finance_indexer_and_visible(collection_id)
+    return _tool_response(
+        {
+            "collection_id": resolved,
+            **fin_queries.ips_drift(
+                indexer,
+                table,
+                targets=targets,
+                max_single_position_pct=max_single_position_pct,
+                prohibited_tickers=prohibited_tickers,
+                visible_doc_ids=visible_ids,
+            ),
+        },
+        "fin_ips_drift",
+    )
+
+
+@_clio_mcp.tool(title="Tax-loss harvesting scan", annotations=_read_only("Tax-loss harvesting scan"))
+def fin_tlh(table: str, min_loss: float = 100.0, collection_id: str | None = None) -> dict[str, Any]:
+    """Scan taxable positions for unrealized tax-loss harvesting candidates, excluding
+    IRA/Roth/401(k)/HSA/529 accounts and flagging cross-account wash-sale risks."""
+    from services.financial import queries as fin_queries
+
+    resolved, indexer, visible_ids = _finance_indexer_and_visible(collection_id)
+    return _tool_response(
+        {"collection_id": resolved, **fin_queries.tlh_candidates(indexer, table, min_loss=min_loss, visible_doc_ids=visible_ids)},
+        "fin_tlh",
+    )
+
+
+@_clio_mcp.tool(title="Financial statement ratios", annotations=_read_only("Financial statement ratios"))
+def fin_ratios(table: str, collection_id: str | None = None) -> dict[str, Any]:
+    """Compute deterministic corporate financial-statement ratios (gross/EBITDA/operating/net margins,
+    FCF, current ratio, debt/equity, net debt/EBITDA, ROA, ROE) per period from an indexed table."""
+    from services.financial import queries as fin_queries
+
+    resolved, indexer, visible_ids = _finance_indexer_and_visible(collection_id)
+    return _tool_response(
+        {"collection_id": resolved, **fin_queries.statement_ratios(indexer, table, visible_doc_ids=visible_ids)},
+        "fin_ratios",
+    )
+
+
+@_clio_mcp.tool(title="Financial variance bridge", annotations=_read_only("Financial variance bridge"))
+def fin_variance(
+    table: str,
+    base_col: str,
+    compare_col: str,
+    label_col: str | None = None,
+    top_n: int = 20,
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Compute a deterministic YoY/QoQ or Budget-vs-Actual variance bridge between two numeric
+    columns, with reconciled totals and top positive/negative drivers."""
+    from services.financial import queries as fin_queries
+
+    resolved, indexer, visible_ids = _finance_indexer_and_visible(collection_id)
+    return _tool_response(
+        {
+            "collection_id": resolved,
+            **fin_queries.variance_analysis(
+                indexer,
+                table,
+                base_col=base_col,
+                compare_col=compare_col,
+                label_col=label_col,
+                top_n=top_n,
+                visible_doc_ids=visible_ids,
+            ),
+        },
+        "fin_variance",
+    )
+
+
+FINANCE_TOOLS = ("fin_tables", "fin_portfolio", "fin_ips_drift", "fin_tlh", "fin_ratios", "fin_variance")
+_finance_tool_objects = {name: _clio_mcp._tool_manager.get_tool(name) for name in FINANCE_TOOLS}
+
+
+def sync_finance_tools() -> None:
+    """List the fin_* tools and instructions only while ENABLE_FINANCE is on.
+
+    Run at import and whenever ENABLE_FINANCE changes (services/config_manager),
+    so turning it on or off needs no restart.
+    """
+    manager = _clio_mcp._tool_manager
+    on = bool(getattr(settings, "enable_finance", False))
+    for name, tool in _finance_tool_objects.items():
+        listed = manager.get_tool(name) is not None
+        if on and not listed and tool is not None:
+            manager._tools[name] = tool
+        elif not on and listed:
+            _clio_mcp.remove_tool(name)
+    _refresh_optional_instructions()
+
+
+sync_finance_tools()
 
 
 # ---------------------------------------------------------------------------
