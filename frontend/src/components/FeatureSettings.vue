@@ -284,6 +284,7 @@ const TOGGLES = {
   pii: 'trust_no_one',
   pra: 'enable_pra',
   finance: 'enable_finance',
+  unknown_text: 'index_unknown_text_files',
 }
 const WHISPER_MODELS = [
   { id: 'tiny', label: 'tiny (39 MB)' },
@@ -330,6 +331,7 @@ const form = reactive({
   trust_no_one: false,
   enable_pra: false,
   enable_finance: false,
+  index_unknown_text_files: false,
 })
 const ai = reactive({ provider: '', loadedProvider: '', model: '', baseUrl: '', key: '', keySet: false, label: '' })
 

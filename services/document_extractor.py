@@ -666,6 +666,16 @@ class DocumentExtractor:
             self._scan_policy(result, file_path)
             return result
 
+        if (
+            file_ext not in self.SUPPORTED_EXTENSIONS
+            and is_unknown_text_fallback_allowed(file_path)
+            and _is_safe_utf8_text_file(file_path)
+        ):
+            result = ExtractionResult(text_pages(file_path), method="text")
+            result.injection_warnings = self._scan_injection(result, file_path)
+            self._scan_policy(result, file_path)
+            return result
+
         if file_ext in AUDIO_EXTENSIONS:
             result = self._extract_audio(file_path)
             if result.ocr_pages:
@@ -2266,14 +2276,89 @@ def is_pra_document(path: Union[str, Path]) -> bool:
     return ext in pra_readers.SNIFFED_EXTENSIONS and pra_readers.is_pra_file(path)
 
 
+_UNKNOWN_TEXT_PEEK_BYTES = 8192
+_UNKNOWN_TEXT_MAX_CTRL_RATIO = 0.02
+_UNKNOWN_TEXT_BLOCKED_EXTENSIONS = frozenset({
+    # Archives, binaries, bytecode, media, databases
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".zst", ".lz4",
+    ".sqlite", ".sqlite3", ".db", ".faiss", ".pkl", ".pickle", ".npy", ".npz",
+    ".pt", ".pth", ".onnx", ".safetensors", ".gguf", ".bin", ".o", ".a", ".pyc",
+    ".pyo", ".whl", ".class", ".jar", ".war", ".wasm", ".iso", ".dmg", ".img",
+    ".mp3", ".mp4", ".m4a", ".wav", ".flac", ".ogg", ".webm", ".avi", ".mov", ".mkv",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tiff", ".tif", ".heic",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+})
+_UNKNOWN_TEXT_BLOCKED_BASENAMES = frozenset({
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc", ".npmrc", ".pypirc",
+    "shadow", "master.key",
+})
+
+
+def unknown_text_fallback_enabled() -> bool:
+    """Whether safe UTF-8 plain-text fallback for unrecognized extensions is on."""
+    from config import settings
+    return bool(getattr(settings, "index_unknown_text_files", False))
+
+
+def is_unknown_text_fallback_allowed(name: Union[str, Path]) -> bool:
+    """True when INDEX_UNKNOWN_TEXT_FILES is on and the filename is not a
+    forbidden executable, secret/key file, or known binary/archive extension."""
+    if not unknown_text_fallback_enabled():
+        return False
+    path = Path(str(name))
+    base = path.name.lower()
+    if not base or base in _UNKNOWN_TEXT_BLOCKED_BASENAMES or base == ".env" or base.startswith(".env."):
+        return False
+    ext = path.suffix.lower()
+    from services.custom_file_types import _FORBIDDEN_EXTENSIONS
+    if ext in _FORBIDDEN_EXTENSIONS or ext in _UNKNOWN_TEXT_BLOCKED_EXTENSIONS:
+        return False
+    return True
+
+
+def _is_safe_utf8_text_sample(sample: bytes) -> bool:
+    """Check whether a byte prefix looks like valid, printable UTF-8 text."""
+    if not sample or b"\x00" in sample:
+        return False
+    # Trim up to 3 trailing bytes in case the 8 KB peek split a multi-byte UTF-8 char.
+    decoded = None
+    for trim in range(4):
+        chunk = sample if trim == 0 else sample[:-trim]
+        if not chunk:
+            return False
+        try:
+            decoded = chunk.decode("utf-8")
+            break
+        except UnicodeDecodeError:
+            continue
+    if not decoded:
+        return False
+    ctrl = sum(1 for ch in decoded if ord(ch) < 32 and ch not in ("\t", "\n", "\r", "\f"))
+    return (ctrl / len(decoded)) <= _UNKNOWN_TEXT_MAX_CTRL_RATIO
+
+
+def _is_safe_utf8_text_file(path: Path) -> bool:
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as fh:
+            sample = fh.read(_UNKNOWN_TEXT_PEEK_BYTES)
+    except OSError:
+        return False
+    return _is_safe_utf8_text_sample(sample)
+
+
 def is_supported_file(path: Union[str, Path]) -> bool:
     """``is_supported_filename``, plus the files only their content makes readable
-    (a .zip that is a PRA export). Use it where the file is on disk."""
+    (a .zip that is a PRA export, or an unrecognized UTF-8 text file when
+    INDEX_UNKNOWN_TEXT_FILES is on). Use it where the file is on disk."""
     path = Path(str(path))
     if is_supported_filename(path.name):
         return True
-    return (pra_enabled() and path.suffix.lower() in pra_readers.SNIFFED_EXTENSIONS
-            and pra_readers.is_pra_file(path))
+    if (pra_enabled() and path.suffix.lower() in pra_readers.SNIFFED_EXTENSIONS
+            and pra_readers.is_pra_file(path)):
+        return True
+    return is_unknown_text_fallback_allowed(path) and _is_safe_utf8_text_file(path)
 
 
 def is_supported_upload(filename: str, fileobj) -> bool:
@@ -2281,5 +2366,14 @@ def is_supported_upload(filename: str, fileobj) -> bool:
     if is_supported_filename(filename):
         return True
     ext = Path(str(filename)).suffix.lower()
-    return (pra_enabled() and ext in pra_readers.SNIFFED_EXTENSIONS
-            and pra_readers.is_pra_upload(filename, fileobj))
+    if (pra_enabled() and ext in pra_readers.SNIFFED_EXTENSIONS
+            and pra_readers.is_pra_upload(filename, fileobj)):
+        return True
+    if not is_unknown_text_fallback_allowed(filename):
+        return False
+    pos = fileobj.tell()
+    try:
+        sample = fileobj.read(_UNKNOWN_TEXT_PEEK_BYTES)
+    finally:
+        fileobj.seek(pos)
+    return _is_safe_utf8_text_sample(sample)

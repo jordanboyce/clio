@@ -329,12 +329,22 @@ def _finance() -> Dict[str, Any]:
     if not settings.enable_finance:
         return _feature("finance", label, OFF,
                         "Off. Spreadsheets still run as SQL tables, without the financial analysis endpoints or MCP tools.",
-                        "Turn it on in Settings, Features (or set ENABLE_FINANCE=true).")
+                        "Turn it on in Settings, Features.")
     return _feature("finance", label, ON,
                     "Deterministic portfolio rollups, IPS drift, tax-loss harvesting, statement ratios and variance bridges are active.")
 
 
-_CHECKS = (_semantic, _reranker, _ocr, _transcription, _figures, _ai, _research, _links, _git, _mcp, _pii, _pra, _finance)
+def _unknown_text() -> Dict[str, Any]:
+    label = "Unknown text files"
+    if not settings.index_unknown_text_files:
+        return _feature("unknown_text", label, OFF,
+                        "Off. Unrecognized extensions are skipped unless registered as a custom file type.",
+                        "Turn it on in Settings, Features to index unrecognized UTF-8 text files safely.")
+    return _feature("unknown_text", label, ON,
+                    "Unrecognized UTF-8 text files are indexed as plain text; binaries, executables and key files are refused.")
+
+
+_CHECKS = (_semantic, _reranker, _ocr, _transcription, _figures, _ai, _research, _links, _git, _mcp, _pii, _pra, _finance, _unknown_text)
 
 
 def feature_status() -> List[Dict[str, Any]]:

@@ -1073,6 +1073,10 @@ class Settings(BaseSettings):
     # IPS drift, wash-sale-aware TLH, corporate ratios, and variance bridges over
     # indexed CSV/XLSX tables. Off by default; toggleable live in Settings.
     enable_finance: bool = False
+    # Safe UTF-8 plain-text fallback for unrecognized file extensions (e.g.,
+    # engineering input decks .inp/.dat/.cfg/.log). Off by default; executables,
+    # secret/key files (.env/.pem/.key), archives, and binary files are always refused.
+    index_unknown_text_files: bool = False
     # PRA models (Open-PSA MEF, SAPHIRE MAR-D; docs/PRA.md): the most one
     # model may hold, as file size in MB (a zip export: its files unpacked,
     # together) and as elements (XML elements of an MEF file, lines of the
