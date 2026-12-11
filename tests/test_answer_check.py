@@ -117,3 +117,56 @@ def test_digits_inside_an_identifier_do_not_back_a_figure():
     ]
     # A date's parts still count, and an identifier is still matched whole.
     assert uncited_claims("C-1013 went out on 7 September 2026.", [], register) == []
+
+
+# ---- word-number normalization & polarity checks ---------------------------
+
+def test_word_numbers_in_cited_and_uncited_answers_are_checked():
+    # Passage says "six years"; answer says "seven years" -> caught as 7.
+    failures = check_answer("A leaver's file is kept for seven years [Source 2].", [POLICY, LEAVE])
+    assert failures == [{"group": 0, "sentence": 0, "sources": [2], "missing": ["7"], "reason": "not_in_passage"}]
+
+    # Compound word numbers ("twenty-five", "two hundred fifty") are normalized.
+    failures = check_answer("Claims above two hundred fifty dollars need approval [Source 1].", [POLICY])
+    assert failures[0]["missing"] == ["250"] and failures[0]["reason"] == "not_in_passage"
+
+    # Uncited word numbers are also flagged.
+    assert uncited_claims("The deadline was raised to forty-five days.", [POLICY]) == [
+        {"sentence": "The deadline was raised to forty-five days.", "missing": ["45"]}
+    ]
+
+
+def test_ambiguous_number_words_in_prose_do_not_false_alarm():
+    passage = {"text_snippet": "Managers review access every quarter."}
+    answer = (
+        "One of the requirements is a quarterly review [Source 1]. "
+        "Once completed, a single record is filed [Source 1]."
+    )
+    assert check_answer(answer, [passage]) == []
+
+
+def test_polarity_mismatch_catches_unambiguous_inversions():
+    mandatory = {"text_snippet": "Employees must submit expense reports within 60 days."}
+    prohibited = {"text_snippet": "Personal USB drives are strictly prohibited on company laptops."}
+
+    # Answer negates an affirmative passage.
+    neg_fail = check_answer("Employees are not required to submit expense reports [Source 1].", [mandatory])
+    assert len(neg_fail) == 1
+    assert neg_fail[0]["reason"] == "polarity_mismatch"
+    assert neg_fail[0]["missing"] == ["are not required"]
+
+    # Answer permits what the passage unconditionally prohibits.
+    perm_fail = check_answer("Personal USB drives are permitted on company laptops [Source 1].", [prohibited])
+    assert len(perm_fail) == 1
+    assert perm_fail[0]["reason"] == "polarity_mismatch"
+    assert "permitted" in perm_fail[0]["missing"][0] and "prohibited" in perm_fail[0]["missing"][0]
+
+
+def test_polarity_check_leaves_refusals_exceptions_and_restrictions_alone():
+    restricted = {"text_snippet": "Only managers may approve travel."}
+    with_exception = {"text_snippet": "Backups are never skipped unless approved by ops."}
+
+    assert check_answer("Staff cannot approve travel [Source 1].", [restricted]) == []
+    assert check_answer("Backups are approved by ops when skipped [Source 1].", [with_exception]) == []
+    assert check_answer("The source does not mention remote work [Source 1].", [restricted]) == []
+

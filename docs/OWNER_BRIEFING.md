@@ -1,6 +1,6 @@
 # Clio: the owner's briefing
 
-As of 2026-12-03.
+As of 2026-12-11.
 
 A briefing for Clio's maintainer, written to be read aloud: how the system
 works, where its power comes from, the decisions behind it, and what needs
@@ -30,7 +30,7 @@ The single biggest quality win in the project lives here. Each passage is embedd
 
 Spreadsheets are the deliberate exception. A CSV or Excel sheet is never chunked or embedded; it becomes a typed SQL table. The reason is simple: a total or a ranking should be computed, not guessed from passages. The extractor even sniffs past messy preamble rows to find the real header.
 
-Anything with more than one file runs as a background job. Jobs wait in a first-in, first-out queue, at most one per collection, under a process-wide cap. Cancelling is cooperative and checked between files and before each embedding batch. An index job keeps what it needs to run again. At startup, a job that was still waiting is queued again as it was, and one that was running is marked interrupted and offered "Run again", with its staged uploads kept; without that step, a collection could stay locked forever. Library jobs still live in memory, and a report left generating is marked failed.
+Anything with more than one file runs as a background job. Jobs wait in a first-in, first-out queue, at most one per collection, under a process-wide cap. Cancelling is cooperative and checked between files and before each embedding batch. An index job keeps what it needs to run again and checkpoints each completed file or URL inside its `rerun_spec`. At startup, a job that was still waiting is queued again as it was, and one that was running is marked interrupted and offered "Run again", with its staged uploads kept; rerunning skips every checkpointed item immediately without re-hashing or re-fetching completed work. Library jobs still live in memory, and a report left generating is marked failed.
 
 ## 3. From a question to a checked, cited answer
 
@@ -40,9 +40,9 @@ Retrieval is hybrid. Keyword matching with BM25 and vector similarity are blende
 
 The chat pipeline runs in this order: answer cache, provider, retrieval, prompt, agent loop, follow-up questions, usage accounting. Quick mode answers in one model pass. Deep mode runs a tool loop where the model can search, read a document's context, and query tables with SQL. That SQL runs in a sandbox: read-only, one statement, structured tables only, with a five-second budget.
 
-Then comes the answer check, in `services/answer_check.py`. For every sentence that cites a source, each figure, identifier and quoted phrase must appear in the cited passage. For every sentence that cites nothing, any specific it states must appear somewhere in the evidence the model was given. Both checks never raise, so a bug in the checker can never fail a turn.
+Then comes the answer check, in `services/answer_check.py`. For every sentence that cites a source, each figure (digits or written-out numbers including compounds like "twenty-five" and "two hundred fifty"), identifier and quoted phrase must appear in the cited passage, and unambiguous negation or prohibition inversions are flagged as `polarity_mismatch`. For every sentence that cites nothing, any specific it states must appear somewhere in the evidence the model was given. Both checks are pure deterministic code with no LLM in the loop and never raise, so a bug in the checker can never fail a turn.
 
-Be clear about the check's limits. It does not judge meaning: a fair paraphrase passes, and so does a cited sentence that misreads its passage. Numbers written out as words are not checked. That honesty is part of the design, and the public challenge page invites people to find gaps.
+Be clear about the check's limits. It does not judge general meaning or subtle reasoning: a fair paraphrase passes, and so does a sentence that attaches a real figure to the wrong entity. Ambiguous prose words ("one", "once", "single") are left alone unless part of a compound number, and "not found" meta-statements are never flagged as polarity mismatches. That honesty is part of the design, and the public challenge page invites people to find gaps.
 
 Two supporting pieces matter. The answer cache matches a rephrased question, but refuses a match if numbers or negations differ, and it re-fingerprints the cited sources on every hit. And every AI surface builds its model client through one function, `ai_service.create_provider`, which is where offline mode and the operator's defaults are enforced.
 
@@ -50,7 +50,7 @@ Two supporting pieces matter. The answer cache matches a rephrased question, but
 
 The MCP server is embedded in the app at `/mcp` and exposes the same primitives the in-app chat uses. Agents can search one collection or all of them, run literal or regex scans across documents, read a document's context, and query tables. Collections, documents and tables are also exposed as MCP resources. The transport is stateless streamable HTTP, with a legacy server-sent-events transport at `/mcp/sse` for older clients.
 
-MCP itself makes no model calls. The one exception is `ask_documents`, a thin adapter over the same chat pipeline, and it is only registered when the operator has configured a deployment model. An MCP call carries no per-user API key, so there is no bring-your-own-key path there.
+MCP itself makes no model calls. The one exception is `ask_documents`, a thin adapter over the same chat pipeline. It is advertised when the operator has configured a deployment model (`AI_PROVIDER`), or when an MCP caller supplies per-request bring-your-own-key headers (`X-AI-Provider` and `X-AI-Key`, plus optional `X-AI-Model` / `X-AI-Base-URL`), routed through the same `api/chat.py` and `ai_service.create_provider` choke points.
 
 Access for agents is by personal token. Tokens are read-only by default, can be scoped to specific collections, expire, and can be revoked. Writing needs an explicit flag at mint time. Replacing a file a person uploaded needs a second, separate flag. Connector-style clients such as Claude Desktop or ChatGPT can instead use OAuth against the organisation's own identity provider. Clio implements only the resource-server half of the spec, with no authorisation server of its own.
 
@@ -102,7 +102,7 @@ The common thread: Clio would rather refuse, mark or say "not found" than be sil
 
 The test suite is the real specification, and several tests exist to stop the project growing in the wrong direction. The backend has about 3,900 tests and takes around four minutes; the frontend has about 850 with Vitest, plus ESLint, plus an npm audit that fails the build on any critical advisory. None is open; five moderate ones remain, all through `@vue/test-utils`, which runs only in tests; fixing them would mean downgrading it.
 
-Three kinds of test deserve special mention. The surface-budget test caps configuration settings at 199, and that cap is reached today, so the next new setting has to replace an old one. It also caps MCP tools at 32. The API contract test compares the stable `/api/v1` surface with a published OpenAPI file and forbids removals and type changes, so registered applications never break silently. And the retrieval benchmark measures recall, ranking quality and latency against a versioned fixture corpus.
+Three kinds of test deserve special mention. The surface-budget test caps configuration settings at 207 (held at zero additions during hardening) and caps MCP tools at 32. The API contract test compares the stable `/api/v1` surface with a published OpenAPI file and forbids removals and type changes, so registered applications never break silently. And the retrieval benchmark measures recall, ranking quality and latency against a versioned fixture corpus.
 
 The written conventions live in [ENGINEERING.md](ENGINEERING.md), and they are concrete. Status codes mean what they say: 401 is unauthenticated, 403 is forbidden, 404 can also mean you may not know this exists. A client mistake is never a 500. A secret never travels in a URL. Every SQL value is a parameter. GET never writes. Authorisation runs before any check that could reveal server state. Request bodies are Pydantic models with length and range limits.
 
@@ -116,9 +116,9 @@ The hardening pass closed one real security hole and made builds reproducible, w
 
 **The security fix: remote code through embedding models.** Each collection may name its own embedding model, and the loader passed `trust_remote_code` for every name. That flag downloads Python from the model's repository and runs it with the server's privileges. So anyone who could create a collection could make the server run code they control. Now that code runs only for the two catalog models that need it and for the operator's own `EMBEDDING_MODEL`. Naming a model outside the catalog needs an admin, on create, update, re-index and clone alike. Nine new tests cover it, and five of them fail on the old code.
 
-**One pinned set of dependencies.** Before, every build installed whatever was newest that day. Now `constraints.txt` pins 118 packages, generated by `scripts/update_constraints.sh`, and the Dockerfile, CI, run scripts and install docs all apply it. PyTorch stays pinned in the Dockerfile and comes from PyTorch's CPU index. Auditing the pinned set exposed advisories in transformers 4, so the project moved to transformers 5 and sentence-transformers 6, with a small compatibility fix in the embedder.
+**One pinned set of dependencies.** Before, every build installed whatever was newest that day. Now `constraints.txt` pins 118 packages, and `constraints-pii.txt` (54 packages) plus `constraints-docling.txt` (109 packages) pin the optional Presidio and Docling extras—all generated by `scripts/update_constraints.sh`, applied by the Dockerfile, and audited in CI. PyTorch stays pinned in the Dockerfile and comes from PyTorch's CPU/CUDA index. Auditing the pinned set exposed advisories in transformers 4, so the project moved to transformers 5 and sentence-transformers 6, with a small compatibility fix in the embedder.
 
-**Supply chain.** Every GitHub Action is now pinned to a commit hash, not a movable tag, and Dependabot proposes updates monthly in one grouped pull request. A dependency audit job runs pip-audit against the pinned set, with two accepted advisories documented.
+**Supply chain.** Every GitHub Action is now pinned to a commit hash, not a movable tag, and Dependabot proposes updates monthly in one grouped pull request. A dependency audit job runs pip-audit against all three pinned constraint files, with two accepted advisories documented.
 
 **Smaller fixes.** The OpenAPI file was regenerated under the pinned FastAPI. Each raw-HTML render in the frontend is now annotated with the sanitizer that protects it. A network-analysis test now passes whether or not SciPy is installed, after it turned out NetworkX's SciPy path disagrees with the textbook formula that Clio follows.
 
@@ -128,7 +128,7 @@ The system mostly runs itself, but a few duties are now yours on a schedule, and
 
 **Recurring duties**
 
-- Before each release, and whenever an advisory lands, run `scripts/update_constraints.sh`, run the full suite, read the diff of `constraints.txt`, and commit both.
+- Before each release, and whenever an advisory lands, run `scripts/update_constraints.sh`, run the full suite, read the diff of `constraints*.txt`, and commit all of them.
 - Review Dependabot's monthly pull request for GitHub Actions. It changes commit hashes, so check that each new hash matches the release it claims.
 - Watch the dependency-audit job. Its two accepted advisories need a fresh look when their packages release fixes.
 - Treat any change to `EMBEDDING_MODEL` as a trust decision: whatever model is named there may run its own code on the server.
@@ -136,11 +136,10 @@ The system mostly runs itself, but a few duties are now yours on a schedule, and
 
 **Known limits and open risks**
 
-- The settings budget is full at 199. The next setting has to retire one, so decide early what can go.
-- setuptools is held at version 81 because PyTorch requires it, which leaves one advisory accepted until PyTorch moves.
-- The optional Docling and personal-data extras install without the pinned constraints, so images built with them are less reproducible.
-- The answer check catches invented specifics, not misreadings or wrong reasoning. Do not describe it as more than that.
-- A job that was running at a restart is not resumed: it is marked interrupted and must be run again. Library jobs and reports do not survive a restart at all (roadmap R8 waits on how a resumed job gets a model key).
+- The settings budget is capped at 207 and MCP tools at 32. Prefer zero-config features or retiring an old knob before raising a budget.
+- setuptools is held at version 81 because PyTorch 2.11 requires it, which leaves two non-runtime advisories accepted until PyTorch moves.
+- The answer check catches invented specifics (including written-out numbers) and unambiguous negation/prohibition inversions, not subtle misreadings or wrong reasoning. Do not describe it as more than that.
+- A job that was running at a restart is marked interrupted and must be triggered via "Run again" (avoiding crash loops on hostile files), though per-item checkpoints now skip already-completed files and URLs on rerun. Library jobs and reports do not survive a restart at all (roadmap R8 waits on how a resumed job gets a model key).
 - Multi-user mode is unsupported on purpose. The app refuses to start with it, and private collections are the supported way to separate people.
 - The `fintech` branch is a superset of `master`. Every hardening change here needs merging into it, or the two will drift.
 

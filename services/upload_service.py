@@ -191,6 +191,9 @@ class _BulkFileWork:
     # the line that does (services/picture_references.py). None: no opinion.
     picture_hint: Optional[Any] = None
     held_bytes: int = 0
+    # Matches the item entry in rerun_spec["items"] so completed items are
+    # checkpointed and skipped on restart/rerun without re-hashing or refetching.
+    checkpoint_key: Optional[str] = None
 
 
 @dataclass
@@ -306,6 +309,7 @@ class UploadService:
         # the stall watchdog stops one that goes quiet (check_stalled_jobs).
         self._last_progress: Dict[int, float] = {}
         self._watchdog: Optional[threading.Thread] = None
+        self._checkpoint_lock = threading.Lock()
 
     def active_job_count(self) -> int:
         with self._lock:
@@ -485,27 +489,47 @@ class UploadService:
             return None
         return spec if isinstance(spec, dict) and spec.get("kind") in ("local", "repo", "link", "import") else None
 
+    def checkpoint_item(self, job_id: int, item_key: str) -> None:
+        """Record a finished item inside the job's rerun_spec so an interrupted
+        batch resumes from the remaining items without re-fetching or re-hashing
+        already-indexed work. Never raises."""
+        if not item_key:
+            return
+        with self._checkpoint_lock:
+            try:
+                job = app_db.get_upload_job(job_id)
+                spec = self._rerun_spec(job) if job else None
+                if spec is None:
+                    return
+                completed = list(spec.get("completed_items") or [])
+                if item_key in completed:
+                    return
+                completed.append(item_key)
+                spec["completed_items"] = completed
+                app_db.update_upload_job(job_id, rerun_spec=json.dumps(spec))
+            except Exception as e:  # noqa: BLE001 - checkpointing must never fail indexing
+                logger.warning(f"Could not checkpoint item for job {job_id}: {e}")
+
     @staticmethod
     def _remaining_items(spec: Dict[str, Any]) -> List[str]:
-        """The inputs still there: links always, files only while they exist."""
-        items = [str(i) for i in spec.get("items") or []]
+        """The uncheckpointed inputs still there: links/imports always, files only while they exist."""
+        completed = {str(c) for c in (spec.get("completed_items") or [])}
+        items = [str(i) for i in (spec.get("items") or []) if str(i) not in completed]
         if spec["kind"] in ("link", "import"):
             return items
         return [i for i in items if Path(i).is_file()]
 
     def can_rerun(self, job: Dict[str, Any]) -> bool:
         """Offer "Run again"? Only for a finished job that did not complete,
-        whose inputs are (at least partly) still there."""
+        whose uncheckpointed inputs are (at least partly) still there."""
         if job.get("status") not in ("failed", "cancelled"):
             return False
         spec = self._rerun_spec(job)
         if spec is None:
             return False
         if spec["kind"] == "import":
-            return bool(spec.get("items")) and app_db.get_collection(spec["collection_id"]) is not None
-        if spec["kind"] == "link":
-            return bool(spec.get("items"))
-        return any(Path(str(i)).is_file() for i in spec.get("items") or [])
+            return bool(self._remaining_items(spec)) and app_db.get_collection(spec["collection_id"]) is not None
+        return bool(self._remaining_items(spec))
 
     def _queued_job_from_spec(self, job_id: int, spec: Dict[str, Any], items: List[str]) -> _QueuedJob:
         collection_id = spec["collection_id"]
@@ -541,9 +565,9 @@ class UploadService:
     def rerun_job(self, job_id: int) -> int:
         """Start a new job that does what ``job_id`` did not finish.
 
-        Files already indexed are skipped (by their bytes), so only the rest
-        is extracted and embedded. Raises ValueError when there is nothing to
-        run again.
+        Items already checkpointed as completed are skipped immediately, and
+        files already indexed are skipped by their bytes, so only the rest is
+        extracted and embedded. Raises ValueError when there is nothing left.
         """
         job = app_db.get_upload_job(job_id)
         if not job or not self.can_rerun(job):
@@ -561,7 +585,7 @@ class UploadService:
                      target=str(new_id), detail={"kind": spec["kind"], "files": len(items), "rerun_of": job_id})
         self._save_rerun_spec(new_id, spec["kind"], spec["collection_id"], items, spec.get("uploaded_by"),
                               **{k: v for k, v in spec.items()
-                                 if k not in ("kind", "collection_id", "items", "uploaded_by")})
+                                 if k not in ("kind", "collection_id", "items", "uploaded_by", "completed_items")})
         self._submit(self._queued_job_from_spec(new_id, spec, items))
         logger.info(f"Running job {job_id} again as job {new_id}: {len(items)} item(s)")
         return new_id
@@ -1155,7 +1179,9 @@ class UploadService:
         """Run local file indexing in background thread."""
         documents_dir = indexer_manager.get_documents_path(collection_id)
 
-        def make_work(source_path: Path) -> _BulkFileWork:
+        def make_work(raw_path: str) -> _BulkFileWork:
+            source_path = Path(raw_path)
+
             def stage() -> Path:
                 return source_path
 
@@ -1164,7 +1190,8 @@ class UploadService:
                     _install_staged(indexer, doc_metadata.document_id, source_path, documents_dir)
 
                 return _BulkFileWork(display_name=source_path.name, stage=stage, finalize=finalize,
-                                     size_bytes=_size_of(source_path), staged_source=source_path)
+                                     size_bytes=_size_of(source_path), staged_source=source_path,
+                                     checkpoint_key=raw_path)
 
             if copy_to_library:
                 copied = {}
@@ -1191,7 +1218,8 @@ class UploadService:
                         collection_id, indexer, doc_metadata.document_id, source_decisions)
 
                 return _BulkFileWork(display_name=source_path.name, stage=stage_copy, cleanup=remove_copy,
-                                     finalize=finalize, size_bytes=_size_of(source_path))
+                                     finalize=finalize, size_bytes=_size_of(source_path),
+                                     checkpoint_key=raw_path)
 
             def finalize(indexer, doc_metadata):
                 indexer.vector_store.metadata_store.update_document_source(
@@ -1201,12 +1229,12 @@ class UploadService:
                 )
 
             return _BulkFileWork(display_name=source_path.name, stage=stage, finalize=finalize,
-                                 size_bytes=_size_of(source_path))
+                                 size_bytes=_size_of(source_path), checkpoint_key=raw_path)
 
         logger.info(
             f"Starting local index job {job_id}: {len(file_paths)} files, copy={copy_to_library}"
         )
-        works = [make_work(Path(fp)) for fp in file_paths]
+        works = [make_work(fp) for fp in file_paths]
         try:
             self._process_bulk_job(job_id, works, collection_id, uploaded_by=uploaded_by)
         finally:
@@ -1261,7 +1289,7 @@ class UploadService:
 
         def make_work(url: str) -> _BulkFileWork:
             saved: Dict[str, Path] = {}
-            work = _BulkFileWork(display_name=url, stage=lambda: None)
+            work = _BulkFileWork(display_name=url, stage=lambda: None, checkpoint_key=url)
 
             def stage() -> Path:
                 fetched = fetch_link(url)
@@ -2114,7 +2142,8 @@ class UploadService:
 
             return _BulkFileWork(display_name=safe_filename, stage=stage, finalize=finalize,
                                  cleanup=cleanup, size_bytes=_size_of(source_path),
-                                 picture_hint=picture_hints.get(picture_references.key(source_path)))
+                                 picture_hint=picture_hints.get(picture_references.key(source_path)),
+                                 checkpoint_key=str(source_path))
 
         logger.info(
             f"Starting repo index job {job_id}: {len(file_paths)} files from {repo_path}"
@@ -2325,6 +2354,8 @@ class UploadService:
                 results["total_chunks"] += doc_metadata.total_chunks
                 results["document_ids"].append(doc_metadata.document_id)
                 write_job(processed_files=resolved, phase=UploadPhase.COMPLETED.value)
+                if work.checkpoint_key:
+                    self.checkpoint_item(job_id, work.checkpoint_key)
                 self._broadcast_event(ProgressEvent(
                     job_id=job_id,
                     event_type="file_complete",

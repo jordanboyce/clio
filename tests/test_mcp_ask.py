@@ -169,3 +169,50 @@ def test_tool_is_absent_without_a_deployment_model():
     names = {t["name"] for t in asyncio.run(mcp.mcp_catalog())["tools"]}
     assert ("ask_documents" in names) == mcp._ASK_AVAILABLE
     assert ("ask_documents" in mcp._SERVER_INSTRUCTIONS) == mcp._ASK_AVAILABLE
+
+
+def test_byok_headers_enable_ask_documents_without_deployment_model(monkeypatch):
+    import asyncio
+    from api import chat as chat_api
+
+    monkeypatch.setattr(settings, "ai_provider", "", raising=False)
+    monkeypatch.setattr(settings, "ai_model", "", raising=False)
+    monkeypatch.setattr(mcp, "_resolve_collection_id", lambda explicit=None: "col-1")
+    monkeypatch.setattr(mcp.collection_service, "get_collection", lambda cid: {"id": cid, "name": "Ops"})
+    monkeypatch.setattr(mcp, "_corpus_version", lambda cid: "v1")
+    monkeypatch.setattr(mcp, "_research_gate_reset", lambda: None)
+
+    seen: dict = {}
+    done = {
+        "type": "done", "depth": "quick", "cached": False,
+        "usage": {"input_tokens": 50, "output_tokens": 20, "model": "claude-sonnet-4-5"},
+        "structured_results": [],
+        "sources": [{"filename": "runbook.md", "page_number": 1, "document_id": "d1",
+                     "text_snippet": "Backups run nightly at 02:00 UTC."}],
+        "_answer": "Backups run nightly at 02:00 UTC [Source 1].",
+    }
+    monkeypatch.setattr(chat_api, "_run_turn", _scripted_turn([done], seen))
+    monkeypatch.setattr(chat_api, "_prepare_turn", lambda req, cid, hint: ("ctx", None))
+    monkeypatch.setattr(chat_api, "check_daily_budget", lambda user: None)
+
+    extracted = mcp._extract_mcp_byok_headers({
+        "type": "http",
+        "headers": [
+            (b"X-AI-Provider", b"anthropic"),
+            (b"X-AI-Key", b"sk-ant-byok-test"),
+            (b"X-AI-Model", b"claude-sonnet-4-5"),
+        ],
+    })
+    tok = mcp._request_mcp_byok.set(extracted)
+    try:
+        listed = {t.name for t in asyncio.run(mcp._listed_tools()).tools}
+        assert "ask_documents" in listed
+
+        out = mcp.ask_documents_sync("When do backups run?")
+        assert out["answer"].startswith("Backups run nightly")
+        assert seen["request"].provider == "anthropic"
+        assert seen["provider_args"]["x_ai_key"] == "sk-ant-byok-test"
+        assert seen["provider_args"]["x_ai_model"] == "claude-sonnet-4-5"
+    finally:
+        mcp._request_mcp_byok.reset(tok)
+

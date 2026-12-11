@@ -48,8 +48,65 @@ _WORD_NUMBERS = {
     "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
     "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
     "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
-    "thousand": 1000, "once": 1, "twice": 2, "single": 1, "double": 2, "half": 0.5, "dozen": 12,
+    "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000,
+    "once": 1, "twice": 2, "single": 1, "double": 2, "half": 0.5, "dozen": 12,
 }
+_PASSAGE_ORDINALS = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6,
+    "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12,
+}
+_UNITS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+_TENS = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
+_SPECIAL_WORDS = {"once": 1, "twice": 2, "single": 1, "double": 2, "half": 0.5, "dozen": 12}
+# Words that are frequently non-numeric in English prose ("one of the rules",
+# "once approved", "a single point") so we only extract them from answers when
+# they participate in a compound number ("one hundred", "twenty-one").
+_AMBIGUOUS_ANSWER_WORDS = {"one", "once", "single", "double", "half"}
+
+# Deterministic polarity/prohibition patterns for cited-sentence verification.
+_META_NOT_FOUND = re.compile(
+    r"\b(?:does\s+not|do\s+not|did\s+not|doesn't|don't|didn't|is\s+not|are\s+not|not)\s+"
+    r"(?:mention|state|specify|say|indicate|cover|address|contain|provide|include|found|listed|documented)\b"
+    r"|\bno\s+(?:mention|information|details?|evidence|record|data)\b",
+    re.IGNORECASE,
+)
+_STRONG_NEGATION = re.compile(
+    r"\b(?:"
+    r"must\s+not|mustn't|may\s+not|cannot|can't|never|"
+    r"(?:(?:is|are|was|were)\s+)?not\s+(?:allowed|permitted|authorized|approved|required|eligible|covered|applicable|supported|valid|possible)|"
+    r"prohibited|forbidden|disallowed|banned|exempt|excluded|"
+    r"no\s+longer|does\s+not|do\s+not|did\s+not|doesn't|don't|didn't|is\s+not|are\s+not|isn't|aren't|was\s+not|were\s+not"
+    r")\b",
+    re.IGNORECASE,
+)
+_PASSAGE_ANY_NEGATION_OR_LIMIT = re.compile(
+    r"\b(?:"
+    r"not|no|none|nor|neither|never|cannot|can't|won't|wouldn't|shouldn't|mustn't|"
+    r"don't|doesn't|didn't|isn't|aren't|wasn't|weren't|haven't|hasn't|hadn't|"
+    r"prohibited|forbidden|disallowed|banned|refused|denied|rejected|revoked|"
+    r"exempt|excluded|without|unless|except|only|forbid|forbids|prohibit|prohibits|unable|fails?"
+    r")\b",
+    re.IGNORECASE,
+)
+_PASSAGE_STRONG_PROHIBITION = re.compile(
+    r"\b(?:must\s+not|mustn't|may\s+not|never|prohibited|forbidden|disallowed|banned|"
+    r"not\s+(?:allowed|permitted|authorized|approved))\b",
+    re.IGNORECASE,
+)
+_PASSAGE_EXCEPTION_CUE = re.compile(r"\b(?:unless|except|however|waiver|override)\b", re.IGNORECASE)
+_AFFIRMATIVE_PERMISSION_OR_OBLIGATION = re.compile(
+    r"\b(?:allowed|permitted|authorized|approved|eligible|always|required|mandatory)\b",
+    re.IGNORECASE,
+)
+
 _MONTHS = {m: i for i, m in enumerate(
     ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
      "november", "december"), start=1)}
@@ -66,17 +123,74 @@ def _canonical(number: str) -> str:
     return str(int(value)) if value.is_integer() else repr(value)
 
 
+def _extract_word_numbers(norm: str, *, include_ambiguous: bool) -> List[str]:
+    """Parse written-out English numbers (including compounds like 'twenty-five'
+    or 'two hundred fifty') into canonical numeric strings."""
+    tokens = re.findall(r"[a-z0-9]+|[^a-z0-9\s]+", norm)
+    found: List[str] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if tok in _SPECIAL_WORDS:
+            if include_ambiguous or tok not in _AMBIGUOUS_ANSWER_WORDS:
+                found.append(_canonical(str(_SPECIAL_WORDS[tok])))
+            i += 1
+            continue
+        if tok not in _UNITS and tok not in _TENS and tok not in _SCALES:
+            i += 1
+            continue
+
+        # Consume a contiguous number-word sequence (allowing '-' or 'and' inside compounds).
+        seq: List[str] = []
+        j = i
+        while j < n:
+            t = tokens[j]
+            if t in _UNITS or t in _TENS or t in _SCALES:
+                seq.append(t)
+                j += 1
+            elif t == "-" and seq and j + 1 < n and (tokens[j + 1] in _UNITS or tokens[j + 1] in _TENS or tokens[j + 1] in _SCALES):
+                j += 1
+            elif t == "and" and seq and seq[-1] in _SCALES and j + 1 < n and (tokens[j + 1] in _UNITS or tokens[j + 1] in _TENS):
+                j += 1
+            else:
+                break
+
+        if len(seq) == 1 and not include_ambiguous and seq[0] in _AMBIGUOUS_ANSWER_WORDS:
+            i = j
+            continue
+
+        # Evaluate the sequence deterministically (e.g. ["two", "hundred", "fifty"] -> 250).
+        total = 0
+        current = 0
+        for w in seq:
+            if w in _UNITS:
+                current += _UNITS[w]
+            elif w in _TENS:
+                current += _TENS[w]
+            elif w == "hundred":
+                current = (current or 1) * 100
+            elif w in _SCALES:
+                total += (current or 1) * _SCALES[w]
+                current = 0
+        value = total + current
+        found.append(_canonical(str(value)))
+        if include_ambiguous and len(seq) > 1:
+            # Also retain component values in passages so partial restatements match.
+            for w in seq:
+                if w in _WORD_NUMBERS:
+                    found.append(_canonical(str(_WORD_NUMBERS[w])))
+        i = j
+    return found
+
+
 def _figures_in_passage(text: str) -> Set[str]:
     norm = normalize(text)
     found = {_canonical(n) for n in _NUMBER.findall(norm)}
+    found.update(_extract_word_numbers(norm, include_ambiguous=True))
     words = re.findall(r"[a-z]+", norm)
-    found.update(_canonical(str(_WORD_NUMBERS[w])) for w in words if w in _WORD_NUMBERS)
+    found.update(str(_PASSAGE_ORDINALS[w]) for w in words if w in _PASSAGE_ORDINALS)
     found.update(str(_MONTHS[w]) for w in words if w in _MONTHS)
-    # Hyphenated compounds ("twenty-five") and digits split by a hyphen
-    # ("2026-03-24") each give their parts as well.
-    for a, b in re.findall(r"\b([a-z]+)-([a-z]+)\b", norm):
-        if a in _WORD_NUMBERS and b in _WORD_NUMBERS:
-            found.add(_canonical(str(_WORD_NUMBERS[a] + _WORD_NUMBERS[b])))
     return found
 
 
@@ -95,8 +209,36 @@ def _claims(sentence: str) -> Tuple[List[str], List[str], List[str]]:
     unquoted = _QUOTED.sub(" ", bare)
     identifiers = list(dict.fromkeys(m for m in _IDENTIFIER.findall(unquoted) if not m.isdigit()))
     without_ids = _IDENTIFIER.sub(" ", unquoted)
-    figures = list(dict.fromkeys(_canonical(n) for n in _NUMBER.findall(normalize(without_ids))))
+    norm_without_ids = normalize(without_ids)
+    digit_figures = [_canonical(n) for n in _NUMBER.findall(norm_without_ids)]
+    word_figures = _extract_word_numbers(norm_without_ids, include_ambiguous=False)
+    figures = list(dict.fromkeys([*digit_figures, *word_figures]))
     return figures, identifiers, quotes
+
+
+def _polarity_mismatch(sentence: str, passages: str) -> List[str]:
+    """Detect unambiguous negation/prohibition inversions between a cited
+    sentence and its cited passage(s). Conservative by design so fair
+    paraphrases, exceptions, and 'not found' meta-statements never alarm."""
+    bare = _LIST_MARKER.sub("", CITATION_GROUP.sub(" ", sentence)).strip()
+    if not bare or not passages.strip() or _META_NOT_FOUND.search(bare):
+        return []
+    # Case 1: Answer asserts a strong negation/prohibition, but the cited
+    # passage contains no negation, prohibition, or restrictive cue at all.
+    sent_neg = _STRONG_NEGATION.search(bare)
+    if sent_neg and not _PASSAGE_ANY_NEGATION_OR_LIMIT.search(passages):
+        return [sent_neg.group(0).strip().lower()]
+    # Case 2: Passage states an unconditional prohibition, while the answer
+    # asserts affirmative permission/obligation with no negation or limit.
+    if (
+        not _PASSAGE_ANY_NEGATION_OR_LIMIT.search(bare)
+        and not _PASSAGE_EXCEPTION_CUE.search(passages)
+    ):
+        passage_prohib = _PASSAGE_STRONG_PROHIBITION.search(passages)
+        sent_affirm = _AFFIRMATIVE_PERMISSION_OR_OBLIGATION.search(bare)
+        if passage_prohib and sent_affirm:
+            return [f"{sent_affirm.group(0).lower()} (passage: {passage_prohib.group(0).lower()})"]
+    return []
 
 
 MAX_UNCITED = 10
@@ -155,8 +297,8 @@ def _uncited(answer: str, sources: List[dict], context: str) -> List[dict]:
 def check_answer(answer: str, sources: Sequence[dict]) -> List[dict]:
     """The citation groups whose sentence is not supported, in order:
     ``{"group": n, "sentence": k, "sources": [numbers], "missing": [what was
-    not found], "reason": "no_such_source" | "not_in_passage"}``. Empty when every cited
-    sentence checks out. Never raises."""
+    not found], "reason": "no_such_source" | "not_in_passage" | "polarity_mismatch"}``.
+    Empty when every cited sentence checks out. Never raises."""
     try:
         return _check(answer or "", list(sources or []))
     except Exception:  # noqa: BLE001 - a check must never cost the answer
@@ -189,7 +331,8 @@ def _check(answer: str, sources: List[dict]) -> List[dict]:
                             for n in members)
             continue
         passages = " ".join(str(sources[x - 1].get("text_snippet") or "") for x in numbers)
-        figures, identifiers, quotes = _claims(answer[start:end])
+        sentence_text = answer[start:end]
+        figures, identifiers, quotes = _claims(sentence_text)
         have_figures = _figures_in_passage(passages)
         compact = _compact(passages)
         missing = [f for f in figures if f not in have_figures]
@@ -198,5 +341,10 @@ def _check(answer: str, sources: List[dict]) -> List[dict]:
         if missing:
             failures.extend({"group": n, "sentence": k, "sources": numbers, "missing": missing,
                              "reason": "not_in_passage"} for n in members)
+            continue
+        polarity = _polarity_mismatch(sentence_text, passages)
+        if polarity:
+            failures.extend({"group": n, "sentence": k, "sources": numbers, "missing": polarity,
+                             "reason": "polarity_mismatch"} for n in members)
     failures.sort(key=lambda f: f["group"])
     return failures

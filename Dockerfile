@@ -134,8 +134,8 @@ ARG ORT_GPU_VERSION=1.29.0
 ARG ORT_CUDA12_INDEX=https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/
 # constraints.txt holds the exact version of every package the default image
 # installs (scripts/update_constraints.sh), so a rebuild gets what was tested.
-# The opt-in Docling and Presidio extras are not in it and resolve freely.
-COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt requirements-gpu.txt constraints.txt ./
+# The opt-in Docling and Presidio extras have their own pinned constraint files.
+COPY requirements.txt requirements-torch.txt requirements-ocr.txt requirements-audio.txt requirements-docling.txt requirements-pii.txt requirements-gpu.txt constraints.txt constraints-docling.txt constraints-pii.txt ./
 RUN use_gpu="$GPU"; \
     if [ "$use_gpu" = "auto" ]; then \
       arch="${TARGETARCH:-$(uname -m)}"; \
@@ -159,10 +159,10 @@ RUN use_gpu="$GPU"; \
        fi \
     && if [ "$WITH_DOCLING" = "1" ] && [ "$SLIM" != "1" ]; then \
          pip install --no-cache-dir torchvision --index-url "https://download.pytorch.org/whl/$([ "$use_gpu" = "1" ] && echo "$TORCH_CUDA" || echo cpu)" \
-         && pip install --no-cache-dir -r requirements-docling.txt; \
+         && pip install --no-cache-dir -r requirements-docling.txt -c constraints-docling.txt; \
        fi \
     && if [ "$WITH_PII" = "1" ]; then \
-         pip install --no-cache-dir -r requirements-pii.txt \
+         pip install --no-cache-dir -r requirements-pii.txt -c constraints-pii.txt \
          && python -m spacy download en_core_web_sm; \
        fi
 

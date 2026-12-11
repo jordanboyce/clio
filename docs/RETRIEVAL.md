@@ -172,11 +172,14 @@ gives the same result every time, and it can be run on its own:
 python scripts/check_answer.py case.json
 ```
 
-**Limits.** It checks specifics, never meaning. A fair paraphrase passes, and
-so does a cited sentence that misreads its passage, or one that attaches a
-real figure to the wrong thing. Numbers written as words in the answer are not
-read. The full list, and a standing invitation to get an unsupported specific past
-it, is [the answer check challenge](CHALLENGE.md).
+**Limits.** It checks specifics and unambiguous negation/prohibition inversions,
+never general meaning or reasoning. Written-out numbers (including compounds like
+"twenty-five" and "two hundred fifty") are normalized and checked alongside
+digits, while ambiguous prose words ("one", "once", "single") and "not found"
+meta-statements are left alone so fair paraphrases do not false-alarm. A sentence
+that attaches a real figure to the wrong entity still passes. The full list, and
+a standing invitation to get an unsupported specific past it, is
+[the answer check challenge](CHALLENGE.md).
 
 ## 6. One path for people and agents, on your machine
 

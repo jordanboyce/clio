@@ -79,10 +79,16 @@ function unsupportedNote(failure) {
   note.className = 'answer-unsupported text-warning text-xs underline decoration-dotted px-1'
   note.dataset.sourceNumber = String(failure.reason === 'no_such_source' ? '' : failure.sources[0] || '')
   const what = (failure.missing || []).join(', ')
-  note.title = failure.reason === 'no_such_source'
-    ? `This sentence cites a source that is not in the answer: ${what}`
-    : `Not found in the cited passage: ${what}`
-  note.textContent = failure.reason === 'no_such_source' ? 'source not found' : 'not found in the cited passage'
+  if (failure.reason === 'no_such_source') {
+    note.title = `This sentence cites a source that is not in the answer: ${what}`
+    note.textContent = 'source not found'
+  } else if (failure.reason === 'polarity_mismatch') {
+    note.title = `Polarity or restriction differs from the cited passage: ${what}`
+    note.textContent = 'polarity differs from cited passage'
+  } else {
+    note.title = `Not found in the cited passage: ${what}`
+    note.textContent = 'not found in the cited passage'
+  }
   return note
 }
 

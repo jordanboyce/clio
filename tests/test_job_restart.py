@@ -203,3 +203,50 @@ def test_run_again_over_http(jobs_db, monkeypatch, tmp_path):
     assert r.status_code == 202 and r.json()["rerun_of"] == job_id
     assert ran.wait(5)
     assert client.post(f"/documents/upload/{done_id}/rerun").status_code == 409
+
+
+def test_checkpointed_items_are_skipped_on_rerun(jobs_db, service, tmp_path):
+    job_id, paths = _local_job(service, tmp_path, "running", names=("a.txt", "b.txt", "c.txt"))
+    service.checkpoint_item(job_id, paths[0])
+    service.checkpoint_item(job_id, paths[1])
+    service.recover_orphaned_jobs()
+
+    row = app_db.get_upload_job(job_id)
+    assert service.can_rerun(row) is True
+
+    new_id = service.rerun_job(job_id)
+    assert service.done.wait(5)
+    assert service.ran == [(new_id, [paths[2]], "c1")]
+    new_spec = json.loads(app_db.get_upload_job(new_id)["rerun_spec"])
+    assert new_spec["items"] == [paths[2]]
+    assert "completed_items" not in new_spec
+
+
+def test_fully_checkpointed_job_cannot_rerun(jobs_db, service, tmp_path):
+    job_id, paths = _local_job(service, tmp_path, "running", names=("a.txt",))
+    service.checkpoint_item(job_id, paths[0])
+    service.recover_orphaned_jobs()
+
+    row = app_db.get_upload_job(job_id)
+    assert service.can_rerun(row) is False
+    with pytest.raises(ValueError):
+        service.rerun_job(job_id)
+
+
+def test_checkpointed_link_job_resumes_only_unfetched_urls(jobs_db, monkeypatch):
+    svc = UploadService()
+    ran = []
+    done = threading.Event()
+    monkeypatch.setattr(svc, "_run_link_index", lambda jid, urls, cid, by: (ran.append((jid, urls)), done.set()))
+
+    urls = ["https://example.org/one", "https://example.org/two", "https://example.org/three"]
+    job_id = app_db.create_upload_job("c1", len(urls), job_type="index")
+    svc._save_rerun_spec(job_id, "link", "c1", urls, "a@example.org")
+    app_db.update_upload_job(job_id, status="running")
+    svc.checkpoint_item(job_id, urls[0])
+    svc.recover_orphaned_jobs()
+
+    new_id = svc.rerun_job(job_id)
+    assert done.wait(5)
+    assert ran == [(new_id, urls[1:])]
+

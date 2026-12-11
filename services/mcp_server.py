@@ -203,6 +203,45 @@ _request_mcp_identity: ContextVar[str | None] = ContextVar(
     "clio_request_mcp_identity", default=None
 )
 
+# Per-request BYOK headers for ask_documents when the server has no
+# deployment-wide AI_PROVIDER configured. Secrets travel only in HTTP headers
+# (never URLs) and are routed through api/chat.py -> ai_service.create_provider.
+_request_mcp_byok: ContextVar[dict[str, str | None]] = ContextVar(
+    "clio_request_mcp_byok", default={}
+)
+
+_MCP_BYOK_HEADER_MAP = {
+    b"x-ai-provider": "provider",
+    b"x-ai-key": "key",
+    b"x-ai-model": "model",
+    b"x-ai-base-url": "base_url",
+    b"x-ollama-model": "ollama_model",
+    b"x-anthropic-model": "anthropic_model",
+    b"x-openai-model": "openai_model",
+}
+
+
+def get_request_mcp_byok() -> dict[str, str | None]:
+    return _request_mcp_byok.get({})
+
+
+def _extract_mcp_byok_headers(scope: dict[str, Any]) -> dict[str, str | None]:
+    if scope.get("type") != "http":
+        return {}
+    found: dict[str, str | None] = {}
+    for raw_name, raw_value in scope.get("headers") or ():
+        field = _MCP_BYOK_HEADER_MAP.get(raw_name.lower())
+        if not field:
+            continue
+        val = raw_value.decode("latin-1").strip()
+        if val:
+            found[field] = val
+    return found
+
+
+def _ask_available_for_request() -> bool:
+    return bool((settings.ai_provider or "").strip()) or bool(get_request_mcp_byok().get("provider"))
+
 MCP_CONFIG_FIELDS = (
     "enable_mcp",
     "mcp_server_id",
@@ -4122,10 +4161,12 @@ def ask_documents_sync(
     """Shared implementation; the MCP tool wraps it in a worker thread."""
     import re
 
-    provider_name = (settings.ai_provider or "").strip()
+    byok = get_request_mcp_byok()
+    provider_name = (settings.ai_provider or "").strip() or (byok.get("provider") or "").strip()
     if not provider_name:
         raise ValueError(
-            "ask_documents needs a deployment-wide model (AI_PROVIDER, AI_MODEL, ...). "
+            "ask_documents needs a deployment-wide model (AI_PROVIDER, AI_MODEL, ...) "
+            "or per-request BYOK headers (X-AI-Provider and X-AI-Key). "
             "Use deep_search and write the answer in the client instead."
         )
     normalized = (question or "").strip()
@@ -4158,7 +4199,19 @@ def ask_documents_sync(
         use_cache=bool(use_cache),
         related=False,
     )
-    provider_args = chat_api._provider_args(None, None, None, None, None, None)
+    use_byok = bool(byok.get("provider")) and not (settings.ai_provider or "").strip()
+    provider_args = (
+        chat_api._provider_args(
+            byok.get("key"),
+            byok.get("ollama_model"),
+            byok.get("anthropic_model"),
+            byok.get("openai_model"),
+            byok.get("model"),
+            byok.get("base_url"),
+        )
+        if use_byok
+        else chat_api._provider_args(None, None, None, None, None, None)
+    )
     cache_ctx, cache_entry = chat_api._prepare_turn(
         request, resolved_collection, chat_api._requested_model(request, **provider_args),
     )
@@ -4235,46 +4288,46 @@ def ask_documents_sync(
     return _tool_response(payload, "ask_documents")
 
 
-if _ASK_AVAILABLE:
-    @_clio_mcp.tool(title="Ask the documents", annotations=_read_only("Ask the documents"))
-    async def ask_documents(
-        question: str,
-        collection_id: str | None = None,
-        depth: Literal["quick", "deep", "research"] = "quick",
-        top_k: Annotated[int, Field(ge=1, le=20)] = 8,
-        document_ids: list[str] | None = None,
-        use_cache: bool = True,
-    ) -> dict[str, Any]:
-        """Get a finished, cited answer from the documents in one call.
+@_clio_mcp.tool(title="Ask the documents", annotations=_read_only("Ask the documents"))
+async def ask_documents(
+    question: str,
+    collection_id: str | None = None,
+    depth: Literal["quick", "deep", "research"] = "quick",
+    top_k: Annotated[int, Field(ge=1, le=20)] = 8,
+    document_ids: list[str] | None = None,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Get a finished, cited answer from the documents in one call.
 
-        Runs this deployment's own model over the same retrieval the other
-        tools use (hybrid search, local reranking, small tables inlined whole)
-        and returns `answer` with `[Source N]` citations plus the numbered
-        `sources` (filename, page, document_id, excerpt). The answer says so
-        plainly when the sources do not establish something; treat that as
-        the finding, not as a reason to retry. When a check finds something,
-        `answer_checks` / `uncited_claims` list sentences whose specifics are
-        not in the evidence, and `unsourced` means nothing is cited: verify
-        those before relying on them.
+    Runs this deployment's own model (or the caller's BYOK headers
+    `X-AI-Provider` / `X-AI-Key` when no deployment model is configured) over
+    the same retrieval the other tools use (hybrid search, local reranking,
+    small tables inlined whole) and returns `answer` with `[Source N]`
+    citations plus the numbered `sources` (filename, page, document_id,
+    excerpt). The answer says so plainly when the sources do not establish
+    something; treat that as the finding, not as a reason to retry. When a
+    check finds something, `answer_checks` / `uncited_claims` list sentences
+    whose specifics are not in the evidence, and `unsourced` means nothing is
+    cited: verify those before relying on them.
 
-        depth: "quick" (default) answers in one model pass from the retrieved
-        passages — fastest, right for most questions. "deep" (deep search)
-        runs the full investigation loop (focused subqueries, exact-phrase
-        checks, document reads) for multi-part or comparative questions;
-        slower and costlier. "research" is the old name of "deep".
-        top_k: passages retrieved for the answer (1–20). document_ids:
-        restrict the answer to these documents. use_cache: reuse an answer
-        already generated for the same question over the same sources.
+    depth: "quick" (default) answers in one model pass from the retrieved
+    passages — fastest, right for most questions. "deep" (deep search)
+    runs the full investigation loop (focused subqueries, exact-phrase
+    checks, document reads) for multi-part or comparative questions;
+    slower and costlier. "research" is the old name of "deep".
+    top_k: passages retrieved for the answer (1–20). document_ids:
+    restrict the answer to these documents. use_cache: reuse an answer
+    already generated for the same question over the same sources.
 
-        Prefer deep_search / search_collection when you want to read
-        the evidence yourself or combine it with other sources. Numeric
-        questions over CSV/XLSX data are answered from the full tables here;
-        the table tools remain the way to run your own filters and sums.
-        """
-        return await asyncio.to_thread(
-            ask_documents_sync, question, collection_id=collection_id, depth=depth,
-            top_k=top_k, document_ids=document_ids, use_cache=use_cache,
-        )
+    Prefer deep_search / search_collection when you want to read
+    the evidence yourself or combine it with other sources. Numeric
+    questions over CSV/XLSX data are answered from the full tables here;
+    the table tools remain the way to run your own filters and sums.
+    """
+    return await asyncio.to_thread(
+        ask_documents_sync, question, collection_id=collection_id, depth=depth,
+        top_k=top_k, document_ids=document_ids, use_cache=use_cache,
+    )
 
 
 def _document_url(
@@ -4886,6 +4939,8 @@ def _first_paragraph(text: str | None) -> str:
 async def mcp_catalog() -> dict[str, Any]:
     """Tools, resources and prompts as the MCP server advertises them."""
     tools = await _clio_mcp.list_tools()
+    if not _ask_available_for_request():
+        tools = [t for t in tools if t.name != "ask_documents"]
     templates = await _clio_mcp.list_resource_templates()
     resources = await _clio_mcp.list_resources()
     prompts = await _clio_mcp.list_prompts()
@@ -5517,6 +5572,7 @@ class ToggleableMCPApp:
         token_id_token = _request_mcp_token_id.set(state.get("mcp_token_id") or None)
         token_name_token = _request_mcp_token_name.set(state.get("mcp_token_name") or None)
         identity_token = _request_mcp_identity.set(state.get("auth_identity") or None)
+        byok_token = _request_mcp_byok.set(_extract_mcp_byok_headers(scope))
         # Bind the verified identity for private-collections scoping. The auth
         # middleware in main.py verifies the Access JWT and records the result
         # on the ASGI scope's state before this mount runs; MCP service tokens
@@ -5549,6 +5605,7 @@ class ToggleableMCPApp:
                 from middleware.user_context import reset_request_user
 
                 reset_request_user(user_token)
+            _request_mcp_byok.reset(byok_token)
             _request_mcp_identity.reset(identity_token)
             _request_mcp_token_id.reset(token_id_token)
             _request_mcp_can_overwrite_uploads.reset(overwrite_token)
@@ -5659,6 +5716,8 @@ async def _listed_tools() -> types.ListToolsResult:
     write tool, and a profile (?tools=notes) lists its own few tools with the
     first paragraph of each description only (D1)."""
     tools = await _clio_mcp.list_tools()
+    if not _ask_available_for_request():
+        tools = [t for t in tools if t.name != "ask_documents"]
     if not get_request_mcp_can_write():
         tools = [t for t in tools if t.annotations and t.annotations.readOnlyHint]
     profile = _request_mcp_tools.get(None)

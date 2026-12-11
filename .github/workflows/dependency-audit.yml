@@ -10,7 +10,7 @@ on:
     branches: [master]
     paths:
       - "requirements*.txt"
-      - "constraints.txt"
+      - "constraints*.txt"
       - "frontend/package-lock.json"
   workflow_dispatch:
 
@@ -38,6 +38,12 @@ jobs:
       # update_constraints.sh brings setuptools to 84.1 or later.
       - run: >-
           pip-audit -r constraints.txt --no-deps --progress-spinner off
+          --ignore-vuln PYSEC-2026-3447 --ignore-vuln GHSA-xmj3-9gf7-h52w
+      - run: >-
+          pip-audit -r constraints-pii.txt --no-deps --progress-spinner off
+          --ignore-vuln PYSEC-2026-3447 --ignore-vuln GHSA-xmj3-9gf7-h52w
+      - run: >-
+          pip-audit -r constraints-docling.txt --no-deps --progress-spinner off
           --ignore-vuln PYSEC-2026-3447 --ignore-vuln GHSA-xmj3-9gf7-h52w
 
   frontend:

@@ -135,7 +135,7 @@ this repository.
 | One kind of search for every query. | Semantic and keyword search together, balanced per query: a part number or quoted phrase leans on exact words, a question on meaning. A local reranker orders the best candidates. |
 | Superseded revisions compete with current ones. | Mark a document as replaced and none of its passages ranks above its replacement's. Near-identical copies fold into one result. |
 | A spreadsheet is split into text and the model totals what it sees. | CSV and XLSX become typed tables. Counts, sums and rankings run as read-only SQL. |
-| Citations are taken on trust, or a second model grades the first. | Plain code checks every figure, date, identifier and quotation against the passage the sentence cites. |
+| Citations are taken on trust, or a second model grades the first. | Plain code checks every figure (digits and written-out numbers), date, identifier, quotation and unambiguous negation/prohibition inversion against the passage the sentence cites. |
 | A chat interface first, an API for agents later. | The browser and every MCP tool call the same search function, running on your machine. |
 
 None of these techniques is new on its own; Clio combines all six and
@@ -151,9 +151,11 @@ configuration for more than forty clients, including Claude Code, Claude
 Desktop, claude.ai, ChatGPT, Grok, Codex, Cursor, VS Code, Windsurf, Zed,
 Gemini CLI, n8n, LangChain and the MCP SDKs.
 
-Agents get search, `deep_search` for multi-part questions, exact-string
-lookup, SQL over spreadsheets, whole-document reads and, with a write-enabled
-token, a place to save notes. The tool list and client instructions are in
+Agents get search, `deep_search` for multi-part questions, `ask_documents`
+(using either the deployment model or per-request BYOK headers
+`X-AI-Provider` / `X-AI-Key`), exact-string lookup, SQL over spreadsheets,
+whole-document reads and, with a write-enabled token, a place to save notes.
+The tool list and client instructions are in
 [the full guide](docs/GUIDE.md#connect-an-ai-client); a ready-to-install agent
 skill is in [skills/clio](skills/clio).
 
