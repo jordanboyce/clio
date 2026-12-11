@@ -51,7 +51,11 @@ def test_a_read_only_credential_never_lists_a_write_tool():
 
 
 def test_no_profile_lists_every_tool_as_before():
-    assert len(_list()) == len(asyncio.run(mcp._clio_mcp.list_tools()))
+    expected = [
+        t for t in asyncio.run(mcp._clio_mcp.list_tools())
+        if t.name != "ask_documents" or mcp._ask_available_for_request()
+    ]
+    assert len(_list()) == len(expected)
 
 
 def test_a_misspelled_filter_is_ignored_with_a_warning_for_one_release():

@@ -191,9 +191,9 @@ class _BulkFileWork:
     # the line that does (services/picture_references.py). None: no opinion.
     picture_hint: Optional[Any] = None
     held_bytes: int = 0
-    # Matches the item entry in rerun_spec["items"] so completed items are
-    # checkpointed and skipped on restart/rerun without re-hashing or refetching.
-    checkpoint_key: Optional[str] = None
+    # Matches the item entry in rerun_spec["items"] so completed/skipped items
+    # are checkpointed in rerun_spec["completed"] and skipped on resume/rerun.
+    item_key: Optional[str] = None
 
 
 @dataclass
@@ -490,9 +490,9 @@ class UploadService:
         return spec if isinstance(spec, dict) and spec.get("kind") in ("local", "repo", "link", "import") else None
 
     def checkpoint_item(self, job_id: int, item_key: str) -> None:
-        """Record a finished item inside the job's rerun_spec so an interrupted
-        batch resumes from the remaining items without re-fetching or re-hashing
-        already-indexed work. Never raises."""
+        """Record a finished/skipped item inside rerun_spec['completed'] so an
+        interrupted batch auto-resumes or reruns from the remaining items
+        without re-fetching or re-hashing already-indexed work. Never raises."""
         if not item_key:
             return
         with self._checkpoint_lock:
@@ -501,11 +501,11 @@ class UploadService:
                 spec = self._rerun_spec(job) if job else None
                 if spec is None:
                     return
-                completed = list(spec.get("completed_items") or [])
+                completed = list(spec.get("completed") or spec.get("completed_items") or [])
                 if item_key in completed:
                     return
                 completed.append(item_key)
-                spec["completed_items"] = completed
+                spec["completed"] = completed
                 app_db.update_upload_job(job_id, rerun_spec=json.dumps(spec))
             except Exception as e:  # noqa: BLE001 - checkpointing must never fail indexing
                 logger.warning(f"Could not checkpoint item for job {job_id}: {e}")
@@ -513,7 +513,7 @@ class UploadService:
     @staticmethod
     def _remaining_items(spec: Dict[str, Any]) -> List[str]:
         """The uncheckpointed inputs still there: links/imports always, files only while they exist."""
-        completed = {str(c) for c in (spec.get("completed_items") or [])}
+        completed = {str(c) for c in (spec.get("completed") or spec.get("completed_items") or [])}
         items = [str(i) for i in (spec.get("items") or []) if str(i) not in completed]
         if spec["kind"] in ("link", "import"):
             return items
@@ -583,9 +583,13 @@ class UploadService:
                                           job_type=job.get("job_type") or "index")
         audit.record("document.index_job", actor=spec.get("uploaded_by"), collection_id=spec["collection_id"],
                      target=str(new_id), detail={"kind": spec["kind"], "files": len(items), "rerun_of": job_id})
-        self._save_rerun_spec(new_id, spec["kind"], spec["collection_id"], items, spec.get("uploaded_by"),
-                              **{k: v for k, v in spec.items()
-                                 if k not in ("kind", "collection_id", "items", "uploaded_by", "completed_items")})
+        self._save_rerun_spec(
+            new_id, spec["kind"], spec["collection_id"], items, spec.get("uploaded_by"),
+            **{
+                k: v for k, v in spec.items()
+                if k not in ("kind", "collection_id", "items", "uploaded_by", "completed", "completed_items")
+            },
+        )
         self._submit(self._queued_job_from_spec(new_id, spec, items))
         logger.info(f"Running job {job_id} again as job {new_id}: {len(items)} item(s)")
         return new_id
@@ -693,7 +697,7 @@ class UploadService:
         except Exception as e:
             logger.error(f"Could not read the jobs the last process left: {e}")
             active = []
-        requeue, keep_staged = [], set()
+        requeue, completed_jobs, keep_staged = [], [], set()
         for job in active:
             spec = self._rerun_spec(job)
             if spec is None:
@@ -701,26 +705,37 @@ class UploadService:
             items = self._remaining_items(spec)
             if spec["kind"] == "local":
                 keep_staged |= {Path(i).parent for i in items if _is_staged(spec["collection_id"], Path(i))}
+            has_checkpoint = bool(spec.get("completed") or spec.get("completed_items"))
             if job["status"] == "pending" and items:
                 requeue.append((job["id"], spec, items))
+            elif job["status"] == "running" and has_checkpoint:
+                if items:
+                    requeue.append((job["id"], spec, items))
+                else:
+                    completed_jobs.append(job["id"])
         self.sweep_staged_uploads(max_age=0, keep=keep_staged)
         try:
             collection_service.sweep_deleted()
         except Exception as e:  # noqa: BLE001 - never a reason not to start
             logger.warning(f"Could not remove the folders of deleted collections: {e}")
+        keep_ids = [j for j, _, _ in requeue] + completed_jobs
         try:
-            counts = app_db.fail_interrupted_jobs(INTERRUPTED_REASON, keep_job_ids=[j for j, _, _ in requeue])
+            counts = app_db.fail_interrupted_jobs(INTERRUPTED_REASON, keep_job_ids=keep_ids)
         except Exception as e:
             logger.error(f"Could not reconcile interrupted jobs: {e}")
-            return {"upload_jobs": 0, "reindex_jobs": 0, "requeued": 0}
+            return {"upload_jobs": 0, "reindex_jobs": 0, "requeued": 0, "completed": 0}
+        for job_id in completed_jobs:
+            app_db.update_upload_job(job_id, status="completed", current_file=None)
         for job_id, spec, items in requeue:
+            app_db.update_upload_job(job_id, status="pending", current_file=None)
             self._submit(self._queued_job_from_spec(job_id, spec, items))
         counts["requeued"] = len(requeue)
-        if counts.get("upload_jobs") or counts.get("reindex_jobs") or requeue:
+        counts["completed"] = len(completed_jobs)
+        if counts.get("upload_jobs") or counts.get("reindex_jobs") or requeue or completed_jobs:
             logger.warning(
                 f"Marked {counts['upload_jobs']} interrupted index job(s) and "
                 f"{counts['reindex_jobs']} interrupted re-index job(s) as failed; "
-                f"queued {len(requeue)} waiting job(s) again"
+                f"queued {len(requeue)} job(s) again and closed {len(completed_jobs)} already-finished job(s)"
             )
         return counts
 
@@ -1191,7 +1206,7 @@ class UploadService:
 
                 return _BulkFileWork(display_name=source_path.name, stage=stage, finalize=finalize,
                                      size_bytes=_size_of(source_path), staged_source=source_path,
-                                     checkpoint_key=raw_path)
+                                     item_key=raw_path)
 
             if copy_to_library:
                 copied = {}
@@ -1219,7 +1234,7 @@ class UploadService:
 
                 return _BulkFileWork(display_name=source_path.name, stage=stage_copy, cleanup=remove_copy,
                                      finalize=finalize, size_bytes=_size_of(source_path),
-                                     checkpoint_key=raw_path)
+                                     item_key=raw_path)
 
             def finalize(indexer, doc_metadata):
                 indexer.vector_store.metadata_store.update_document_source(
@@ -1229,7 +1244,7 @@ class UploadService:
                 )
 
             return _BulkFileWork(display_name=source_path.name, stage=stage, finalize=finalize,
-                                 size_bytes=_size_of(source_path), checkpoint_key=raw_path)
+                                 size_bytes=_size_of(source_path), item_key=raw_path)
 
         logger.info(
             f"Starting local index job {job_id}: {len(file_paths)} files, copy={copy_to_library}"
@@ -1289,7 +1304,7 @@ class UploadService:
 
         def make_work(url: str) -> _BulkFileWork:
             saved: Dict[str, Path] = {}
-            work = _BulkFileWork(display_name=url, stage=lambda: None, checkpoint_key=url)
+            work = _BulkFileWork(display_name=url, stage=lambda: None, item_key=url)
 
             def stage() -> Path:
                 fetched = fetch_link(url)
@@ -2143,7 +2158,7 @@ class UploadService:
             return _BulkFileWork(display_name=safe_filename, stage=stage, finalize=finalize,
                                  cleanup=cleanup, size_bytes=_size_of(source_path),
                                  picture_hint=picture_hints.get(picture_references.key(source_path)),
-                                 checkpoint_key=str(source_path))
+                                 item_key=str(source_path))
 
         logger.info(
             f"Starting repo index job {job_id}: {len(file_paths)} files from {repo_path}"
@@ -2281,6 +2296,8 @@ class UploadService:
                     except Exception as cleanup_error:
                         logger.warning(f"Cleanup failed for {work.display_name}: {cleanup_error}")
                 write_job(processed_files=resolved)
+                if work.item_key:
+                    self.checkpoint_item(job_id, work.item_key)
                 self._broadcast_event(ProgressEvent(
                     job_id=job_id,
                     event_type="file_skipped",
@@ -2354,8 +2371,8 @@ class UploadService:
                 results["total_chunks"] += doc_metadata.total_chunks
                 results["document_ids"].append(doc_metadata.document_id)
                 write_job(processed_files=resolved, phase=UploadPhase.COMPLETED.value)
-                if work.checkpoint_key:
-                    self.checkpoint_item(job_id, work.checkpoint_key)
+                if work.item_key:
+                    self.checkpoint_item(job_id, work.item_key)
                 self._broadcast_event(ProgressEvent(
                     job_id=job_id,
                     event_type="file_complete",

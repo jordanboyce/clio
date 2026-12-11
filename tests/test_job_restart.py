@@ -205,11 +205,35 @@ def test_run_again_over_http(jobs_db, monkeypatch, tmp_path):
     assert client.post(f"/documents/upload/{done_id}/rerun").status_code == 409
 
 
-def test_checkpointed_items_are_skipped_on_rerun(jobs_db, service, tmp_path):
+def test_checkpointed_running_job_auto_resumes_remaining_items(jobs_db, service, tmp_path):
     job_id, paths = _local_job(service, tmp_path, "running", names=("a.txt", "b.txt", "c.txt"))
     service.checkpoint_item(job_id, paths[0])
     service.checkpoint_item(job_id, paths[1])
-    service.recover_orphaned_jobs()
+
+    counts = service.recover_orphaned_jobs()
+
+    assert counts["requeued"] == 1 and counts["upload_jobs"] == 0
+    assert service.done.wait(5)
+    assert service.ran == [(job_id, [paths[2]], "c1")]
+    assert app_db.get_upload_job(job_id)["status"] != "failed"
+
+
+def test_fully_checkpointed_running_job_is_marked_completed_on_recovery(jobs_db, service, tmp_path):
+    job_id, paths = _local_job(service, tmp_path, "running", names=("a.txt",))
+    service.checkpoint_item(job_id, paths[0])
+
+    counts = service.recover_orphaned_jobs()
+
+    assert counts["completed"] == 1 and counts["requeued"] == 0 and counts["upload_jobs"] == 0
+    row = app_db.get_upload_job(job_id)
+    assert row["status"] == "completed"
+    assert service.can_rerun(row) is False
+
+
+def test_checkpointed_items_are_skipped_on_manual_rerun(jobs_db, service, tmp_path):
+    job_id, paths = _local_job(service, tmp_path, "failed", names=("a.txt", "b.txt", "c.txt"))
+    service.checkpoint_item(job_id, paths[0])
+    service.checkpoint_item(job_id, paths[1])
 
     row = app_db.get_upload_job(job_id)
     assert service.can_rerun(row) is True
@@ -219,21 +243,10 @@ def test_checkpointed_items_are_skipped_on_rerun(jobs_db, service, tmp_path):
     assert service.ran == [(new_id, [paths[2]], "c1")]
     new_spec = json.loads(app_db.get_upload_job(new_id)["rerun_spec"])
     assert new_spec["items"] == [paths[2]]
-    assert "completed_items" not in new_spec
+    assert "completed" not in new_spec
 
 
-def test_fully_checkpointed_job_cannot_rerun(jobs_db, service, tmp_path):
-    job_id, paths = _local_job(service, tmp_path, "running", names=("a.txt",))
-    service.checkpoint_item(job_id, paths[0])
-    service.recover_orphaned_jobs()
-
-    row = app_db.get_upload_job(job_id)
-    assert service.can_rerun(row) is False
-    with pytest.raises(ValueError):
-        service.rerun_job(job_id)
-
-
-def test_checkpointed_link_job_resumes_only_unfetched_urls(jobs_db, monkeypatch):
+def test_checkpointed_link_job_auto_resumes_only_unfetched_urls(jobs_db, monkeypatch):
     svc = UploadService()
     ran = []
     done = threading.Event()
@@ -244,9 +257,9 @@ def test_checkpointed_link_job_resumes_only_unfetched_urls(jobs_db, monkeypatch)
     svc._save_rerun_spec(job_id, "link", "c1", urls, "a@example.org")
     app_db.update_upload_job(job_id, status="running")
     svc.checkpoint_item(job_id, urls[0])
-    svc.recover_orphaned_jobs()
 
-    new_id = svc.rerun_job(job_id)
+    counts = svc.recover_orphaned_jobs()
+    assert counts["requeued"] == 1
     assert done.wait(5)
-    assert ran == [(new_id, urls[1:])]
+    assert ran == [(job_id, urls[1:])]
 

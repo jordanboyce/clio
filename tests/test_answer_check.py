@@ -145,6 +145,17 @@ def test_ambiguous_number_words_in_prose_do_not_false_alarm():
     assert check_answer(answer, [passage]) == []
 
 
+def test_scale_multipliers_normalize_bidirectionally():
+    budget_num = {"text_snippet": "The project budget is $1,500,000 for phase one."}
+    budget_words = {"text_snippet": "The project budget is 1.5 million dollars for phase one."}
+
+    assert check_answer("The budget is 1.5 million dollars [Source 1].", [budget_num]) == []
+    assert check_answer("The budget is $1,500,000 [Source 1].", [budget_words]) == []
+
+    mismatch = check_answer("The budget is 2.5 million dollars [Source 1].", [budget_num])
+    assert mismatch == [{"group": 0, "sentence": 0, "sources": [1], "missing": ["2500000"], "reason": "not_in_passage"}]
+
+
 def test_polarity_mismatch_catches_unambiguous_inversions():
     mandatory = {"text_snippet": "Employees must submit expense reports within 60 days."}
     prohibited = {"text_snippet": "Personal USB drives are strictly prohibited on company laptops."}
@@ -152,14 +163,27 @@ def test_polarity_mismatch_catches_unambiguous_inversions():
     # Answer negates an affirmative passage.
     neg_fail = check_answer("Employees are not required to submit expense reports [Source 1].", [mandatory])
     assert len(neg_fail) == 1
-    assert neg_fail[0]["reason"] == "polarity_mismatch"
+    assert neg_fail[0]["reason"] == "not_in_passage"
     assert neg_fail[0]["missing"] == ["are not required"]
 
     # Answer permits what the passage unconditionally prohibits.
     perm_fail = check_answer("Personal USB drives are permitted on company laptops [Source 1].", [prohibited])
     assert len(perm_fail) == 1
-    assert perm_fail[0]["reason"] == "polarity_mismatch"
+    assert perm_fail[0]["reason"] == "not_in_passage"
     assert "permitted" in perm_fail[0]["missing"][0] and "prohibited" in perm_fail[0]["missing"][0]
+
+
+def test_numeric_bound_inversions_are_flagged():
+    within_60 = {"text_snippet": "Claims must reach accounts payable within 60 days."}
+    at_least_6 = {"text_snippet": "Records must be retained for at least 6 years."}
+
+    inv1 = check_answer("Claims must reach accounts payable in at least 60 days [Source 1].", [within_60])
+    assert len(inv1) == 1 and inv1[0]["reason"] == "not_in_passage"
+    assert "at least" in inv1[0]["missing"][0] and "within" in inv1[0]["missing"][0]
+
+    inv2 = check_answer("Records are retained for up to 6 years [Source 1].", [at_least_6])
+    assert len(inv2) == 1 and inv2[0]["reason"] == "not_in_passage"
+    assert "up to" in inv2[0]["missing"][0] and "at least" in inv2[0]["missing"][0]
 
 
 def test_polarity_check_leaves_refusals_exceptions_and_restrictions_alone():
