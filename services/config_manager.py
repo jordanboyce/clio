@@ -60,18 +60,20 @@ VALID_CONFIG_FIELDS = {
     "llamacpp_ctx_size", "llamacpp_gpu_layers", "llamacpp_idle_unload_minutes",
     # Classification markings (Admin → Policy)
     "data_classifications", "controlled_data_hosts",
+    "export_deny_terms", "export_require_two_person_review",
 }
 
 # Kept in the database only. The catalogue is JSON and the acceptable-use
 # text runs over several lines, which .env cannot hold safely; the database
 # restores both on start.
-DATABASE_ONLY_FIELDS = {"data_classifications", "aup_text"}
+DATABASE_ONLY_FIELDS = {"data_classifications", "aup_text", "export_deny_terms"}
 
 # Checked before saving: a value of the wrong type here would be written to
 # .env and stop the next start.
 BOOLEAN_CONFIG_FIELDS = {
     "extract_figures", "enable_transcription", "research_lookup_enabled", "link_indexing_enabled",
     "enable_pra", "enable_finance", "index_unknown_text_files", "enable_screen_text",
+    "export_require_two_person_review",
 }
 # Whisper models by name. WHISPER_MODEL may also be a folder, but only from the
 # environment: a path typed in a browser would probe the server's disk.
@@ -196,6 +198,8 @@ class ConfigManager:
             "llamacpp_ctx_size": settings.llamacpp_ctx_size,
             "llamacpp_gpu_layers": settings.llamacpp_gpu_layers,
             "llamacpp_idle_unload_minutes": settings.llamacpp_idle_unload_minutes,
+            "export_deny_terms": settings.export_deny_terms,
+            "export_require_two_person_review": settings.export_require_two_person_review,
         }
 
         # Override with database values if present
@@ -209,6 +213,7 @@ class ConfigManager:
         # database or the built-in default.
         from services import data_controls
         config["data_classifications"] = data_controls.catalog()
+        config["data_classifications_locked"] = data_controls.catalog_locked()
 
         # Never hand a stored credential back out. Callers get a mask plus a
         # boolean so the UI can show "a key is configured" without holding it.
@@ -567,6 +572,12 @@ class ConfigManager:
                             "sign-in, so the list can only be changed with GIT_ALLOWED_HOSTS in the environment.")
             updates["git_allowed_hosts"] = value
 
+        if any(k in updates for k in ("data_classifications", "controlled_data_hosts", "export_deny_terms")):
+            from services import data_controls
+
+            if data_controls.catalog_locked():
+                return "Classification settings are locked by deployment policy (DATA_CLASSIFICATIONS_LOCKED)."
+
         if "data_classifications" in updates:
             from services import data_controls
 
@@ -576,6 +587,12 @@ class ConfigManager:
                 return str(e)
             # Stored as text: the setting is a string wherever it comes from.
             updates["data_classifications"] = json.dumps(cleaned)
+
+        if "export_deny_terms" in updates:
+            raw_terms = str(updates["export_deny_terms"] or "")
+            if len(raw_terms) > 20000:
+                return "export_deny_terms is too long (at most 20,000 characters)"
+            updates["export_deny_terms"] = raw_terms.strip()
 
         if "controlled_data_hosts" in updates:
             hosts = [h.strip().lower() for h in str(updates["controlled_data_hosts"] or "").split(",") if h.strip()]

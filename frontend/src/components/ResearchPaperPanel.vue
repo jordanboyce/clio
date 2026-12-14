@@ -2,7 +2,10 @@
   <aside class="flex flex-col h-full min-h-0 min-w-0 w-full" data-testid="research-paper-panel" aria-label="Source details">
     <header class="flex items-start gap-2 px-4 pt-4 pb-3 border-b border-base-300">
       <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <h3 class="font-semibold leading-snug">{{ paper ? displayTitle(paper) : 'Loading…' }}</h3>
+        <h3 class="font-semibold leading-snug">
+          {{ paper ? displayTitle(paper) : 'Loading…' }}
+          <ClassificationBadge v-if="paper?.classification_effective" :marking="paper.classification_effective" class="align-middle ml-1.5" />
+        </h3>
         <p v-if="paper" class="text-xs text-base-content/60 mt-1">
           <span v-if="doubtful(paper, 'authors')" class="italic">Authors need checking</span>
           <span v-else-if="paper.authors?.length" :title="paper.authors.join(', ')">{{ authorList(paper.authors) }}</span>
@@ -348,6 +351,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Check, Copy, ExternalLink, FileText, X } from 'lucide-vue-next'
+import ClassificationBadge from './ClassificationBadge.vue'
 import ResearchEvidence from './ResearchEvidence.vue'
 import ResearchBrief from './ResearchBrief.vue'
 import ResearchCitePanel from './ResearchCitePanel.vue'

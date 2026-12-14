@@ -218,7 +218,8 @@ def _record_usage(user, collection_id: str, provider_name: str, usage: dict, sta
                       duration_ms=int((time.time() - started) * 1000))
 
 
-def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
+def _paper_summary(doc: dict, paper: Optional[dict], counts: dict,
+                   collection: Optional[dict] = None) -> dict:
     paper = paper or {}
     did = doc["document_id"]
     form = library.source_form(doc, paper, counts.get("references", {}).get(did, 0))
@@ -232,9 +233,14 @@ def _paper_summary(doc: dict, paper: Optional[dict], counts: dict) -> dict:
     suggested = naming.suggest_filename(paper, doc.get("filename") or "") if paper and not document else None
     title_suggested = naming.suggest_title_filename(paper, doc.get("filename") or "") if paper else None
     details = paper.get("details") or {}
+    classification = doc.get("classification") or None
+    classification_effective = data_controls.effective_classification(collection, classification)
     return {
         "document_id": did,
         "form": form,
+        "classification": classification,
+        "classification_effective": classification_effective,
+        "sensitivity": doc.get("sensitivity") or None,
         "properties": paper.get("properties") or {},
         "filename": doc.get("filename"),
         "source_format": doc.get("source_format"),
@@ -324,13 +330,16 @@ def _capabilities() -> dict:
 
 @router.get("/api/research/papers", tags=["research"], summary="The collection's papers with their research records")
 def list_papers(collection_id: str = "default") -> dict:
+    from services.collection_service import collection_service
+
     indexer = _indexer(collection_id)
+    collection = collection_service.get_collection(collection_id)
     store = library.research_store(indexer)
     docs = _papers(indexer)
     papers = store.get_papers([d["document_id"] for d in docs])
     visible = {d["document_id"] for d in _linkable(indexer)}
     counts = _counts(store, visible)
-    items = [_paper_summary(d, papers.get(d["document_id"]), counts) for d in docs]
+    items = [_paper_summary(d, papers.get(d["document_id"]), counts, collection=collection) for d in docs]
     relation_keys = sorted(doclinks.relation_keys(doclinks.written_links(store.list_links(), visible)))
     property_keys: Dict[str, int] = {}
     for item in items:
@@ -369,13 +378,16 @@ def list_papers(collection_id: str = "default") -> dict:
 
 @router.get("/api/research/papers/{document_id}", tags=["research"], summary="One paper: record, references, reviews")
 def get_paper(document_id: str, collection_id: str = "default") -> dict:
+    from services.collection_service import collection_service
+
     indexer = _indexer(collection_id)
+    collection = collection_service.get_collection(collection_id)
     doc = _paper_doc(indexer, document_id)
     store = library.research_store(indexer)
     paper = store.get_paper(document_id)
     linkable = _linkable(indexer)
     visible = {d["document_id"] for d in linkable}
-    out = _paper_summary(doc, paper, _counts(store, visible))
+    out = _paper_summary(doc, paper, _counts(store, visible), collection=collection)
     out["analysis_notes"] = (paper or {}).get("analysis_notes") or []
     out.update(_document_links(store, document_id, linkable, visible))
     refs = store.list_references(document_id)

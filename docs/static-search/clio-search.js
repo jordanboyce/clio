@@ -56,6 +56,13 @@ a.title { text-decoration: underline; text-underline-offset: .15em; }
 .meta { color: var(--clio-search-muted, var(--clio-muted, GrayText)); }
 .snippet { margin: .2em 0 0; }
 mark { background: var(--clio-search-mark, var(--clio-mark, Mark)); }
+.disclosure { margin: .75em 0 1em; padding: .75em .95em; border: 1px solid var(--clio-search-border, var(--clio-border, currentColor)); border-left: 3px solid var(--clio-search-accent, var(--clio-accent, LinkText)); border-radius: var(--clio-search-radius, var(--clio-radius, .4em)); }
+.disclosure-title { font-weight: 600; margin: 0 0 .2em; }
+.disclosure-caveat { font-size: .88em; color: var(--clio-search-muted, var(--clio-muted, GrayText)); margin: 0 0 .45em; }
+.disclosure-summary { margin: 0 0 .45em; }
+.disclosure-topics { display: flex; flex-wrap: wrap; gap: .3em; margin: .35em 0; font-size: .82em; }
+.disclosure-topic { padding: .1em .45em; border-radius: 999px; border: 1px solid var(--clio-search-border, var(--clio-border, currentColor)); }
+.disclosure-access { font-size: .9em; margin: .4em 0 0; }
 `
 
 export class ClioSearch extends HTMLElement {
@@ -67,12 +74,14 @@ export class ClioSearch extends HTMLElement {
     root.innerHTML = `<label part="label" for="q"></label>
       <input part="input" id="q" type="search" autocomplete="off" disabled>
       <div part="status" class="status" role="status" aria-live="polite"></div>
+      <div part="disclosure" class="disclosure" hidden></div>
       <div part="answer" class="answer" hidden></div>
       <ol part="results" aria-label="Results"></ol>`
     adoptStyles(root, BASE_STYLE, STYLE)
     this.$label = root.querySelector('label')
     this.$input = root.querySelector('input')
     this.$status = root.querySelector('.status')
+    this.$disclosure = root.querySelector('.disclosure')
     this.$results = root.querySelector('ol')
     this.$answer = root.querySelector('.answer')
     this.search = null
@@ -150,6 +159,7 @@ export class ClioSearch extends HTMLElement {
       return
     }
     this.$input.disabled = false
+    this.renderDisclosures()
     this.describe()
     this.emit('clio-search-ready', { semantic: this.search.semantic, reason: this.reason() })
     if ((this.getAttribute('load') || 'focus') === 'now') this.upgrade()
@@ -159,10 +169,87 @@ export class ClioSearch extends HTMLElement {
     return (this.searches || []).map((s) => s.reason).filter(Boolean)[0] || ''
   }
 
+  disclosures() {
+    return (this.searches || [])
+      .map((s) => ({ notice: s.index?.manifest?.disclosure, collection: s.index?.manifest?.collection?.name || '' }))
+      .filter((d) => d.notice && d.notice.title)
+  }
+
+  disclosureMatches(query) {
+    const terms = [...new Set(words(query || ''))].filter((w) => w.length > 1)
+    if (!terms.length) return false
+    return this.disclosures().some(({ notice }) => {
+      if (notice.searchable === false) return false
+      const hay = [notice.title, notice.summary, ...(notice.topics || [])].join(' ').toLowerCase()
+      return terms.some((t) => hay.includes(t))
+    })
+  }
+
+  renderDisclosures(query = '') {
+    const items = this.disclosures()
+    if (!items.length) {
+      this.$disclosure.replaceChildren()
+      this.$disclosure.hidden = true
+      return
+    }
+    const nodes = items.map(({ notice }) => {
+      const box = document.createElement('section')
+      const title = document.createElement('div')
+      title.className = 'disclosure-title'
+      if (query && notice.searchable !== false) highlight(title, notice.title, query)
+      else title.textContent = notice.title
+      box.append(title)
+      if (notice.control_notice) {
+        const caveat = document.createElement('p')
+        caveat.className = 'disclosure-caveat'
+        caveat.textContent = notice.control_notice
+        box.append(caveat)
+      }
+      if (notice.summary) {
+        const summary = document.createElement('p')
+        summary.className = 'disclosure-summary'
+        if (query && notice.searchable !== false) highlight(summary, notice.summary, query)
+        else summary.textContent = notice.summary
+        box.append(summary)
+      }
+      if (notice.topics?.length) {
+        const topics = document.createElement('div')
+        topics.className = 'disclosure-topics'
+        for (const t of notice.topics) {
+          const pill = document.createElement('span')
+          pill.className = 'disclosure-topic'
+          pill.textContent = t
+          topics.append(pill)
+        }
+        box.append(topics)
+      }
+      if (notice.access_instructions) {
+        const access = document.createElement('p')
+        access.className = 'disclosure-access'
+        access.textContent = `Access: ${notice.access_instructions}`
+        box.append(access)
+      }
+      if (notice.release_reference) {
+        const ref = document.createElement('p')
+        ref.className = 'disclosure-caveat'
+        ref.textContent = `Release reference: ${notice.release_reference}`
+        box.append(ref)
+      }
+      return box
+    })
+    this.$disclosure.replaceChildren(...nodes)
+    this.$disclosure.hidden = false
+  }
+
   describe() {
     const searches = this.searches || []
-    const passages = searches.reduce((n, s) => n + s.index.count, 0).toLocaleString()
+    const total = searches.reduce((n, s) => n + s.index.count, 0)
+    const passages = total.toLocaleString()
     const names = searches.map((s) => s.index.manifest.collection.name).filter(Boolean).join(', ')
+    if (total === 0 && this.disclosures().length) {
+      this.status(`Controlled research summary from ${names}.`)
+      return
+    }
     if (this.search.semantic) this.status(`${passages} passages from ${names}, searched by meaning.`)
     else if (this.upgrading) this.status(`${passages} passages from ${names}. Loading the model for search by meaning; searching by keyword until then.`)
     else this.status(`${passages} passages from ${names}, searched by keyword.`)
@@ -221,8 +308,10 @@ export class ClioSearch extends HTMLElement {
     const answer = query ? await this.answerFor() : null
     if (turn !== this.latest) return
     this.showAnswer(answer)
+    this.renderDisclosures(query)
     this.$results.replaceChildren(...hits.map((hit) => this.result(hit, query)))
-    if (query && !hits.length) this.status('Nothing matches. Try other words.')
+    if (query && !hits.length && !this.disclosureMatches(query)) this.status('Nothing matches. Try other words.')
+    else if (query && !hits.length && this.disclosureMatches(query)) this.status('Matches the controlled research summary above.')
     else if (query) this.describe()
     this.emit('clio-search-results', { query, hits })
   }

@@ -268,6 +268,8 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
         conn=ctx.survey.get("conn"),
         graph_stats=graph_result.get("stats") if isinstance(graph_result, dict) else None,
     )
+    if ctx.manifest.get("disclosure"):
+        payload["disclosure"] = ctx.manifest["disclosure"]
     ctx.put(FILE, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     return {
         "file": FILE,

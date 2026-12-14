@@ -934,16 +934,26 @@ class Settings(BaseSettings):
     # data away from everything outside this deployment: hosted models and
     # embedding services, MCP clients, registered apps, catalogue lookups,
     # emails and webhooks. DATA_CLASSIFICATIONS is a JSON list of
-    # {"id", "label", "description", "local_only"}; empty uses the built-in
-    # list (export controlled, CUI, proprietary, all local only). Normally
-    # edited in Admin, Policy.
+    # {"id", "label", "description", "local_only", "export_policy"}; empty
+    # uses the built-in list (export controlled, CUI, OUO, NDA, proprietary,
+    # all local only). Normally edited in Admin, Policy.
     data_classifications: str = ""
+    # When true, runtime changes to DATA_CLASSIFICATIONS, CONTROLLED_DATA_HOSTS
+    # and EXPORT_DENY_TERMS are refused from the API/UI (enclave policy lock).
+    data_classifications_locked: bool = False
     # Hosts that count as inside the deployment for local-only data, comma
     # separated, "*.corp.example" allowed. Loopback, private addresses written
     # as addresses, and single-label names (a compose service) already count.
     # List the name of an internal model or embedding server here; a name is
     # never looked up to decide, because the answer could change later.
     controlled_data_hosts: str = ""
+    # Comma- or newline-separated forbidden terms (codenames, contract numbers,
+    # counterparty names) that the static export spill scanner blocks fail-closed.
+    export_deny_terms: str = ""
+    # When true and multi-user identity is active, approving a collection-level
+    # static export disclosure notice requires an approver different from the
+    # author (two-person integrity). On solo/open self-hosts, self-review applies.
+    export_require_two_person_review: bool = False
 
     # Audit events (uploads, deletions, shares, tokens, policy decisions,
     # admin actions) are the accountability trail and are kept far longer

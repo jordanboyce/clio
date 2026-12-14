@@ -71,12 +71,32 @@ def main(argv=None) -> int:
                         help="for the references page: apa (default), chicago, mla, ieee or harvard")
     parser.add_argument("--include", default=None, metavar="NAMES",
                         help="what else to carry, separated by commas (or 'all'); --check lists them")
+    parser.add_argument("--dossier", type=Path, default=None, metavar="FILE",
+                        help="write the internal Air-Gap Release Review Dossier (Markdown) to FILE (outside --out)")
     args = parser.parse_args(argv)
 
     from services import audit, static_export
 
     collection_id = _resolve(args.collection)
     per_file = args.passages_per_file or static_export.DEFAULT_PASSAGES_PER_FILE
+
+    if args.dossier is not None:
+        if args.out is not None:
+            try:
+                args.dossier.resolve().relative_to(args.out.resolve())
+                print("Refusing to write --dossier inside --out: the review dossier is internal only.",
+                      file=sys.stderr)
+                return 1
+            except ValueError:
+                pass
+        try:
+            body = static_export.disclosure.build_review_dossier(collection_id)
+        except static_export.StaticExportError as e:
+            print(f"Cannot build review dossier: {e}", file=sys.stderr)
+            return 1
+        args.dossier.parent.mkdir(parents=True, exist_ok=True)
+        args.dossier.write_text(body, encoding="utf-8", newline="\n")
+        print(f"Wrote internal review dossier to {args.dossier}.")
 
     if args.check or not args.out:
         try:
@@ -134,8 +154,13 @@ def main(argv=None) -> int:
     print(f"Wrote {manifest['passages']['count']} passages from {len(manifest['documents'])} sources to {args.out}: "
           f"manifest.json, {', '.join(files)}"
           + (f", vectors.bin ({manifest['vectors']['bytes']:,} bytes)." if manifest["vectors"] else "."))
+    if manifest.get("disclosure"):
+        print(f"Included approved collection disclosure notice: {manifest['disclosure']['title']}")
     if not manifest["vectors"]:
-        print(f"Searched by keyword: {manifest['embedding']['reason']}")
+        if manifest["passages"]["count"] == 0 and manifest.get("disclosure"):
+            print("Notice-only export: no source passages or vectors were written.")
+        elif manifest["embedding"].get("reason"):
+            print(f"Searched by keyword: {manifest['embedding']['reason']}")
         return 0
     bundled = manifest["embedding"]["browser"].get("bundled")
     if bundled:

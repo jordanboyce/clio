@@ -3,7 +3,7 @@
 import json
 import logging
 
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
@@ -1444,6 +1444,173 @@ def remove_static_export_answer(collection_id: str, answer_id: str, user_id: str
     audit.record("collection.static_answers", actor=user_id, collection_id=collection_id,
                  detail={"action": "removed", "answer": answer_id})
     return {"removed": answer_id}
+
+
+class StaticDisclosureRequest(BaseModel):
+    """Collection-level cleared disclosure notice for controlled research."""
+    title: str = Field(..., min_length=1, max_length=160)
+    summary: str = Field(..., min_length=1, max_length=2000)
+    topics: List[str] = Field(default_factory=list, max_length=12)
+    control_notice: str = Field(default="", max_length=300)
+    access_instructions: str = Field(default="", max_length=500)
+    release_reference: str = Field(default="", max_length=120)
+    show_release_reference: bool = False
+    searchable: bool = True
+
+
+class StaticDisclosureApproval(BaseModel):
+    approved: bool = True
+    review_note: str = Field(default="", max_length=400)
+
+
+def _disclosure_refusal(e) -> HTTPException:
+    if e.code == "not_found":
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    if e.code == "two_person_required":
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+
+
+def _disclosure_response(collection_id: str) -> Dict[str, Any]:
+    from services.static_export import disclosure as disclosure_mod
+    from services.static_export.gate import _survey
+    from services.static_export.spill_check import scan_disclosure
+
+    survey = _survey(collection_id)
+    try:
+        notice = disclosure_mod.load(collection_id)
+        withheld = [d.get("filename") or "" for d in (survey.get("controlled_documents") or [])]
+        findings = scan_disclosure(notice, withheld_filenames=withheld) if notice else []
+        return {
+            "notice": notice,
+            "approved": disclosure_mod.is_approved_and_current(notice),
+            "spill_findings": findings,
+            "controlled_excluded": survey["controlled_excluded"],
+            "controlled_notice_required": survey["controlled_notice_required"],
+            "controlled_markings": survey["controlled_markings"],
+            "default_control_notice": disclosure_mod.default_control_notice(survey["controlled_markings"]),
+            "review_mode": disclosure_mod.review_mode(),
+            "two_person_enforced": disclosure_mod.two_person_review_enforced(),
+        }
+    finally:
+        survey["conn"].close()
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/static/disclosure",
+    summary="Collection-level cleared disclosure notice and spill-check status",
+    tags=["collections"],
+)
+def get_static_disclosure(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        return _disclosure_response(collection_id)
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+
+
+@router.put(
+    "/api/collections/{collection_id}/export/static/disclosure",
+    summary="Save or update the collection-level disclosure notice draft",
+    tags=["collections"],
+)
+def save_static_disclosure(collection_id: str, request: StaticDisclosureRequest,
+                           user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, disclosure as disclosure_mod
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        saved = disclosure_mod.save_disclosure(collection_id, request.model_dump(), actor=user_id)
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+    audit.record("collection.static_disclosure", actor=user_id, collection_id=collection_id,
+                 detail={"action": "saved", "id": saved["id"], "digest": saved["digest"]})
+    return _disclosure_response(collection_id)
+
+
+@router.post(
+    "/api/collections/{collection_id}/export/static/disclosure/approval",
+    summary="Approve or revoke the collection-level disclosure notice",
+    tags=["collections"],
+)
+def approve_static_disclosure(collection_id: str, request: StaticDisclosureApproval,
+                              user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, disclosure as disclosure_mod
+    from services.static_export.gate import _survey
+
+    require_collection_access(collection_id, user_id, owner=True)
+    survey = _survey(collection_id)
+    try:
+        withheld = [d.get("filename") or "" for d in (survey.get("controlled_documents") or [])]
+    finally:
+        survey["conn"].close()
+    try:
+        saved = disclosure_mod.approve_disclosure(
+            collection_id,
+            approved=request.approved,
+            actor=user_id,
+            review_note=request.review_note,
+            withheld_filenames=withheld,
+        )
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+    audit.record("collection.static_disclosure", actor=user_id, collection_id=collection_id,
+                 detail={
+                     "action": "approved" if request.approved else "unapproved",
+                     "id": saved["id"],
+                     "digest": saved.get("digest"),
+                     "review_mode": saved.get("review_mode"),
+                 })
+    return _disclosure_response(collection_id)
+
+
+@router.delete(
+    "/api/collections/{collection_id}/export/static/disclosure",
+    summary="Remove the collection-level disclosure notice",
+    tags=["collections"],
+)
+def remove_static_disclosure(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import disclosure as disclosure_mod
+
+    require_collection_access(collection_id, user_id, owner=True)
+    disclosure_mod.remove_disclosure(collection_id)
+    audit.record("collection.static_disclosure", actor=user_id, collection_id=collection_id,
+                 detail={"action": "removed"})
+    return {"removed": True}
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/static/dossier",
+    summary="Download an internal Air-Gap Release Review Dossier (Markdown)",
+    tags=["collections"],
+)
+def download_static_review_dossier(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    from fastapi.responses import Response
+
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, disclosure as disclosure_mod
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        body = disclosure_mod.build_review_dossier(collection_id)
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+    row = collection_service.get_collection(collection_id) or {}
+    slug = "".join(c if c.isalnum() or c in "-_" else "-" for c in (row.get("name") or collection_id)).strip("-")
+    filename = f"{slug or collection_id}.release-review.md"
+    audit.record("collection.static_disclosure", actor=user_id, collection_id=collection_id,
+                 detail={"action": "dossier_downloaded"})
+    return Response(
+        body.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post(

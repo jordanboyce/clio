@@ -41,11 +41,19 @@ export const LOCAL_ONLY_HELP =
   'Stays on this server: no hosted AI model or embedding service, MCP client, registered app, ' +
   'catalogue lookup, email or webhook is given it.'
 
+export const EXPORT_POLICY_HELP = {
+  deny_collection: 'Website export: blocks the whole collection.',
+  collection_notice: 'Website export: withholds sources; requires an approved collection disclosure notice.',
+  omit_silent: 'Website export: omitted silently while cleared sources may export.',
+}
+
 export function classificationTitle(info, inherited = false) {
   if (!info) return ''
   const where = inherited ? ' (from the collection)' : ''
   const rule = info.local_only ? LOCAL_ONLY_HELP : 'A label only. It does not change where the data may go.'
-  return aiText(`${info.label}${where}. ${info.description ? info.description + ' ' : ''}${rule}`)
+  const webRule = info.local_only && info.export_policy && EXPORT_POLICY_HELP[info.export_policy]
+    ? ` ${EXPORT_POLICY_HELP[info.export_policy]}` : ''
+  return aiText(`${info.label}${where}. ${info.description ? info.description + ' ' : ''}${rule}${webRule}`)
 }
 
 // Whether a label is worth a badge at all — "internal" is the default and

@@ -6,16 +6,9 @@ two questions about a collection, whatever it holds: **what is each source**
 do the sources connect** (what each cites, what each links to, and what links
 back). It has two views for that, and two more for papers:
 
-- **Sources** — one record per source, aware of what kind it is: a paper or a
-  book is cited, so its record asks for authors and a year; a note, a page or
-  a job description is described by its own front matter (department, level,
-  owner…) and its links.
-- **Map** — one graph of both kinds of connection: citations between papers,
-  and links between notes and pages (Markdown and wiki links, and front-matter
-  values that name another source, such as `reports_to`). See
-  [Links between sources](#links-between-sources).
-- **Reviews** and **Cite & check** — research tools, shown when the
-  collection has papers or books.
+- **Catalog** — one record per source, showing its classification badge, summary/front matter, and connections. Non-academic PDFs, Word docs, slide decks, and notes stay clean `document` records without missing-author or citation noise; scholarly papers and books (detected by printed DOI/ISBN/arXiv, venue, references, or abstract+authors) unlock paper metadata automatically.
+- **Map** — one graph of both kinds of connection: citations between papers, and links between notes and pages (Markdown and wiki links, and front-matter values that name another source, such as `reports_to`). See [Links between sources](#links-between-sources).
+- **Paper tools (`Screen`, `Reviews`, `Cite & check`)** — shown automatically when the collection holds scholarly papers or books, and otherwise tucked behind the **Paper tools** toggle in the header so ordinary document collections stay calm and uncluttered.
 
 For papers and books it was built around requests from lab researchers:
 

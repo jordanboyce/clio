@@ -55,6 +55,8 @@ def _survey(collection_id: str) -> Dict[str, Any]:
     """
     from services import data_controls, governance
     from services.collection_service import collection_service
+    from services.static_export import disclosure as disclosure_mod
+    from services.static_export.spill_check import scan_disclosure
 
     collection = collection_service.get_collection(collection_id)
     if not collection:
@@ -65,8 +67,10 @@ def _survey(collection_id: str) -> Dict[str, Any]:
         raise StaticExportError("This collection has nothing indexed to export yet.", "empty")
 
     blockers: List[Dict[str, str]] = []
-    if data_controls.holds_local_only(collection_id):
-        blockers.append({"code": "local_only", "message": _local_only_message(collection)})
+    col_marking = data_controls.collection_classification(collection)
+    col_local_only = data_controls.is_local_only(col_marking)
+    col_policy = data_controls.export_policy_of(col_marking)
+    local_hold = data_controls.holds_a_local_hold(collection_id) or (indexes_dir / "reindex-local-only").exists()
 
     sensitivity = governance.collection_sensitivity(collection)
     if sensitivity != "public":
@@ -75,43 +79,111 @@ def _survey(collection_id: str) -> Dict[str, Any]:
             "exported for a website: once it is cleared for release, set its sensitivity to Public in the "
             "collection's settings.")})
 
+    notice = disclosure_mod.load(collection_id)
+    notice_approved = disclosure_mod.is_approved_and_current(notice)
+
     conn = _open(db_path)
     try:
         docs = [dict(r) for r in conn.execute("SELECT * FROM documents ORDER BY filename, document_id")]
-        # As something outside would see it: a local-only source is hidden
-        # here even if the whole-collection test above were ever to miss it.
-        with data_controls.outside_consumer(DESTINATION):
-            held = [d for d in docs if governance.is_hidden(d)]
+        # Quarantined/held documents (independent of classification) stay out.
+        from services.content_policy import HIDDEN_STATUSES
+        held = [d for d in docs if (d.get("policy_status") or "clear") in HIDDEN_STATUSES]
         held_ids = {d["document_id"] for d in held}
-        not_public = [d for d in docs if d["document_id"] not in held_ids
+
+        # Evaluate each remaining document against collection & document classification policies.
+        controlled_docs: List[Dict[str, Any]] = []
+        controlled_denied: List[Dict[str, Any]] = []
+        controlled_notice: List[Dict[str, Any]] = []
+        controlled_silent: List[Dict[str, Any]] = []
+        for d in docs:
+            if d["document_id"] in held_ids:
+                continue
+            eff = data_controls.effective_classification(collection, d.get("classification"))
+            if data_controls.is_local_only(eff):
+                pol = data_controls.export_policy_of(eff) or data_controls.DEFAULT_EXPORT_POLICY
+                entry = {**d, "effective_classification": eff, "export_policy": pol}
+                controlled_docs.append(entry)
+                if pol == "deny_collection":
+                    controlled_denied.append(entry)
+                elif pol == "collection_notice":
+                    controlled_notice.append(entry)
+                else:
+                    controlled_silent.append(entry)
+
+        controlled_ids = {d["document_id"] for d in controlled_docs}
+
+        # Fail closed when a local-only hold/reindex is active or any marking forbids collection export.
+        if local_hold or (col_local_only and col_policy == "deny_collection") or controlled_denied:
+            blockers.append({"code": "local_only", "message": _local_only_message(collection)})
+        elif (col_local_only and col_policy == "collection_notice") or controlled_notice:
+            if not notice_approved:
+                labels = sorted({
+                    data_controls.label_of(m) or "local only"
+                    for m in ([col_marking] if col_local_only else [])
+                    + [d["effective_classification"] for d in controlled_notice]
+                    if m
+                })
+                names = ", ".join(labels) or "local only"
+                if col_local_only:
+                    lead = f"This collection is marked {names}, which keeps its sources on this server."
+                else:
+                    n = len(controlled_notice)
+                    lead = (f"This collection holds {n} source{'' if n == 1 else 's'} marked {names}, "
+                            f"which keeps {'it' if n == 1 else 'them'} on this server.")
+                blockers.append({
+                    "code": "local_only",
+                    "message": (
+                        f"{lead} Write and approve a collection-level disclosure notice to export cleared "
+                        "material with a high-level summary, or move cleared sources to a collection of their own."
+                    ),
+                })
+
+        # Spill-check any authored disclosure notice against withheld filenames and deny terms.
+        withheld_filenames = [d.get("filename") or "" for d in controlled_docs]
+        notice_findings = scan_disclosure(notice, withheld_filenames=withheld_filenames) if notice else []
+        if notice_approved and notice_findings:
+            blockers.append({
+                "code": "spill_check",
+                "message": f"Approved disclosure notice failed the spill check: {notice_findings[0]['message']}",
+            })
+
+        # Public sources that may actually be exported (never any local-only source).
+        not_public = [d for d in docs if d["document_id"] not in (held_ids | controlled_ids)
                       and d.get("sensitivity") in governance.SENSITIVITY_LEVELS
                       and d["sensitivity"] != "public"]
-        left_out = held_ids | {d["document_id"] for d in not_public}
-        kept = [d for d in docs if d["document_id"] not in left_out]
+        left_out = held_ids | controlled_ids | {d["document_id"] for d in not_public}
+        kept = [] if col_local_only else [d for d in docs if d["document_id"] not in left_out]
 
         info = _index_info(conn)
         model = describe_model(info, kept)
-        browser = browser_model(model["model"]) if model["provider"] == "local" and model["recorded"] else None
+        browser = (browser_model(model["model"])
+                   if kept and model["provider"] == "local" and model["recorded"] else None)
         # No browser build: the site searches by keyword instead of refusing.
         keywords_reason = None
-        if not model["recorded"]:
-            keywords_reason = (
-                "This collection was indexed before Clio recorded its embedding model, so a website cannot "
-                "embed queries the same way: it will search by keyword. To search by meaning, re-index it, "
-                "then export.")
-        elif browser is None:
-            where = "" if model["provider"] == "local" else f" ({model['provider']})"
-            keywords_reason = (
-                f"This collection was embedded with {model['model'] or 'an unknown model'}{where}, which has no "
-                f"browser build Clio has checked, so the website will search by keyword. To search by meaning "
-                f"there, clone or re-index the collection with {_supported()} and export that.")
+        if kept:
+            if not model["recorded"]:
+                keywords_reason = (
+                    "This collection was indexed before Clio recorded its embedding model, so a website cannot "
+                    "embed queries the same way: it will search by keyword. To search by meaning, re-index it, "
+                    "then export.")
+            elif browser is None:
+                where = "" if model["provider"] == "local" else f" ({model['provider']})"
+                keywords_reason = (
+                    f"This collection was embedded with {model['model'] or 'an unknown model'}{where}, which has no "
+                    f"browser build Clio has checked, so the website will search by keyword. To search by meaning "
+                    f"there, clone or re-index the collection with {_supported()} and export that.")
 
         marks = ",".join("?" * len(kept))
         ids = [d["document_id"] for d in kept]
         passages, text_bytes = conn.execute(
             f"SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM chunks "
             f"WHERE document_id IN ({marks})", ids).fetchone() if ids else (0, 0)
-        if not passages and not any(b["code"] in ("local_only", "not_public") for b in blockers):
+
+        disclosure_ready = bool(notice_approved and not notice_findings)
+        notice_only = bool(disclosure_ready and not passages)
+        if not passages and not notice_only and not any(
+            b["code"] in ("local_only", "not_public", "spill_check") for b in blockers
+        ):
             blockers.append({"code": "empty", "message": "No passages are left to export."})
     except Exception:
         conn.close()
@@ -121,6 +193,19 @@ def _survey(collection_id: str) -> Dict[str, Any]:
         "collection": collection, "indexes_dir": indexes_dir, "conn": conn,
         "blockers": blockers, "sensitivity": sensitivity,
         "documents": kept, "held": len(held), "not_public": len(not_public),
+        "controlled_documents": controlled_docs,
+        "controlled_excluded": len(controlled_docs),
+        "controlled_notice_required": bool((col_local_only and col_policy == "collection_notice") or controlled_notice),
+        "controlled_markings": sorted({
+            data_controls.label_of(m) or "local only"
+            for m in ([col_marking] if col_local_only else [])
+            + [d["effective_classification"] for d in controlled_docs]
+            if m
+        }),
+        "disclosure": notice,
+        "disclosure_ready": disclosure_ready,
+        "disclosure_findings": notice_findings,
+        "notice_only": notice_only,
         "info": info, "model": model, "browser": browser, "keywords_reason": keywords_reason,
         "passages": int(passages), "text_bytes": int(text_bytes),
     }
@@ -166,6 +251,9 @@ def preview(collection_id: str, passages_per_file: int = DEFAULT_PASSAGES_PER_FI
     settings_ = _pkg().address_settings(collection_id)
     repositories = _pkg()._repositories(collection_id)
     linked = sum(1 for d in survey["documents"] if _pkg().document_link(d, settings_["files_base_url"], repositories))
+    from services.static_export import disclosure as disclosure_mod
+
+    notice = survey.get("disclosure")
     return {
         "name": survey["collection"].get("name"),
         "ready": not survey["blockers"],
@@ -175,6 +263,20 @@ def preview(collection_id: str, passages_per_file: int = DEFAULT_PASSAGES_PER_FI
         "passages": passages,
         "held_excluded": survey["held"],
         "not_public_excluded": survey["not_public"],
+        "controlled_excluded": survey["controlled_excluded"],
+        "controlled_notice_required": survey["controlled_notice_required"],
+        "controlled_markings": survey["controlled_markings"],
+        "notice_only": survey["notice_only"],
+        "disclosure": {
+            "present": bool(notice),
+            "approved": survey["disclosure_ready"],
+            "title": (notice or {}).get("title") or "",
+            "approved_by": (notice or {}).get("approved_by"),
+            "approved_at": (notice or {}).get("approved_at"),
+            "spill_findings": survey["disclosure_findings"],
+            "review_mode": disclosure_mod.review_mode(),
+            "two_person_enforced": disclosure_mod.two_person_review_enforced(),
+        },
         "embedding": survey["model"],
         "browser_model": (survey["browser"] or {}).get("model"),
         # "meaning", or "keywords" when the model has no browser build (why in keywords_reason).

@@ -66,14 +66,31 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
+# How a local-only classification behaves during static web export:
+# - deny_collection: refuse static web export of the whole collection (strictest, default).
+# - omit_silent: exclude marked sources silently while letting cleared sources export.
+# - collection_notice: withhold marked sources' text/vectors/filenames, and allow export
+#   only when an explicit, approved collection-level disclosure notice is in place.
+EXPORT_POLICIES = ("deny_collection", "omit_silent", "collection_notice")
+DEFAULT_EXPORT_POLICY = "deny_collection"
+
 # Used until an administrator saves their own list.
 DEFAULT_CLASSIFICATIONS: List[Dict[str, Any]] = [
     {"id": "export_controlled", "label": "Export controlled",
-     "description": "Technical data under export control, such as ITAR or EAR.", "local_only": True},
+     "description": "Technical data under export control, such as ITAR or EAR.",
+     "local_only": True, "export_policy": "collection_notice"},
     {"id": "cui", "label": "CUI",
-     "description": "Controlled Unclassified Information.", "local_only": True},
+     "description": "Controlled Unclassified Information.",
+     "local_only": True, "export_policy": "collection_notice"},
+    {"id": "ouo", "label": "OUO",
+     "description": "Official Use Only / agency-controlled operational material.",
+     "local_only": True, "export_policy": "collection_notice"},
+    {"id": "nda", "label": "NDA",
+     "description": "Third-party material governed by a non-disclosure agreement.",
+     "local_only": True, "export_policy": "collection_notice"},
     {"id": "proprietary", "label": "Proprietary",
-     "description": "Trade secrets and other company-confidential material.", "local_only": True},
+     "description": "Trade secrets and other company-confidential material.",
+     "local_only": True, "export_policy": "collection_notice"},
 ]
 
 MAX_CLASSIFICATIONS = 24
@@ -139,9 +156,18 @@ def clean_catalog(value: Any) -> List[Dict[str, Any]]:
         local_only = entry.get("local_only", True)
         if not isinstance(local_only, bool):
             raise ValueError(f"'{label}': local_only must be true or false")
+        raw_policy = entry.get("export_policy")
+        if raw_policy is None or str(raw_policy).strip() == "":
+            export_policy = DEFAULT_EXPORT_POLICY
+        else:
+            export_policy = str(raw_policy).strip().lower()
+            if export_policy not in EXPORT_POLICIES:
+                raise ValueError(
+                    f"'{label}': export_policy must be one of {', '.join(EXPORT_POLICIES)}")
         out.append({"id": marking_id, "label": label,
                     "description": str(entry.get("description") or "").strip()[:300],
-                    "local_only": local_only})
+                    "local_only": local_only,
+                    "export_policy": export_policy})
     return out
 
 
@@ -198,12 +224,29 @@ def marking(marking_id: Optional[str]) -> Optional[Dict[str, Any]]:
     if known:
         return known
     return {"id": marking_id, "label": marking_id.replace("_", " "), "description": "", "local_only": True,
-            "retired": True}
+            "export_policy": DEFAULT_EXPORT_POLICY, "retired": True}
 
 
 def is_local_only(marking_id: Optional[str]) -> bool:
     found = marking(marking_id)
     return bool(found and found["local_only"])
+
+
+def export_policy_of(marking_id: Optional[str]) -> Optional[str]:
+    """Static web-export policy for a local-only marking, or None when unmarked/label-only.
+
+    Unknown or retired markings fail closed to ``deny_collection``.
+    """
+    found = marking(marking_id)
+    if not found or not found.get("local_only"):
+        return None
+    policy = found.get("export_policy")
+    return policy if policy in EXPORT_POLICIES else DEFAULT_EXPORT_POLICY
+
+
+def catalog_locked() -> bool:
+    """Whether deployment policy prevents changing classification settings at runtime."""
+    return bool(getattr(settings, "data_classifications_locked", False))
 
 
 def label_of(marking_id: Optional[str]) -> str:
@@ -681,7 +724,12 @@ def guard_embedding(service: Any, collection_id: Optional[str]) -> Any:
 
 def public_payload() -> Dict[str, Any]:
     """What the UI needs to offer and explain the markings."""
-    return {"classifications": catalog(), "embedding_external": embedding_is_external()}
+    return {
+        "classifications": catalog(),
+        "embedding_external": embedding_is_external(),
+        "classifications_locked": catalog_locked(),
+        "export_policies": list(EXPORT_POLICIES),
+    }
 
 
 def guard_model_call(collection_id: str, provider: Any) -> None:

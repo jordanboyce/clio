@@ -39,4 +39,23 @@ describe('classification settings that could not be read', () => {
     expect(save().attributes('disabled')).toBeUndefined()
     expect(wrapper.findAll('[data-testid="classification-row"]')).toHaveLength(1)
   })
+
+  it('locks markings and deny terms when DATA_CLASSIFICATIONS_LOCKED is active', async () => {
+    http.get.mockResolvedValue({
+      data: {
+        data_classifications: [{ id: 'ouo', label: 'OUO', local_only: true, export_policy: 'collection_notice' }],
+        controlled_data_hosts: 'llm.internal',
+        export_deny_terms: 'Project X',
+        data_classifications_locked: true,
+        export_require_two_person_review: false,
+      },
+    })
+    wrapper = mount(ClassificationSettings)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="classification-locked"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="classification-add"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="classification-deny-terms"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="classification-export-policy"]').element.value).toBe('collection_notice')
+  })
 })

@@ -57,6 +57,9 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
     lines = [f"# {markdown.escape(collection.get('name') or 'Sources')}", ""]
     if collection.get("description"):
         lines += [f"> {markdown.escape(' '.join(collection['description'].split()))}", ""]
+    disclosure_block = markdown._disclosure_section(ctx.manifest.get("disclosure"))
+    if disclosure_block:
+        lines += [disclosure_block.rstrip(), ""]
     lines += [f"{len(ctx.documents)} source{'' if len(ctx.documents) == 1 else 's'}, published with Clio. Each "
               f"link is the source's text as Markdown; {FULL_FILE} holds all of it.", "", "## Sources", ""]
     for doc in ctx.documents:
@@ -66,6 +69,8 @@ def _write(ctx: ExportContext) -> Dict[str, Any]:
     ctx.put_root(ROOT_FILE, "\n".join(lines) + "\n")
 
     full = [f"# {markdown.escape(collection.get('name') or 'Sources')}", ""]
+    if disclosure_block:
+        full += [disclosure_block.rstrip(), ""]
     grouped = reader.by_document(ctx.passages)
     limits = {d["document_id"]: reader.overlap_limit(d.get("chunk_overlap")) for d in ctx.survey["documents"]}
     for doc in ctx.documents:

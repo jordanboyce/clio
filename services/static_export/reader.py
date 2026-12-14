@@ -52,6 +52,13 @@ h2.page { font-size: .8rem; font-weight: 600; letter-spacing: .04em; text-transf
 .passage:target { background: #fef3c7; outline: .4rem solid #fef3c7; }
 pre.passage { font: .85rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .meta { color: #52606d; font-size: .9rem; }
+.disclosure { border: 1px solid #cbd2d9; border-left: 4px solid #b45309; border-radius: 6px; padding: 1rem 1.15rem;
+              margin: 1.25rem 0 1.75rem; background: #fffbeb; font-family: system-ui, sans-serif; font-size: .95rem; }
+.disclosure h2 { margin: 0 0 .35rem; font-size: 1.05rem; }
+.disclosure .caveat { margin: 0 0 .6rem; font-size: .85rem; color: #92400e; font-weight: 600; }
+.disclosure .topics { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: .65rem 0; }
+.disclosure .topics li { font-size: .8rem; padding: .15rem .5rem; border-radius: 999px; border: 1px solid #d97706; color: #92400e; }
+.disclosure .access { margin: .65rem 0 0; font-size: .9rem; }
 ol.sources { padding-left: 1.2rem; }
 ol.sources li { margin: .3rem 0; }
 clio-search { display: block; margin: 1rem 0 2rem; --clio-accent: #1d4ed8; --clio-muted: #52606d;
@@ -62,6 +69,8 @@ footer { margin-top: 3rem; font-size: .85rem; color: #52606d; }
   body { color: #e4e7eb; background: #12161c; }
   a { color: #93c5fd; }
   h2.page, .meta, footer { color: #9aa5b1; }
+  .disclosure { background: #1f1b12; border-color: #52606d; border-left-color: #f59e0b; }
+  .disclosure .caveat, .disclosure .topics li { color: #fcd34d; border-color: #b45309; }
   .passage:target { background: #3f2d0c; outline-color: #3f2d0c; }
   clio-search { --clio-accent: #93c5fd; --clio-muted: #9aa5b1; --clio-border: #52606d; --clio-mark: #854d0e; }
 }
@@ -212,17 +221,44 @@ def _source_page(ctx: ExportContext, doc: Dict[str, Any], passages: List[Dict[st
     return body
 
 
+def _disclosure_block(disclosure: Optional[Dict[str, Any]]) -> str:
+    if not disclosure:
+        return ""
+    topics = "".join(f"<li>{html.escape(str(t))}</li>" for t in (disclosure.get("topics") or []))
+    topics_html = f'<ul class="topics">{topics}</ul>\n' if topics else ""
+    access = disclosure.get("access_instructions") or ""
+    access_html = f'<p class="access"><strong>Access:</strong> {html.escape(access)}</p>\n' if access else ""
+    ref = disclosure.get("release_reference") or ""
+    ref_html = f'<p class="meta">Release reference: {html.escape(ref)}</p>\n' if ref else ""
+    caveat = disclosure.get("control_notice") or ""
+    caveat_html = f'<p class="caveat">{html.escape(caveat)}</p>\n' if caveat else ""
+    return (
+        '<section class="disclosure" aria-label="Controlled research disclosure">\n'
+        f'<h2>{html.escape(disclosure.get("title") or "Controlled research summary")}</h2>\n'
+        f'{caveat_html}'
+        f'{_paragraphs(disclosure.get("summary") or "")}\n'
+        f'{topics_html}{access_html}{ref_html}'
+        "</section>\n"
+    )
+
+
 def _contents(ctx: ExportContext, names: Dict[str, str], collection: str) -> str:
     description = (ctx.manifest.get("collection") or {}).get("description") or ""
+    disclosure_html = _disclosure_block(ctx.manifest.get("disclosure"))
     items = []
     for doc in ctx.documents:
         pages = f' <span class="meta">· {int(doc["pages"])} pages</span>' if (doc.get("pages") or 0) > 1 else ""
         items.append(f'<li><a href="{names[doc["id"]].split("/", 1)[1]}">'
                      f'{html.escape(doc.get("title") or doc.get("name"))}</a>{pages}</li>\n')
+    sources_html = (
+        '<ol class="sources">\n' + "".join(items) + "</ol>\n"
+        if items else '<p class="meta">No open source pages are published in this export.</p>\n'
+    )
     return (f"<header>\n<h1>{html.escape(collection)}</h1>\n"
             + (f'<p class="meta">{html.escape(description)}</p>\n' if description else "")
-            + f'<p class="meta">{len(ctx.documents)} source{"" if len(ctx.documents) == 1 else "s"}</p>\n'
-            + "</header>\n<main>\n<ol class=\"sources\">\n" + "".join(items) + "</ol>\n</main>\n")
+            + (f'<p class="meta">{len(ctx.documents)} source{"" if len(ctx.documents) == 1 else "s"}</p>\n'
+               if items else "")
+            + f"</header>\n<main>\n{disclosure_html}{sources_html}</main>\n")
 
 
 SITEMAP = "sitemap.xml"
@@ -259,7 +295,8 @@ def _offer(o) -> Dict[str, Any]:
     note = (f"With a sitemap and canonical links for {site_url}." if site_url else
             "No sitemap or canonical links: they need the address the site will be served at, under "
             "Where results link.")
-    return {"available": bool(survey["passages"]), "reason": None if survey["passages"] else "No passages.",
+    available = bool(survey["passages"] or survey.get("disclosure_ready"))
+    return {"available": available, "reason": None if available else "No passages.",
             "bytes": size + (len(survey["documents"]) + 1) * 120 if site_url else size, "note": note,
             "sitemap": bool(site_url)}
 

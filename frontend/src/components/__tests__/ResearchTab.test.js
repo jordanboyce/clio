@@ -55,7 +55,7 @@ async function mountTab() {
 }
 
 const analyzeButton = (w) => w.get('[data-testid="research-analyze-banner"] button')
-const screenButton = (w) => w.findAll('button').find(b => b.text().startsWith('Screen'))
+const screenButton = (w) => w.get('[data-testid="screen-panel"] form button')
 const spinning = (button) => button.find('.loading').exists()
 
 beforeEach(() => {
@@ -78,6 +78,7 @@ afterEach(() => {
 describe('Analyze and Screen at the same time', () => {
   it('clears both spinners: starting Screen does not orphan the Analyze poll', async () => {
     const w = await mountTab()
+    await w.get('[data-testid="toggle-screen-panel"]').trigger('click')
     await w.get('input[aria-label="Question to screen sources against"]').setValue('root depth?')
 
     await analyzeButton(w).trigger('click')
@@ -107,6 +108,7 @@ describe('Analyze and Screen at the same time', () => {
 describe('a finish that is not clean says so', () => {
   async function screenUntil(finalJob) {
     const w = await mountTab()
+    await w.get('[data-testid="toggle-screen-panel"]').trigger('click')
     await w.get('input[aria-label="Question to screen sources against"]').setValue('root depth?')
     await screenButton(w).trigger('click')
     await flushPromises()
@@ -162,8 +164,8 @@ describe('the rename preview is a real modal', () => {
   })
 })
 
-describe('the order of work (R10)', () => {
-  it('shows the four steps with their counts, and screens only what is not screened yet', async () => {
+describe('screening only asks the model for sources not screened yet', () => {
+  it('opens the screening bar on demand and screens only remaining sources', async () => {
     papers = [paper('d1', { analyzed: true, title: 'One', review_count: 1 }), paper('d2', { analyzed: true, title: 'Two' })]
     const w = await mountTab()
     http.get.mockImplementation(async (url) => {
@@ -173,15 +175,12 @@ describe('the order of work (R10)', () => {
       if (url.startsWith('/api/research/papers')) return { data: { papers, stats: {}, capabilities: {}, can_write: true } }
       return { data: { jobs: [] } }
     })
-    const steps = w.get('[data-testid="library-steps"]')
-    expect(steps.get('[data-testid="step-analyze"]').text()).toMatch(/Analyzed\s*2 of 2/)
-    expect(steps.get('[data-testid="step-review"]').text()).toMatch(/Reviewed\s*1 of 2/)
-    expect(steps.get('[data-testid="step-screen"]').text()).toContain('1 model call per source')
-
+    // Screening stays tucked away until toggled.
+    expect(w.find('[data-testid="screen-panel"]').exists()).toBe(false)
+    await w.get('[data-testid="toggle-screen-panel"]').trigger('click')
     await w.get('input[aria-label="Question to screen sources against"]').setValue('root depth?')
     await vi.advanceTimersByTimeAsync(500)
     await flushPromises()
-    expect(steps.get('[data-testid="step-screen"]').text()).toMatch(/Screened\s*1 of 2/)
     expect(screenButton(w).text()).toBe('Screen 1 more source')
 
     await screenButton(w).trigger('click')
@@ -363,5 +362,25 @@ describe('a collection of notes and pages, not papers', () => {
     expect(lines[0]).toContain('Platform')
     expect(lines[0]).not.toContain('manager')   // a relation is a link, not a detail
     expect(w.findAll('[data-testid="row-links"]')[0].text()).toContain('links to 2')
+
+    // Paper tools stay tucked behind an explicit toggle on document collections.
+    expect(w.find('[data-testid="toggle-paper-tools"]').exists()).toBe(true)
+    await w.get('[data-testid="toggle-paper-tools"]').trigger('click')
+    expect(w.find('[data-testid="toggle-screen-panel"]').exists()).toBe(true)
+  })
+
+  it('filters sources by classification and surfaces failed analysis jobs', async () => {
+    papers = [
+      note('public-doc', { classification_effective: null }),
+      note('controlled-doc', { classification_effective: 'export_controlled' }),
+    ]
+    stats = { forms: { document: 2 }, classified: 1 }
+    serverJobs.a_fail = job('a_fail', 'analyze', 'failed', { total: 2, done: 1, failed: 1, errors: [{ filename: 'broken.pdf', error: 'Unreadable PDF' }] })
+    const w = await mountTab()
+    expect(w.get('[data-testid="analysis-errors-banner"]').text()).toContain('Unreadable PDF')
+    const select = w.get('[data-testid="classification-filter"]')
+    await select.setValue('export_controlled')
+    expect(w.get('[data-testid="research-paper-list"]').findAll('li')).toHaveLength(1)
+    expect(w.get('[data-testid="research-paper-list"]').text()).toContain('controlled-doc')
   })
 })

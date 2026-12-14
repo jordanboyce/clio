@@ -63,6 +63,7 @@ ACTIONS: List[str] = [
     "report.exported",          # a report downloaded as one HTML file
     "collection.skill_export",  # downloaded as an agent skill (counts, never the text)
     "collection.static_answers",  # an answer to publish with a static export added, approved or removed
+    "collection.static_disclosure",  # collection-level disclosure notice authored, approved, revoked or removed
     "collection.imported",      # collection created from a bundle
     "collection.guide",         # guide text changed (length/digest/scan verdict, never the text)
     "collection.metadata",      # name/description changed (length/digest only)

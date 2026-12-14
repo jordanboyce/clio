@@ -375,9 +375,12 @@ class CollectionService:
         try:
             import sqlite3
 
-            from services.static_export import address_settings, answers, restore_address_settings
+            from services.static_export import address_settings, answers, disclosure, restore_address_settings
 
             restore_address_settings(clone_id, address_settings(source_id))
+            carried_disclosure = disclosure.carried(source_id)
+            if carried_disclosure:
+                disclosure.restore(clone_id, carried_disclosure)
             carried = answers.carried(source_id)
             if not carried:
                 return
@@ -658,11 +661,12 @@ class CollectionService:
         """
         try:
             from services.source_changes import _key as source_changes_key
-            from services.static_export import answers
+            from services.static_export import answers, disclosure
             from services.static_export.addresses import _ADDRESS_SETTINGS
             from services.static_export.changes import _MEMORY
 
             for key in (answers._SETTINGS.format(collection_id),
+                        disclosure._SETTINGS.format(collection_id),
                         _ADDRESS_SETTINGS.format(collection_id),
                         _MEMORY.format(collection_id),
                         source_changes_key(collection_id)):

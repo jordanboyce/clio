@@ -8,10 +8,12 @@ The code is in [services/data_controls.py](../services/data_controls.py).
 
 ## Setting it up
 
-- **The markings on offer** are edited in Admin, under Classification. The built-in list is Export controlled, CUI and Proprietary, all local only. Each marking has a name, an optional description, and a "Local only" box.
+- **The markings on offer** are edited in Admin, under Classification. The built-in list is Export controlled, CUI, OUO, NDA and Proprietary, all local only. Each marking has a name, an optional description, a "Local only" box, and a web-export policy (`deny_collection`, `collection_notice`, or `omit_silent`).
+- **Locking the catalog**: set `DATA_CLASSIFICATIONS_LOCKED=true` to refuse runtime edits to markings, internal hosts, and blocked export terms from the UI or API (for hardened enclaves).
 - **Marking a collection**: edit the collection and choose a Classification. Owner only.
 - **Marking a source**: select it in the Sources panel and choose from "Classify…". Anyone who can add sources can mark one. Taking a local-only marking off a source is the owner's call.
 - **Internal servers**: a model or embedding server on your own network that is reached by name is listed under "Servers that count as inside" (`CONTROLLED_DATA_HOSTS`).
+- **Spill scanner & review policy**: list forbidden codenames, partner names, or contract numbers in `EXPORT_DENY_TERMS` to fail-close static web exports if any appear in output. Set `EXPORT_REQUIRE_TWO_PERSON_REVIEW=true` when using an identity provider to require a different reviewer to approve collection-level disclosure notices (solo self-hosts continue to use explicit self-review).
 
 Every change of marking is in the audit trail (`collection.classification`, `document.classification`), and so is every refused call (`classification.blocked`).
 
@@ -60,4 +62,4 @@ A report downloaded as a page (**Download as a page** in Reports, `GET /api/arti
 
 An exported bundle carries its collection's marking and its sources' markings. An imported one keeps them, known on the importing server or not, and the marking is in place before anything is embedded. A clone copies the marking the same way.
 
-The export for a static website ([STATIC_SEARCH.md](STATIC_SEARCH.md)) publishes what it holds, so it counts as an outside service: a collection that is marked local only, or holds one source that is, cannot be exported that way at all.
+The export for a static website ([STATIC_SEARCH.md](STATIC_SEARCH.md)) publishes what it holds, so it counts as an outside service: a collection that holds anything marked `deny_collection` (or a retired/unknown marking) cannot be exported that way at all. Markings set to `collection_notice` still withhold all controlled passages, vectors, filenames, hashes, and counts, and block export until an explicit **collection-level disclosure notice** (broad capability summary, control caveat, and access pathway) passes the local spill scanner and is signed off (with an internal Air-Gap Release Review Dossier available for inspection). Markings set to `omit_silent` silently exclude marked sources while allowing cleared public sources to export.

@@ -131,12 +131,15 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
         # the file's page can point at.
         chunk_columns = {r[1] for r in conn.execute("PRAGMA table_info(chunks)")}
         lines_sql = ", c.line_start, c.line_end" if {"line_start", "line_end"} <= chunk_columns else ""
-        marks = ",".join("?" * len(documents))
-        cursor = conn.execute(
-            f"SELECT c.id, c.chunk_id, c.document_id, c.page_number, c.text{lines_sql} FROM chunks c "
-            f"JOIN documents d ON d.document_id = c.document_id WHERE c.document_id IN ({marks}) "
-            f"ORDER BY d.filename, c.document_id, c.page_number, c.chunk_index, c.chunk_id",
-            [d["document_id"] for d in documents])
+        if documents:
+            marks = ",".join("?" * len(documents))
+            cursor = conn.execute(
+                f"SELECT c.id, c.chunk_id, c.document_id, c.page_number, c.text{lines_sql} FROM chunks c "
+                f"JOIN documents d ON d.document_id = c.document_id WHERE c.document_id IN ({marks}) "
+                f"ORDER BY d.filename, c.document_id, c.page_number, c.chunk_index, c.chunk_id",
+                [d["document_id"] for d in documents])
+        else:
+            cursor = None
 
         total = survey["passages"]
         file_count = max(1, -(-total // passages_per_file))
@@ -149,6 +152,7 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
         passage_files: List[Dict[str, Any]] = []
         written: List[Path] = []
         kept: Optional[List[Dict[str, Any]]] = [] if chosen else None
+        scanned_passages: List[Dict[str, Any]] = []
         try:
             for number in range(1, file_count + 1):
                 name = _passage_file_name(number, file_count)
@@ -162,7 +166,8 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
                         f.write(data)
 
                     put(b"[\n")
-                    for row in cursor.fetchmany(passages_per_file):
+                    batch = cursor.fetchmany(passages_per_file) if cursor is not None else []
+                    for row in batch:
                         if semantic:
                             if row["id"] not in rows_by_id:
                                 missing += 1
@@ -177,6 +182,7 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
                             with_lines = True
                         if kept is not None:
                             kept.append(entry)
+                        scanned_passages.append(entry)
                         line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
                         put((",\n" if count else "") .encode() + line.encode("utf-8"))
                         count += 1
@@ -186,6 +192,25 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
                 raise StaticExportError(
                     f"{missing} passage{' has' if missing == 1 else 's have'} no vector yet. Open the collection "
                     "in Clio so it can finish embedding, then export.", "vectors")
+
+            # Export-time spill check (fail closed before writing manifest/site).
+            from services.static_export import disclosure as disclosure_mod
+            from services.static_export.spill_check import scan_export_content
+
+            withheld_names = [d.get("filename") or "" for d in (survey.get("controlled_documents") or [])]
+            approved_notice = survey["disclosure"] if survey.get("disclosure_ready") else None
+            spill_findings = scan_export_content(
+                scanned_passages,
+                [{"document_id": d["document_id"], "filename": d["filename"],
+                  "title": titles.get(d["document_id"]) or ""} for d in documents],
+                disclosure=approved_notice,
+                withheld_filenames=withheld_names,
+            )
+            if spill_findings:
+                raise StaticExportError(
+                    f"Export blocked by spill scanner: {spill_findings[0]['message']}",
+                    "spill_check",
+                )
 
             if semantic:
                 ordered = (matrix[np.asarray(order, dtype=np.int64)] if order
@@ -220,6 +245,9 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
                                               titles.get(d["document_id"]))
                               for d in documents],
             }
+            if approved_notice:
+                manifest["disclosure"] = disclosure_mod.public_entry(
+                    approved_notice, fallback_markings=survey.get("controlled_markings") or ())
             if chosen:
                 ctx = additions.ExportContext(
                     collection_id=collection_id, survey=survey, data_dir=data_dir, site=site, manifest=manifest,
@@ -246,6 +274,9 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
             "vectors_sha256": vectors["sha256"] if vectors else None,
             "linked_documents": sum(1 for link in links.values() if link),
             "held_excluded": survey["held"], "not_public_excluded": survey["not_public"],
+            "controlled_excluded": survey.get("controlled_excluded", 0),
+            "has_disclosure": bool(approved_notice),
+            "notice_only": bool(survey.get("notice_only")),
             "confirmed_public": True, "site": site, "include": chosen,
         }
     finally:

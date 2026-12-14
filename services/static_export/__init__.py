@@ -80,3 +80,4 @@ from services.static_export.sources import _document_entry, _library_titles  # n
 from services.static_export.writer import _manifest_text, _passage_file_name, write_export  # noqa: F401
 from services.static_export.packaging import clear_previous, export_zip  # noqa: F401
 from services.static_export.additions import ADDITIONS, parse_include  # noqa: F401
+from services.static_export import disclosure, spill_check  # noqa: F401

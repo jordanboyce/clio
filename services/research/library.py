@@ -306,9 +306,10 @@ def source_form(doc: dict, paper: Optional[dict], references: int = 0) -> str:
     """``paper``, ``book`` or ``document``.
 
     The Library treats a paper as something to cite: it asks for authors and
-    a year, and offers names built from them. A job description or a wiki
-    page is a document: its record is its title and front matter, and
-    nothing is reported missing because it has no year."""
+    a year, and offers names built from them. An internal report, memo, slide
+    deck, policy PDF, or wiki page without scholarly signals is a document:
+    its record is its title, classification, summary/front matter, and links,
+    and nothing is reported missing because it has no academic authors or year."""
     paper = paper or {}
     kind = paper.get("kind")
     kind_source = (paper.get("provenance") or {}).get("kind")
@@ -317,10 +318,18 @@ def source_form(doc: dict, paper: Optional[dict], references: int = 0) -> str:
     if kind == "book":
         return "book"
     fmt = (doc.get("source_format") or Path(doc.get("filename") or "").suffix.lstrip(".")).lower()
-    published = paper.get("doi") or paper.get("arxiv_id") or paper.get("isbn") or paper.get("venue")
+    published = bool(paper.get("doi") or paper.get("arxiv_id") or paper.get("isbn") or paper.get("venue"))
     if fmt in DOCUMENT_FORMATS and not published and not references:
         return "document"
-    return "paper"
+    if published or references > 0 or fmt in ("tex", "epub"):
+        return "paper"
+    # Analyzed PDFs/office files without published identifiers or references are
+    # only treated as scholarly papers when they carry both an abstract and authors.
+    if paper.get("analyzed_at"):
+        has_scholarly_front = bool(paper.get("abstract") and paper.get("authors"))
+        return "paper" if has_scholarly_front else "document"
+    # Unanalyzed files default to document until analysis detects scholarly signals.
+    return "document"
 
 
 # ── confidence (roadmap R3) ─────────────────────────────────────────────

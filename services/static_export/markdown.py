@@ -89,10 +89,30 @@ def _source(doc: Dict[str, Any], passages: List[Dict[str, Any]], limit: int) -> 
     return "".join(out).rstrip("\n") + "\n"
 
 
+def _disclosure_section(disclosure: Any) -> str:
+    if not isinstance(disclosure, dict) or not disclosure.get("title"):
+        return ""
+    lines = [f"## {escape(disclosure['title'])}", ""]
+    if disclosure.get("control_notice"):
+        lines += [f"> {escape(disclosure['control_notice'])}", ""]
+    if disclosure.get("summary"):
+        lines += [escape(disclosure["summary"]), ""]
+    if disclosure.get("topics"):
+        lines += ["Topics: " + ", ".join(escape(str(t)) for t in disclosure["topics"]), ""]
+    if disclosure.get("access_instructions"):
+        lines += [f"Access: {escape(disclosure['access_instructions'])}", ""]
+    if disclosure.get("release_reference"):
+        lines += [f"Release reference: {escape(disclosure['release_reference'])}", ""]
+    return "\n".join(lines) + "\n"
+
+
 def _contents(ctx: ExportContext, files: Dict[str, str]) -> str:
     collection = ctx.manifest.get("collection") or {}
     out = [_front({"title": collection.get("name") or "Sources",
                    "description": collection.get("description") or None})]
+    notice = _disclosure_section(ctx.manifest.get("disclosure"))
+    if notice:
+        out.append(notice)
     for doc in ctx.documents:
         out.append(f"- [{escape(doc.get('title') or doc.get('name'))}]({files[doc['id']].split('/', 1)[1]})\n")
     return "".join(out)
@@ -100,7 +120,8 @@ def _contents(ctx: ExportContext, files: Dict[str, str]) -> str:
 
 def _offer(o) -> Dict[str, Any]:
     s = o.survey
-    return {"available": bool(s["passages"]), "reason": None if s["passages"] else "No passages.",
+    available = bool(s["passages"] or s.get("disclosure_ready"))
+    return {"available": available, "reason": None if available else "No passages.",
             "bytes": int(s["text_bytes"] * 1.05) + len(s["documents"]) * 200}
 
 

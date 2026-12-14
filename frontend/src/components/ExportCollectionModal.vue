@@ -245,6 +245,7 @@
             <div class="text-xs text-base-content/60 mt-1.5">
               {{ site.documents }} source{{ site.documents === 1 ? '' : 's' }} ·
               {{ site.passages.toLocaleString() }} passages
+              <span v-if="site.controlled_excluded"> · {{ site.controlled_excluded }} controlled source{{ site.controlled_excluded === 1 ? '' : 's' }} withheld</span>
               <span v-if="site.held_excluded"> · {{ site.held_excluded }} held source{{ site.held_excluded === 1 ? '' : 's' }} left out</span>
               <span v-if="site.not_public_excluded"> · {{ site.not_public_excluded }} not labelled Public left out</span>
             </div>
@@ -254,8 +255,135 @@
             <span>{{ blocker.message }}</span>
           </div>
 
+          <!-- Collection-level disclosure notice (for controlled research hints) -->
+          <details
+            v-if="site.ready || site.controlled_notice_required || site.disclosure?.present"
+            class="rounded-box border border-base-300 text-sm"
+            :open="disclosureOpen"
+            data-testid="collection-disclosure"
+            @toggle="onDisclosureToggle"
+          >
+            <summary class="cursor-pointer px-3 py-2 flex items-center justify-between gap-2">
+              <span>
+                <span class="font-medium">Collection disclosure notice</span>
+                <span class="text-base-content/60"> · {{ disclosureSummary }}</span>
+              </span>
+              <span v-if="site.disclosure?.approved" class="badge badge-success badge-xs">Approved</span>
+              <span v-else-if="site.controlled_notice_required" class="badge badge-warning badge-xs">Required</span>
+            </summary>
+            <div v-if="disclosureOpen" class="px-3 pb-3 space-y-2.5">
+              <p class="text-xs text-base-content/65 leading-relaxed">
+                Share a cleared, high-level hint about controlled research (NDA, Export Controlled, OUO, CUI)
+                without publishing any controlled source text, vectors, filenames, or counts.
+              </p>
+              <div v-if="disclosureLoading" class="py-2 text-center"><span class="loading loading-spinner loading-xs"></span></div>
+              <template v-else>
+                <label class="block">
+                  <span class="text-xs font-medium">Cleared capability / research title</span>
+                  <input v-model="disclosureForm.title" type="text" class="input input-xs w-full mt-1" placeholder="e.g. High-Temperature Composite Materials Research (Summary)" />
+                </label>
+                <label class="block">
+                  <span class="text-xs font-medium">High-level summary (no controlled specifics or partner names)</span>
+                  <textarea v-model="disclosureForm.summary" rows="3" class="textarea textarea-bordered textarea-xs w-full mt-1" placeholder="Describe the broad area of research so stakeholders know it exists and can request access." />
+                </label>
+                <label class="block">
+                  <span class="text-xs font-medium">Broad topics (comma-separated, optional)</span>
+                  <input v-model="disclosureForm.topicsText" type="text" class="input input-xs w-full mt-1" placeholder="Materials, Thermal analysis, Qualification" />
+                </label>
+                <label class="block">
+                  <span class="text-xs font-medium">Control notice (optional — defaults from active markings)</span>
+                  <input v-model="disclosureForm.control_notice" type="text" class="input input-xs w-full mt-1" :placeholder="disclosureData?.default_control_notice || 'Controlled research — source details withheld.'" />
+                </label>
+                <label class="block">
+                  <span class="text-xs font-medium">How to request access / POC (optional)</span>
+                  <input v-model="disclosureForm.access_instructions" type="text" class="input input-xs w-full mt-1" placeholder="Contact Research Office under NDA or need-to-know" />
+                </label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label class="block">
+                    <span class="text-xs font-medium">Review / release tracking ID (optional)</span>
+                    <input v-model="disclosureForm.release_reference" type="text" class="input input-xs w-full mt-1 font-mono" placeholder="e.g. PAO-2026-0142" />
+                  </label>
+                  <div class="flex flex-col justify-end gap-1 text-xs">
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input v-model="disclosureForm.show_release_reference" type="checkbox" class="checkbox checkbox-xs" />
+                      Show tracking ID publicly
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input v-model="disclosureForm.searchable" type="checkbox" class="checkbox checkbox-xs" />
+                      Match cleared summary in search box
+                    </label>
+                  </div>
+                </div>
+
+                <div v-if="disclosureFindings.length" class="alert alert-error py-2 text-xs" role="alert" data-testid="disclosure-spill-findings">
+                  <ul class="list-disc pl-4 space-y-0.5">
+                    <li v-for="(f, i) in disclosureFindings" :key="i">{{ f.message }}</li>
+                  </ul>
+                </div>
+
+                <p v-if="disclosureError" class="text-xs text-error" role="alert">{{ disclosureError }}</p>
+                <p v-if="disclosureStatus" class="text-xs text-success" role="status">{{ disclosureStatus }}</p>
+
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <button type="button" class="btn btn-xs" :disabled="disclosureBusy || !disclosureForm.title.trim() || !disclosureForm.summary.trim()" data-testid="disclosure-save" @click="saveDisclosure">
+                    Save draft
+                  </button>
+                  <button
+                    v-if="disclosureData?.notice && !disclosureData?.approved"
+                    type="button"
+                    class="btn btn-xs btn-primary"
+                    :disabled="disclosureBusy || disclosureFindings.length > 0"
+                    data-testid="disclosure-approve"
+                    @click="setDisclosureApproval(true)"
+                  >
+                    {{ disclosureData.two_person_enforced ? 'Approve (two-person review)' : 'Sign off (self-review)' }}
+                  </button>
+                  <button
+                    v-if="disclosureData?.approved"
+                    type="button"
+                    class="btn btn-xs btn-ghost"
+                    :disabled="disclosureBusy"
+                    data-testid="disclosure-revoke"
+                    @click="setDisclosureApproval(false)"
+                  >
+                    Revoke sign-off
+                  </button>
+                  <button
+                    v-if="disclosureData?.notice"
+                    type="button"
+                    class="btn btn-xs btn-ghost text-error"
+                    :disabled="disclosureBusy"
+                    @click="removeDisclosure"
+                  >
+                    Remove
+                  </button>
+                  <a
+                    v-if="target"
+                    class="btn btn-xs btn-ghost ml-auto"
+                    :href="`/api/collections/${encodeURIComponent(target.id)}/export/static/dossier`"
+                    download
+                    data-testid="disclosure-dossier"
+                  >
+                    Review dossier (.md)
+                  </a>
+                </div>
+                <p class="text-[11px] text-base-content/55">
+                  <template v-if="disclosureData?.two_person_enforced">
+                    Two-person review is active: a different signed-in reviewer must approve the saved draft.
+                  </template>
+                  <template v-else>
+                    Self-review mode (local host): review the spill check and sign off to release. Download the review dossier for air-gap inspection records.
+                  </template>
+                </p>
+              </template>
+            </div>
+          </details>
+
           <template v-if="site.ready">
-            <p v-if="site.search === 'keywords'" class="text-xs text-base-content/70 rounded-box bg-base-200 p-2.5" data-testid="keyword-search">
+            <p v-if="site.notice_only" class="text-xs text-base-content/70 rounded-box bg-base-200 p-2.5" data-testid="notice-only-export">
+              Notice-only export: no source passages or vectors are included — only the approved collection-level disclosure summary.
+            </p>
+            <p v-else-if="site.search === 'keywords'" class="text-xs text-base-content/70 rounded-box bg-base-200 p-2.5" data-testid="keyword-search">
               {{ site.keywords_reason }}
               About {{ formatBytes(site.passages_bytes) }} of text<span v-if="site.passage_files > 1"> in {{ site.passage_files }} files</span>.
             </p>
@@ -1111,6 +1239,147 @@ async function saveAddresses() {
   }
 }
 
+// "Collection disclosure notice": read when opened or when controlled sources require one.
+const disclosureOpen = ref(false)
+const disclosureData = ref(null)
+const disclosureLoading = ref(false)
+const disclosureBusy = ref(false)
+const disclosureError = ref('')
+const disclosureStatus = ref('')
+const disclosureForm = ref({
+  title: '',
+  summary: '',
+  topicsText: '',
+  control_notice: '',
+  access_instructions: '',
+  release_reference: '',
+  show_release_reference: false,
+  searchable: true,
+})
+const disclosureUrl = () => `/api/collections/${encodeURIComponent(target.value.id)}/export/static/disclosure`
+const disclosureFindings = computed(() => disclosureData.value?.spill_findings || site.value?.disclosure?.spill_findings || [])
+const disclosureSummary = computed(() => {
+  const d = disclosureData.value || site.value?.disclosure
+  if (!d) return 'none written'
+  if (d.approved) return d.notice?.title || d.title || 'approved'
+  if (d.notice || d.present) return 'draft waiting for sign-off'
+  return site.value?.controlled_notice_required ? 'needed for controlled sources' : 'optional'
+})
+
+function applyDisclosure(data) {
+  disclosureData.value = data
+  const n = data?.notice
+  if (n) {
+    disclosureForm.value = {
+      title: n.title || '',
+      summary: n.summary || '',
+      topicsText: (n.topics || []).join(', '),
+      control_notice: n.control_notice || '',
+      access_instructions: n.access_instructions || '',
+      release_reference: n.release_reference || '',
+      show_release_reference: Boolean(n.show_release_reference),
+      searchable: n.searchable !== false,
+    }
+  } else {
+    disclosureForm.value = {
+      title: '',
+      summary: '',
+      topicsText: '',
+      control_notice: '',
+      access_instructions: '',
+      release_reference: '',
+      show_release_reference: false,
+      searchable: true,
+    }
+  }
+}
+
+function onDisclosureToggle(event) {
+  disclosureOpen.value = Boolean(event?.target?.open)
+  if (disclosureOpen.value) loadDisclosure()
+}
+
+async function loadDisclosure() {
+  if (disclosureData.value || disclosureLoading.value || !target.value) return
+  const asked = opening
+  disclosureLoading.value = true
+  disclosureError.value = ''
+  try {
+    const { data } = await http.get(disclosureUrl())
+    if (asked === opening) applyDisclosure(data)
+  } catch (err) {
+    if (asked === opening) disclosureError.value = err?.message || 'Could not read the disclosure notice.'
+  } finally {
+    if (asked === opening) disclosureLoading.value = false
+  }
+}
+
+async function saveDisclosure() {
+  const asked = opening
+  disclosureBusy.value = true
+  disclosureError.value = ''
+  disclosureStatus.value = ''
+  const topics = disclosureForm.value.topicsText.split(',').map((t) => t.trim()).filter(Boolean)
+  try {
+    const { data } = await http.put(disclosureUrl(), {
+      title: disclosureForm.value.title.trim(),
+      summary: disclosureForm.value.summary.trim(),
+      topics,
+      control_notice: disclosureForm.value.control_notice.trim(),
+      access_instructions: disclosureForm.value.access_instructions.trim(),
+      release_reference: disclosureForm.value.release_reference.trim(),
+      show_release_reference: disclosureForm.value.show_release_reference,
+      searchable: disclosureForm.value.searchable,
+    })
+    if (asked !== opening) return
+    applyDisclosure(data)
+    await refreshSite()
+    if (asked === opening) disclosureStatus.value = data.approved ? 'Saved (sign-off still current).' : 'Draft saved. Sign off below when ready.'
+  } catch (err) {
+    if (asked === opening) disclosureError.value = err?.message || 'Could not save the disclosure notice.'
+  } finally {
+    if (asked === opening) disclosureBusy.value = false
+  }
+}
+
+async function setDisclosureApproval(approved) {
+  const asked = opening
+  disclosureBusy.value = true
+  disclosureError.value = ''
+  disclosureStatus.value = ''
+  try {
+    const { data } = await http.post(`${disclosureUrl()}/approval`, { approved })
+    if (asked !== opening) return
+    applyDisclosure(data)
+    await refreshSite()
+    if (asked === opening) disclosureStatus.value = approved ? 'Disclosure notice signed off.' : 'Sign-off revoked.'
+  } catch (err) {
+    if (asked === opening) disclosureError.value = err?.message || 'Could not update sign-off.'
+  } finally {
+    if (asked === opening) disclosureBusy.value = false
+  }
+}
+
+async function removeDisclosure() {
+  const asked = opening
+  disclosureBusy.value = true
+  disclosureError.value = ''
+  disclosureStatus.value = ''
+  try {
+    await http.delete(disclosureUrl())
+    if (asked !== opening) return
+    disclosureOpen.value = false
+  disclosureData.value = null
+    applyDisclosure(null)
+    await refreshSite()
+    if (asked === opening) disclosureStatus.value = 'Disclosure notice removed.'
+  } catch (err) {
+    if (asked === opening) disclosureError.value = err?.message || 'Could not remove the disclosure notice.'
+  } finally {
+    if (asked === opening) disclosureBusy.value = false
+  }
+}
+
 // "Answers written in advance": read when opened; approve and remove one at a time.
 const answerList = ref(null)
 const answersLoading = ref(false)
@@ -1279,7 +1548,13 @@ async function setMode(next) {
   siteLoading.value = true
   try {
     const { data } = await http.get(`/api/collections/${encodeURIComponent(target.value.id)}/export/static/preview`)
-    if (asked === opening) site.value = data
+    if (asked === opening) {
+      site.value = data
+      if (data?.controlled_notice_required && !data?.disclosure?.approved) {
+        disclosureOpen.value = true
+        loadDisclosure()
+      }
+    }
   } catch (err) {
     if (asked === opening) siteError.value = err?.message || 'Could not read this collection.'
   } finally {
@@ -1356,6 +1631,13 @@ async function open(collection, options = {}) {
   answerList.value = null
   answersLoading.value = false
   answerError.value = ''
+  disclosureOpen.value = false
+  disclosureData.value = null
+  disclosureLoading.value = false
+  disclosureBusy.value = false
+  disclosureError.value = ''
+  disclosureStatus.value = ''
+  applyDisclosure(null)
   addresses.value = null
   addressesLoading.value = false
   addressesSaving.value = false

@@ -315,6 +315,15 @@ def _static_answers(collection_id: str, db_path: Optional[Path] = None) -> Optio
         return None
 
 
+def _static_disclosure(collection_id: str) -> Optional[Dict[str, Any]]:
+    try:
+        from services.static_export import disclosure
+
+        return disclosure.carried(collection_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def describe_model(info: Dict[str, Any], documents: Iterable[Dict[str, Any]] = ()) -> Dict[str, Any]:
     """Say, in words a person can check, which embedding model made the vectors.
 
@@ -505,6 +514,8 @@ def export_collection(collection_id: str, include_sources: bool = False,
                 # Answers to publish with it; imported ones wait for approval there.
                 # One written from a source this bundle leaves out stays behind.
                 "static_answers": _static_answers(collection_id, db_copy),
+                # Collection-level disclosure notice draft (always imported unapproved).
+                "static_disclosure": _static_disclosure(collection_id),
             },
             "embedding": {**info, **{k: v for k, v in describe_model(info, documents).items()
                                      if k in ("provider", "label", "recorded")}},
@@ -1322,6 +1333,10 @@ def import_collection(zip_path: Path, owner_id: str, name: Optional[str] = None,
                 still_carried = _citations_present(meta.get("static_answers"), db_tmp)
                 if still_carried:
                     static_answers.restore(cid, still_carried)
+            if meta.get("static_disclosure"):
+                from services.static_export import disclosure as static_disclosure
+
+                static_disclosure.restore(cid, meta.get("static_disclosure"))
 
             indexes_dir = collection_service.get_indexes_path(cid)
             documents_dir = collection_service.get_documents_path(cid)

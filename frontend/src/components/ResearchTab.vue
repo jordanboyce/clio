@@ -3,22 +3,35 @@
     <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div class="min-w-0">
         <h1 class="clio-display text-[26px] leading-[1.15] font-medium" tabindex="-1" data-main-focus>Library</h1>
-        <p class="hidden sm:block mt-1 text-[13px] leading-snug text-base-content/65">
-          What each source is, and how your sources connect<span v-if="hasPapers">: what they cite, what to read next</span>. Details come from each source's own text<span v-if="capabilities.registry_lookups && hasPapers"> or its catalogue record</span>.
+        <p class="hidden sm:block mt-1 text-[13px] leading-snug text-base-content/60">
+          Catalog of sources, classifications, and how they connect<span v-if="paperToolsVisible"> — plus paper screening, reviews, and citations</span>.
         </p>
       </div>
-      <div class="segmented max-w-full overflow-x-auto" role="tablist" aria-label="Library view">
+      <div class="flex flex-wrap items-center gap-2 max-w-full">
+        <div class="segmented max-w-full overflow-x-auto" role="tablist" aria-label="Library view">
+          <button
+            v-for="v in views"
+            :key="v.id"
+            class="segment"
+            role="tab"
+            :aria-selected="view === v.id"
+            :class="view === v.id ? 'is-on text-base-content' : 'text-base-content/60 hover:text-base-content'"
+            @click="view = v.id"
+          >
+            <component :is="v.icon" :size="14" aria-hidden="true" /><span class="sm:hidden">{{ v.short }}</span><span class="hidden sm:inline">{{ v.label }}</span>
+            <span v-if="v.id === 'reviews' && stats.unread_reviews" class="badge badge-primary badge-sm tabular-nums" :aria-label="`${stats.unread_reviews} unread`">{{ stats.unread_reviews }}</span>
+          </button>
+        </div>
         <button
-          v-for="v in views"
-          :key="v.id"
-          class="segment"
-          role="tab"
-          :aria-selected="view === v.id"
-          :class="view === v.id ? 'is-on text-base-content' : 'text-base-content/60 hover:text-base-content'"
-          @click="view = v.id"
+          v-if="!hasPapers"
+          type="button"
+          class="btn btn-xs"
+          :class="paperToolsOpen ? 'btn-active' : 'btn-ghost text-base-content/65'"
+          :aria-pressed="paperToolsOpen"
+          data-testid="toggle-paper-tools"
+          @click="paperToolsOpen = !paperToolsOpen"
         >
-          <component :is="v.icon" :size="14" aria-hidden="true" /><span class="sm:hidden">{{ v.short }}</span><span class="hidden sm:inline">{{ v.label }}</span>
-          <span v-if="v.id === 'reviews' && stats.unread_reviews" class="badge badge-primary badge-sm tabular-nums" :aria-label="`${stats.unread_reviews} unread`">{{ stats.unread_reviews }}</span>
+          {{ paperToolsOpen ? 'Hide paper tools' : 'Paper tools' }}
         </button>
       </div>
     </div>
@@ -128,73 +141,68 @@
           </div>
 
           <template v-else>
-            <!-- Notes and pages (no papers): what they hold and how they link,
-                 instead of a paper's order of work. -->
-            <div v-if="!hasPapers" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="library-summary">
+            <!-- Single compact summary strip: counts, unread analysis action, and quick links. -->
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm" data-testid="library-summary">
               <span><strong class="tabular-nums">{{ papers.length }}</strong> source{{ papers.length === 1 ? '' : 's' }}</span>
-              <span><strong class="tabular-nums">{{ stats.links || 0 }}</strong> link{{ stats.links === 1 ? '' : 's' }}</span>
-              <button v-if="stats.links" class="link link-hover text-sm" @click="view = 'map'">See the map</button>
+              <span v-if="stats.links"><strong class="tabular-nums">{{ stats.links }}</strong> link{{ stats.links === 1 ? '' : 's' }}</span>
+              <button v-if="stats.links" class="link link-hover text-sm" @click="view = 'map'">Open map</button>
               <button
                 v-if="stats.missing_files"
                 class="badge badge-warning badge-outline badge-sm"
                 data-testid="library-missing-files"
-                :title="'Links that name files not in this collection'"
+                title="Links that name files not in this collection"
                 @click="missingOnly = !missingOnly"
               >{{ stats.missing_files }} link{{ stats.missing_files === 1 ? '' : 's' }} to missing files</button>
-              <span v-if="unanalyzed.length" class="flex items-center gap-2">
-                <span class="text-base-content/60">{{ unanalyzed.length }} not read yet</span>
-                <button v-if="canWrite" class="btn btn-xs btn-primary" :disabled="analyzing" data-testid="research-analyze-banner" @click="analyzeNew()">
-                  <span v-if="analyzing" class="loading loading-spinner loading-xs" />Read them
+              <span v-if="unanalyzed.length" class="flex items-center gap-2" data-testid="research-analyze-banner">
+                <span class="text-xs text-base-content/60">{{ unanalyzed.length }} not read yet</span>
+                <button v-if="canWrite" class="btn btn-xs btn-primary" :disabled="analyzing" @click="analyzeNew()">
+                  <span v-if="analyzing" class="loading loading-spinner loading-xs" />Analyze {{ unanalyzed.length }}
                 </button>
               </span>
+              <span class="flex-1" />
+              <button
+                v-if="paperToolsVisible"
+                type="button"
+                class="btn btn-xs"
+                :class="screenOpen || question.trim() ? 'btn-active' : 'btn-ghost'"
+                data-testid="toggle-screen-panel"
+                @click="screenOpen = !screenOpen"
+              >
+                Screen by question
+              </button>
             </div>
 
-            <!-- The order of work (R10): each step's state, what it needs and costs -->
-            <ol v-if="hasPapers" class="library-steps" aria-label="Steps" data-testid="library-steps">
-              <li v-for="(step, i) in steps" :key="step.id" class="library-step" :data-state="step.state" :data-testid="`step-${step.id}`">
-                <span class="step-mark" aria-hidden="true">
-                  <Check v-if="step.state === 'done'" :size="12" :stroke-width="3" /><template v-else>{{ i + 1 }}</template>
-                </span>
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium leading-snug">
-                    <button v-if="step.id === 'review' || step.id === 'cite'" class="link link-hover" @click="view = step.id === 'review' ? 'reviews' : 'write'">{{ step.label }}</button>
-                    <template v-else>{{ step.label }}</template>
-                    <span v-if="step.done !== null" class="ml-1 font-normal text-base-content/65 tabular-nums">{{ step.done }} of {{ step.total }}</span>
-                  </span>
-                  <span class="block text-xs text-base-content/60 leading-snug">{{ step.hint }}</span>
-                  <span v-if="step.id === 'analyze' && step.action" class="mt-1 inline-block" data-testid="research-analyze-banner">
-                    <button class="btn btn-xs btn-primary text-xs" :disabled="analyzing" @click="analyzeNew()">
-                      <span v-if="analyzing" class="loading loading-spinner loading-xs" />{{ step.action }}
-                    </button>
-                  </span>
-                </span>
-              </li>
-            </ol>
-
-            <!-- Screen by question -->
-            <form v-if="hasPapers" class="flex flex-wrap gap-2" @submit.prevent="screen">
-              <input
-                v-model="question"
-                class="input input-bordered input-sm flex-1 min-w-[16rem]"
-                placeholder="What are you looking for? e.g. effect of root depth on drought survival"
-                aria-label="Question to screen sources against"
-                list="research-questions"
-              />
-              <datalist id="research-questions">
-                <option v-for="q in pastQuestions" :key="q" :value="q" />
-              </datalist>
-              <button class="btn btn-sm" :disabled="!canScreen || screening" :title="screenHint">
-                <span v-if="screening" class="loading loading-spinner loading-xs" />
-                {{ screenLabel }}
-              </button>
-            </form>
-            <p v-if="hasPapers && screenHint && question.trim()" class="text-xs text-base-content/65 -mt-1 flex flex-wrap items-center gap-2">
-              {{ screenHint }}
-              <button v-if="!providerId" class="btn btn-xs btn-outline" data-testid="connect-model" @click="ui.connectModel()">Connect a model</button>
-            </p>
+            <!-- Collapsible screening bar: tucked out of the way until asked for. -->
+            <div v-if="paperToolsVisible && (screenOpen || question.trim() || hasVerdicts)" class="rounded-box border border-base-300/80 bg-base-100/70 p-3 space-y-2" data-testid="screen-panel">
+              <form class="flex flex-wrap gap-2" @submit.prevent="screen">
+                <input
+                  v-model="question"
+                  class="input input-bordered input-sm flex-1 min-w-[16rem]"
+                  placeholder="What are you looking for? e.g. effect of root depth on drought survival"
+                  aria-label="Question to screen sources against"
+                  list="research-questions"
+                />
+                <datalist id="research-questions">
+                  <option v-for="q in pastQuestions" :key="q" :value="q" />
+                </datalist>
+                <button class="btn btn-sm" :disabled="!canScreen || screening" :title="screenHint">
+                  <span v-if="screening" class="loading loading-spinner loading-xs" />
+                  {{ screenLabel }}
+                </button>
+              </form>
+              <p v-if="screenHint && question.trim()" class="text-xs text-base-content/65 flex flex-wrap items-center gap-2">
+                {{ screenHint }}
+                <button v-if="!providerId" class="btn btn-xs btn-outline" data-testid="connect-model" @click="ui.connectModel()">Connect a model</button>
+              </p>
+            </div>
 
             <div class="flex flex-wrap items-center gap-2 text-xs">
-              <input v-model="filter" class="input input-bordered input-xs w-52" :placeholder="hasPapers ? 'Filter by title, author, report #, year' : 'Filter by title, report # or detail'" aria-label="Filter sources" />
+              <input v-model="filter" class="input input-bordered input-xs w-52" :placeholder="paperToolsVisible ? 'Filter by title, author, report #, year' : 'Filter by title, report # or detail'" aria-label="Filter sources" />
+              <select v-if="classificationOptions.length" v-model="classificationFilter" class="select select-bordered select-xs max-w-[12rem]" aria-label="Filter by classification" data-testid="classification-filter">
+                <option value="">All classifications</option>
+                <option value="__unclassified">Unmarked</option>
+                <option v-for="opt in classificationOptions" :key="opt.id" :value="opt.id">{{ opt.label }} ({{ opt.count }})</option>
+              </select>
               <select v-if="kindOptions.length > 1" v-model="kindFilter" class="select select-bordered select-xs" aria-label="Filter by source type" data-testid="kind-filter">
                 <option value="">All types</option>
                 <option v-for="opt in kindOptions" :key="opt.id" :value="opt.id">{{ opt.label }} ({{ opt.count }})</option>
@@ -206,10 +214,10 @@
                 </optgroup>
               </select>
               <select v-model="sort" class="select select-bordered select-xs" aria-label="Sort sources">
-                <option v-if="hasPapers" value="verdict" :disabled="!hasVerdicts">Most relevant first</option>
+                <option v-if="paperToolsVisible" value="verdict" :disabled="!hasVerdicts">Most relevant first</option>
                 <option value="recent">Recently added</option>
-                <option v-if="hasPapers" value="year">Newest publication</option>
-                <option value="cited">{{ hasPapers ? 'Most cited or linked to' : 'Most linked to' }}</option>
+                <option v-if="paperToolsVisible" value="year">Newest publication</option>
+                <option value="cited">{{ paperToolsVisible ? 'Most cited or linked to' : 'Most linked to' }}</option>
                 <option value="title">Title</option>
               </select>
               <label v-if="selectionCount" class="flex items-center gap-1 cursor-pointer">
@@ -243,7 +251,7 @@
                   v-if="!unanalyzed.length && scoped.length"
                   class="btn btn-xs btn-ghost"
                   :disabled="analyzing"
-                  title="Read titles, authors, report numbers, abstracts and references again (after an update, or a wrong result)"
+                  title="Read titles, authors, report numbers, details and links again (after an update, or a wrong result)"
                   @click="analyzeAgain"
                 ><span v-if="analyzing" class="loading loading-spinner loading-xs" />Read {{ selectionCount ? 'selected' : 'all' }} again</button>
                 <button
@@ -252,7 +260,7 @@
                   :disabled="!renameCandidates.length"
                   data-testid="rename-sources-button"
                   @click="openRenamePreview"
-                >{{ hasPapers ? 'Rename to descriptive names' : 'Rename from titles' }} ({{ renameCandidates.length }})</button>
+                >{{ paperToolsVisible ? 'Rename to descriptive names' : 'Rename from titles' }} ({{ renameCandidates.length }})</button>
                 <span v-else class="text-base-content/55" data-testid="rename-needs-analysis">Rename to descriptive names: analyze first</span>
               </template>
             </div>
@@ -274,6 +282,7 @@
                 <button class="min-w-0 flex-1 text-left" @click="openPaper(p.document_id)">
                   <span class="block text-sm font-medium leading-snug">
                     {{ displayTitle(p) }}
+                    <ClassificationBadge v-if="p.classification_effective" :marking="p.classification_effective" class="align-middle ml-1.5" />
                     <span v-if="p.kind === 'book'" class="badge badge-ghost badge-xs align-middle ml-1">book</span>
                     <span v-else-if="p.kind === 'report'" class="badge badge-ghost badge-xs align-middle ml-1">report</span>
                     <span v-if="p.report_number" class="badge badge-ghost badge-xs font-mono align-middle ml-1" data-testid="row-report-number">{{ p.report_number }}</span>
@@ -484,12 +493,12 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, Download, Library, ListChecks, MessageSquare, Network, NotebookPen, Quote } from 'lucide-vue-next'
+import { Download, Library, ListChecks, MessageSquare, Network, NotebookPen, Quote } from 'lucide-vue-next'
+import ClassificationBadge from './ClassificationBadge.vue'
 import ResearchPaperPanel from './ResearchPaperPanel.vue'
 import ResearchReviews from './ResearchReviews.vue'
 import ResearchWriting from './ResearchWriting.vue'
 import { lazyView } from '../utils/lazyView'
-import { librarySteps } from '../utils/libraryFlow.js'
 
 // The map brings the canvas force graph; load it only when the map is opened.
 // lazyView says what is loading, and offers Try again if the chunk fails (F19).
@@ -501,6 +510,7 @@ import { downloadText, missingLabel, useCitationStyle } from '../utils/citations
 import { useCollectionStore } from '../stores/collectionStore'
 import { useProviderStore } from '../stores/providerStore'
 import { useUiStore } from '../stores/uiStore'
+import { useUserStore } from '../stores/userStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
 import { useSelectionStore } from '../stores/selectionStore'
 
@@ -512,20 +522,24 @@ const DEFAULT_PRESETS = [
   { id: 'org_year', label: 'Org · Year · Title', pattern: '{organization} - {year} - {title}' },
 ]
 
-// The tab itself is the Library: what each source is and how the sources
-// connect. Reviews and Cite & check are for papers; a collection of notes or
-// pages does not show them unless one is opened (from the ribbon or palette).
+// The tab itself is the Library: a clean catalog of sources and how they
+// connect. Reviews and Cite & check stay tucked away unless real papers are
+// detected, the user toggles Paper tools, or one is opened directly.
 const ALL_VIEWS = [
-  { id: 'library', label: 'Sources', short: 'Sources', icon: Library },
+  { id: 'library', label: 'Catalog', short: 'Catalog', icon: Library },
   { id: 'map', label: 'Map', short: 'Map', icon: Network },
   { id: 'reviews', label: 'Reviews', short: 'Reviews', icon: NotebookPen, papers: true },
   { id: 'write', label: 'Cite & check', short: 'Cite', icon: Quote, papers: true },
 ]
-const views = computed(() => ALL_VIEWS.filter(v => !v.papers || hasPapers.value || view.value === v.id))
+const paperToolsOpen = ref(false)
+const screenOpen = ref(false)
+const paperToolsVisible = computed(() => hasPapers.value || paperToolsOpen.value)
+const views = computed(() => ALL_VIEWS.filter(v => !v.papers || paperToolsVisible.value || view.value === v.id))
 
 const collectionStore = useCollectionStore()
 const providerStore = useProviderStore()
 const ui = useUiStore()
+const userStore = useUserStore()
 const jobsStore = useBackgroundJobsStore()
 const selection = useSelectionStore()
 const citationStyle = useCitationStyle()
@@ -853,7 +867,19 @@ const kindOptions = computed(() => {
 
 // "Department: Platform (3)", for every detail two or more sources share.
 const propertyFilter = ref('')
+const classificationFilter = ref('')
 const missingOnly = ref(false)
+const classificationOptions = computed(() => {
+  const counts = new Map()
+  for (const p of papers.value) {
+    const id = p.classification_effective
+    if (id) counts.set(id, (counts.get(id) || 0) + 1)
+  }
+  const byId = Object.fromEntries((userStore.classifications || []).map(c => [c.id, c.label]))
+  return [...counts.entries()]
+    .map(([id, count]) => ({ id, label: byId[id] || id.replaceAll('_', ' '), count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+})
 const propertyOptions = computed(() => {
   const groups = new Map()
   for (const p of papers.value) {
@@ -880,7 +906,13 @@ function hasProperty(p, id) {
   const raw = (p.properties || {})[key]
   return (Array.isArray(raw) ? raw : [raw]).map(String).includes(value)
 }
-watch(() => collectionId.value, () => { propertyFilter.value = ''; missingOnly.value = false })
+watch(() => collectionId.value, () => {
+  propertyFilter.value = ''
+  classificationFilter.value = ''
+  missingOnly.value = false
+  paperToolsOpen.value = false
+  screenOpen.value = false
+})
 // R3: records with a title, authors or year that are not known to be right.
 const needsChecking = (p) => Object.keys(p.needs_checking || {}).length > 0
 const checkCount = computed(() => scoped.value.filter(needsChecking).length)
@@ -893,6 +925,8 @@ const shown = computed(() => {
   if (checkOnly.value) list = list.filter(needsChecking)
   if (unanalyzedOnly.value) list = list.filter(p => !p.analyzed)
   if (missingOnly.value) list = list.filter(p => p.missing_files)
+  if (classificationFilter.value === '__unclassified') list = list.filter(p => !p.classification_effective)
+  else if (classificationFilter.value) list = list.filter(p => p.classification_effective === classificationFilter.value)
   if (propertyFilter.value) list = list.filter(p => hasProperty(p, propertyFilter.value))
   if (f) {
     list = list.filter(p => [
@@ -929,10 +963,6 @@ const screenLabel = computed(() => {
   }
   return `Screen ${n} ${selectionCount.value ? 'selected ' : ''}${noun}`
 })
-const steps = computed(() => librarySteps({
-  papers: scoped.value, question: question.value, screened: Object.keys(currentVerdicts.value),
-  hasModel: Boolean(providerId.value), canWrite: canWrite.value,
-}))
 const canScreen = computed(() => canWrite.value && providerId.value && question.value.trim().length >= 3 && screenTargets.value.length)
 const screenHint = computed(() => {
   if (!providerId.value) return 'Screening needs a model. Without one, open a source to see where it discusses your question.'
@@ -1194,15 +1224,5 @@ async function renameSelected() {
 </script>
 
 <style scoped>
-/* The four steps read as one line of progress, not as cards: a numbered
-   mark, the step and its count, and what it needs. */
-/* A7: the column the list sits in decides, not the window: with the Sources
-   panel and a source open, a 1280px window leaves the list about 30rem. */
 .library-main { container-type: inline-size; }
-.library-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1rem; padding-block: 0.25rem; }
-@container (min-width: 46rem) { .library-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-.library-step { display: flex; align-items: flex-start; gap: 0.5rem; min-width: 0; }
-.step-mark { display: inline-grid; place-items: center; flex-shrink: 0; width: 1.25rem; height: 1.25rem; margin-top: 0.0625rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; border: 1.5px solid color-mix(in oklch, var(--color-base-content) 30%, transparent); color: color-mix(in oklch, var(--color-base-content) 70%, transparent); }
-.library-step[data-state='partial'] .step-mark { border-color: var(--color-primary); color: var(--color-primary); }
-.library-step[data-state='done'] .step-mark { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-primary-content); }
 </style>
