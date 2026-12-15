@@ -69,11 +69,11 @@
         <div class="mt-5">
           <h3 class="side-label text-base-content/50 mb-1.5">What's new</h3>
           <ul class="text-[13px] leading-relaxed text-base-content/80 space-y-1">
-            <li>Command palette and keyboard shortcuts (<span class="kbd-hint">{{ MOD }}</span> <span class="kbd-hint">K</span>).</li>
-            <li>Answers read as prose on the page, with a stop button while they stream.</li>
-            <li>ChatGPT-compatible <code class="text-xs">search</code> and <code class="text-xs">fetch</code> MCP tools, plus re-index and job tools for agents.</li>
-            <li>Search picks the keyword/meaning balance for you; the manual modes live in search settings.</li>
-            <li>Git repositories and watched folders, with an updates bell and optional webhook when sources change.</li>
+            <li>Deterministic answer verification (digits, written-out numbers, scale multipliers, bound and polarity inversions) plus one-click SHA-256-sealed <strong>Evidence packets</strong>.</li>
+            <li>Built-in <strong>Local Models</strong> (<code class="text-xs">llama.cpp</code>) with automatic CUDA 12 GPU detection and CPU fallback.</li>
+            <li>Multi-lens <strong>Library Map</strong> (Sources, Concepts, People) with replacement edges and downstream change-impact alerts.</li>
+            <li>Optional deterministic <strong>Financial analysis</strong>, <strong>PRA fault &amp; event trees</strong>, and safe UTF-8 plain-text fallback.</li>
+            <li>Hardened source classification markings, disclosure exports, and standalone Day-2 QMS / SharePoint / Confluence sync (<code class="text-xs">integrations/doc_sync</code>).</li>
           </ul>
         </div>
 

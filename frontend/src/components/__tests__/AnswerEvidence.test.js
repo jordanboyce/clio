@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import AnswerEvidence from '../AnswerEvidence.vue'
-import { answerWithReferences, renderEvidenceMarkdown, sourceHref } from '../../utils/answerEvidence'
+import { answerWithReferences, buildEvidencePacket, renderEvidenceMarkdown, sourceHref } from '../../utils/answerEvidence'
 
 const source = {
   filename: 'Equipment policy.pdf', document_id: 'doc-1', page_number: 3,
@@ -135,5 +135,25 @@ describe('Answer evidence review', () => {
       .find('[data-testid="answer-unsourced"]').exists()).toBe(false)
     expect(mount(AnswerEvidence, { props: { ...plain, sources: [], answer: true } })
       .find('[data-testid="answer-unsourced"]').exists()).toBe(false)
+  })
+
+  it('builds a timestamped audit evidence packet with verification findings and superseded flags', async () => {
+    const packet = await buildEvidencePacket({
+      question: 'When must equipment be returned?',
+      collection: 'AS9100 Controlled',
+      message: {
+        content: 'Within 12 days. [Source 1]',
+        provider: 'ollama',
+        model: 'llama3.3',
+        answer_checks: [{ group: 0, sentence: 0, reason: 'missing_specific', missing: ['12'], sources: [1] }],
+        sources: [{ ...source, classification: 'CUI', superseded_by: 'Equipment policy rev D.pdf' }],
+      },
+    })
+    expect(packet).toContain('# Clio Audit Evidence Packet')
+    expect(packet).toContain('clio.evidence-packet.v1')
+    expect(packet).toContain('REVIEW REQUIRED')
+    expect(packet).toContain('CUI')
+    expect(packet).toContain('Equipment policy rev D.pdf')
+    expect(packet).toContain(source.text_snippet)
   })
 })

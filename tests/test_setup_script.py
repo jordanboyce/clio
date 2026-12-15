@@ -173,3 +173,33 @@ def test_minimum_matches_the_server():
     import config
 
     assert setup.MIN_PASSWORD_LENGTH == config.MIN_AUTH_PASSWORD_LENGTH
+
+
+def test_main_secure_sets_profile_and_offline_mode(tmp_path, capsys):
+    template = tmp_path / ".env.example"
+    template.write_text(TEMPLATE + "# CLIO_PROFILE=standard\n# OFFLINE_MODE=0\n", encoding="utf-8")
+    env = tmp_path / ".env"
+
+    assert setup.main(["--secure", "--password", "--allowed-hosts", "clio.internal",
+                       "--env", str(env), "--template", str(template)]) == 0
+    text = env.read_text(encoding="utf-8")
+    assert setup.get_key(text, "CLIO_PROFILE") == "secure"
+    assert setup.get_key(text, "OFFLINE_MODE") == "1"
+    assert setup.get_key(text, "ALLOWED_HOSTS") == "clio.internal"
+    assert len(setup.get_key(text, "AUTH_PASSWORD") or "") >= 24
+    out = capsys.readouterr().out
+    assert "preflight.py" in out
+
+
+def test_write_env_sets_owner_only_permissions_on_posix(tmp_path):
+    import os
+    import stat
+
+    env = tmp_path / ".env"
+    bak = tmp_path / ".env.bak"
+    setup.write_env("AUTH_PASSWORD=first-secret-value\n", str(env), str(bak))
+    setup.write_env("AUTH_PASSWORD=second-secret-value\n", str(env), str(bak))
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(env).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(bak).st_mode) == 0o600
+

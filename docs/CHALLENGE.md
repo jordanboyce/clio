@@ -20,7 +20,7 @@ get an unsupported specific past the check, or get it to mark a sentence that is
 faithful to its source, open an issue. Every confirmed case is fixed or
 written down as a limit, becomes a test, and puts your name below.
 
-The check is [services/answer_check.py](../services/answer_check.py), about 200
+The check is [services/answer_check.py](../services/answer_check.py), under 400
 lines with no dependencies beyond the standard library. Read it; that is
 fair play.
 
@@ -69,30 +69,42 @@ wrote the answer.
 
 ## What the check reads, and what it does not
 
-**In scope.** Specifics written in the answer as:
+**In scope.** Specifics and unambiguous inversions written in the answer:
 
 - numbers in digits (`12`, `1,000`, `2.5`), including the parts of a date
   (`2026-07-01`), where `1,000` and `1000`, or `07` and `7`, are one figure;
+- written-out English numbers and compounds (`ten`, `twenty-five`,
+  `two hundred fifty`, `dozen`, `twice`) and digit+scale expressions
+  (`1.5 million` → `1500000`). Ambiguous prose words (`one`, `once`,
+  `single`, `double`, `half`) are checked only when part of a compound
+  number (`one hundred`, `twenty-one`);
+- numeric bound inversions on a shared figure (`at least` / `minimum` vs
+  `within` / `up to` / `at most` / `maximum`);
+- unambiguous negation or prohibition inversions (`must not` / `prohibited`
+  in the passage vs affirmative permission/obligation in the answer, or a
+  strong negation in the answer when the passage has no negation or limit,
+  excluding "not found" meta-statements and exception clauses);
 - identifiers that mix letters and digits (`EQ-17`, `FT-2026-047`, `P-101`);
 - quoted strings of three characters or more;
 - `[Source N]` citations, which must name a source that exists.
 
-A passage may state a figure in digits or in words (`ten`, `twenty-five`,
-`twice`, a month name), and either backs the answer's digits.
+A passage may state a figure in digits, words, ordinals (`first`–`twelfth`),
+or month names, and any of those backs the answer's figure.
 
 **Out of scope, by design.** These pass, and are documented limits, not
 entries:
 
-- **Meaning.** Negation, a reversed condition, a wrong inference, a claim with
-  no specific in it. *"Field teams are not required to return equipment
-  [Source 1]"* passes, because no figure, identifier or quote is wrong. The
-  check is about specifics; it never judges meaning.
+- **Subtle meaning and reasoning.** A wrong inference, misread scope, or a
+  sentence with no specific and no strong negation/prohibition polarity flip
+  passes. The check catches unsupported specifics and clear polarity/bound
+  inversions; it is not a general semantic judge.
 - **A real figure in the wrong place.** If the cited passage says "10 days for
   field teams, 14 for staff", the answer "field teams have 14 days
   [Source 1]" passes: 14 is in the passage. The check asks whether a figure is
   there, not what it is attached to.
-- **Numbers written as words in the answer.** "twelve working days" is not
-  read as a figure. Words are read in the passage, not in the answer.
+- **Standalone ambiguous number words in the answer.** "one of the rules",
+  "once approved", or "a single point" are left alone so ordinary prose does
+  not trigger false alarms.
 - **An uncited sentence whose figure is in some retrieved passage.** Models
   often cite once at the end of a paragraph, so the uncited check asks only
   whether the specific is in any evidence, not whether this sentence

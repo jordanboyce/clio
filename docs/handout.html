@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clio — Technical &amp; Security Leave-Behind (2-Page Handout)</title>
+<meta name="description" content="Printable two-page overview of Clio: verifiable document answers, retrieval benchmarks, MCP agent access, security posture, and 30-day industry pilot plan.">
+<meta name="theme-color" content="#1F1538">
+<link rel="icon" href="landing/favicon.ico" sizes="any">
+<link rel="preload" href="landing/fonts/bricolage-grotesque-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="landing/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<!-- Print-ready 2-page Letter/A4 leave-behind for conferences, peer reviews, and security teams.
+     Zero external dependencies; passes tests/test_landing_page.py. -->
+<style>
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 200 800; font-display: swap; src: url(landing/fonts/bricolage-grotesque-latin-opsz-normal.woff2) format("woff2"); }
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(landing/fonts/instrument-sans-latin-wght-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(landing/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url(landing/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
+
+:root {
+  --display: "Bricolage Grotesque", "Arial Narrow", system-ui, sans-serif;
+  --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --desk: #E5E1EE;
+  --paper: #FFFFFF;
+  --tint: #F5F3F9;
+  --ink: #1C1530;
+  --ink-soft: #4F4866;
+  --ink-dim: #736B8A;
+  --rule: #DCD6E8;
+  --accent: #7A2FA0;
+  --mark: #FFDD7A;
+  --band: #1F1538;
+  --band-glow: #3A2163;
+  --band-fg: #F3EEFB;
+  --band-soft: #C4B9DF;
+  --band-rule: #3F3160;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--desk);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 13.5px;
+  line-height: 1.46;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.025em; }
+p { margin: 0; }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--tint); padding: 0.08em 0.3em; border-radius: 3px; }
+a { color: var(--accent); text-underline-offset: 0.16em; }
+mark { background: var(--mark); color: var(--ink); padding: 0 0.14em; border-radius: 2px; }
+
+/* Screen action bar (hidden in print) */
+.screen-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--band);
+  color: var(--band-fg);
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--band-rule);
+  font-size: 13px;
+}
+.screen-bar .left { display: flex; align-items: center; gap: 10px; }
+.screen-bar a { color: #DDB1F5; text-decoration: none; }
+.screen-bar a:hover { text-decoration: underline; }
+.bar-btn {
+  border: 1px solid var(--band-rule);
+  background: #2C1F4D;
+  color: var(--band-fg);
+  font: 600 12px var(--body);
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.bar-btn.primary { background: var(--mark); color: var(--ink); border-color: var(--mark); }
+.bar-btn:hover { opacity: 0.92; }
+
+/* Sheets */
+.sheets {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 16px 40px;
+}
+
+.sheet {
+  width: 8.5in;
+  min-height: 11in;
+  background: var(--paper);
+  box-shadow: 0 20px 50px -22px rgba(28, 21, 48, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Page 1 Banner */
+.hero-band {
+  background: radial-gradient(40rem 20rem at 92% -10%, var(--band-glow), transparent 65%) var(--band);
+  color: var(--band-fg);
+  padding: 22px 32px 20px;
+}
+.hero-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.brand { display: flex; align-items: center; gap: 8px; font-family: var(--display); font-weight: 700; font-size: 18px; letter-spacing: 0.05em; }
+.brand img { width: 28px; height: 28px; }
+.pill { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--band-soft); border: 1px solid var(--band-rule); padding: 3px 9px; border-radius: 999px; }
+.hero-band h1 { font-size: 34px; font-weight: 800; line-height: 1.02; letter-spacing: -0.04em; }
+.hero-band .sub { margin-top: 8px; color: var(--band-soft); font-size: 13.5px; max-width: 68ch; line-height: 1.45; }
+
+/* Page 2 Mini Header */
+.mini-band {
+  background: var(--band);
+  color: var(--band-fg);
+  padding: 12px 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.mini-band .sub { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--band-soft); }
+
+/* Content padding */
+.content {
+  flex: 1;
+  padding: 16px 32px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.section-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 5px;
+}
+.content h2 { font-size: 18px; font-weight: 750; margin-bottom: 8px; }
+
+.two-col { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 18px; align-items: start; }
+.two-even { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+
+/* Metric strip */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.metric {
+  background: var(--tint);
+  border: 1px solid var(--rule);
+  border-top: 2.5px solid var(--accent);
+  border-radius: 7px;
+  padding: 9px 11px;
+}
+.metric b { display: block; font-family: var(--display); font-size: 20px; font-weight: 800; line-height: 1.05; color: var(--ink); }
+.metric span { display: block; font-size: 11px; color: var(--ink-soft); margin-top: 3px; line-height: 1.3; }
+
+/* Compact tables */
+table.data { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.data th {
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 9.8px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  padding: 5px 8px 6px 0;
+  border-bottom: 1.5px solid var(--ink);
+}
+table.data td {
+  padding: 5px 8px 5px 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-soft);
+  vertical-align: top;
+  line-height: 1.33;
+}
+table.data td:first-child { color: var(--ink); font-weight: 600; }
+
+/* Product shot thumbnail */
+.shot-card {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--tint);
+}
+.shot-card img { display: block; width: 100%; height: auto; }
+.shot-cap { padding: 7px 10px; font-size: 11px; color: var(--ink-soft); line-height: 1.35; border-top: 1px solid var(--rule); }
+
+/* Boxes */
+.box {
+  background: var(--tint);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 11px 13px;
+}
+.box h3 { font-size: 13.5px; font-weight: 700; margin-bottom: 4px; }
+.box p { font-size: 12px; color: var(--ink-soft); line-height: 1.4; }
+
+.code-strip {
+  background: var(--band);
+  color: var(--band-fg);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+.code-strip .cmd-title {
+  color: var(--mark);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+  display: block;
+}
+.code-strip pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; }
+
+/* Architecture SVG container */
+.diagram {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--tint);
+  padding: 10px 12px;
+}
+.diagram svg { display: block; width: 100%; height: auto; }
+
+/* Footer */
+.sheet-foot {
+  padding: 10px 32px 14px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-dim);
+}
+
+@page { size: letter portrait; margin: 0; }
+@media print {
+  body { background: #fff; }
+  .screen-bar { display: none !important; }
+  .sheets { padding: 0; gap: 0; }
+  .sheet {
+    width: 8.5in;
+    height: 11in;
+    min-height: 11in;
+    box-shadow: none;
+    page-break-after: always;
+    break-after: page;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .sheet:last-child { page-break-after: auto; break-after: auto; }
+}
+</style>
+</head>
+<body>
+
+<div class="screen-bar">
+  <div class="left">
+    <strong>Clio · 2-Page Technical Leave-Behind</strong>
+    <span>Prints cleanly to 1 duplex Letter/A4 sheet or 2-page PDF.</span>
+  </div>
+  <div style="display:flex; gap:8px; align-items:center;">
+    <a href="index.html">Home</a>
+    <a href="deck.html">Slide Deck</a>
+    <a href="https://github.com/jordanboyce/clio">GitHub</a>
+    <button class="bar-btn primary" type="button" id="btn-print">Print / Save PDF</button>
+  </div>
+</div>
+
+<div class="sheets">
+
+  <!-- ════════════════════ PAGE 1 ════════════════════ -->
+  <article class="sheet">
+    <header class="hero-band">
+      <div class="hero-top">
+        <div class="brand"><img src="landing/clio-mark-dark.png" alt="" width="28" height="28">CLIO</div>
+        <span class="pill">Self-hosted · Open Source · MIT License</span>
+      </div>
+      <h1>The record <mark>remembers.</mark></h1>
+      <p class="sub">A self-hosted knowledge base with cited, code-verified answers — for people and the AI agents they work with. One container image runs from a laptop to an air-gapped enclave with zero accounts and zero telemetry.</p>
+    </header>
+
+    <div class="content">
+      <!-- Verified metrics -->
+      <div class="metrics">
+        <div class="metric"><b>0.31 → 0.98</b><span>Recall@10 on template-heavy policies (source-headed + reranker)</span></div>
+        <div class="metric"><b>272 / 287</b><span>Exact part/policy ID rank-1 (up from 171 on 32,766 passages)</span></div>
+        <div class="metric"><b>0 LLMs</b><span>Used in the post-answer verifier — pure deterministic code</span></div>
+        <div class="metric"><b>40+ Clients</b><span>Claude Code, Cursor, Codex, ChatGPT &amp; SDKs over one <code>/mcp</code></span></div>
+      </div>
+
+      <!-- Six departures + screenshot -->
+      <div class="two-col">
+        <div>
+          <div class="section-label">Why teams adopt Clio over textbook RAG</div>
+          <table class="data">
+            <thead>
+              <tr><th>Failure in textbook RAG</th><th>What Clio does instead</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Bare chunks lose context</td><td>Embeds every passage under its source name &amp; active section heading across page breaks.</td></tr>
+              <tr><td>IDs fail vector search</td><td>Blends BM25 + vectors per query (plain-code planner) and reorders with a local ONNX reranker.</td></tr>
+              <tr><td>Old revisions outrank new</td><td>Mark a doc replaced and it never outranks its replacement; amber edges &amp; stale-impact alerts show what changed.</td></tr>
+              <tr><td>Spreadsheets get guessed</td><td>CSV/XLSX become typed SQL tables queried in a read-only 5-second sandbox (plus optional Finance &amp; PRA tools).</td></tr>
+              <tr><td>Citations taken on trust</td><td>Deterministic Python checks digits, written-out numbers, scales, bounds, dates, IDs, quotes &amp; negation flips against the cited passage.</td></tr>
+              <tr><td>Siloed chat vs. agents</td><td>Browser, REST API, and every MCP tool share one search function, one access gate, and one audit trail.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="shot-card">
+            <img src="screenshots/01-ask-cited-answer.png" alt="Clio Ask view with cited answer and Review evidence panel showing PDF thumbnail and chart.">
+            <div class="shot-cap"><strong>Ask + Review evidence:</strong> inline <code>[Source N]</code> chips open the highlighted passage beside the PDF page thumbnail, embedded chart, and original file link.</div>
+          </div>
+          <div class="box">
+            <h3>Open Verification Challenge</h3>
+            <p>Inspect <code>services/answer_check.py</code> (&lt;400 lines, stdlib only) and test any claim offline with <code>python scripts/check_answer.py case.json</code>. See <code>docs/CHALLENGE.md</code>.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Where it fits -->
+      <div>
+        <div class="section-label">Proven industry workflows</div>
+        <div class="three-col">
+          <div class="box">
+            <h3>Aerospace &amp; Manufacturing</h3>
+            <p>AS9100 procedures, ECNs, deviations &amp; NCR logs. Rev D demotes Rev C; QMS/SharePoint sync + SHA-256 Evidence Packets. <em>(regulated.html)</em></p>
+          </div>
+          <div class="box">
+            <h3>Government &amp; Regulated</h3>
+            <p>Runs inside your authorization boundary — not a cloud service. CUI/local-only markings, OIDC/mTLS SSO, ISSO kit. <em>(docs/ASSESSMENT.md)</em></p>
+          </div>
+          <div class="box">
+            <h3>Engineering &amp; Research</h3>
+            <p>60+ code languages split by symbol, Git auto-sync, MCP for Claude Code/Cursor, PRA trees, and verified-quote literature screening.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Try it in 2 minutes -->
+      <div class="code-strip">
+        <span class="cmd-title">Try it in 2 minutes — no repository clone, documents, model, or API key needed</span>
+        <pre>docker run -d --name clio --restart unless-stopped -p 127.0.0.1:8473:8473 \
+  -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:slim
+# 1. Open http://localhost:8473 → "Explore with sample documents" (EQ-17 policy + amendment + register)
+# 2. Optional MCP agent demo:  claude mcp add --transport http clio http://localhost:8473/mcp</pre>
+      </div>
+    </div>
+
+    <footer class="sheet-foot">
+      <span>github.com/jordanboyce/clio</span>
+      <span>Page 1 of 2 · Overview &amp; Capabilities</span>
+    </footer>
+  </article>
+
+  <!-- ════════════════════ PAGE 2 ════════════════════ -->
+  <article class="sheet">
+    <header class="mini-band">
+      <div class="brand"><img src="landing/clio-mark-dark.png" alt="" width="24" height="24">CLIO</div>
+      <span class="sub">Architecture · Security Posture · 30-Day Pilot Path</span>
+    </header>
+
+    <div class="content">
+      <!-- Architecture & Egress SVG -->
+      <div>
+        <div class="section-label">Single-process trust boundary (one process · one port 8473 · one volume)</div>
+        <div class="diagram">
+          <svg viewBox="0 0 740 164" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Clio architecture showing callers on the left, the single Clio container in the center, and optional local or internal backends on the right.">
+            <!-- Left: Callers -->
+            <rect x="6" y="10" width="180" height="42" rx="6" fill="#FFFFFF" stroke="#DCD6E8" stroke-width="1.2"/>
+            <text x="16" y="28" font-family="Bricolage Grotesque, sans-serif" font-size="12" font-weight="700" fill="#1C1530">Browser Users</text>
+            <text x="16" y="43" font-family="Instrument Sans, sans-serif" font-size="10.5" fill="#4F4866">Ask · Find · Library · Reports</text>
+
+            <rect x="6" y="61" width="180" height="42" rx="6" fill="#FFFFFF" stroke="#DCD6E8" stroke-width="1.2"/>
+            <text x="16" y="79" font-family="Bricolage Grotesque, sans-serif" font-size="12" font-weight="700" fill="#1C1530">AI Agents (MCP /mcp)</text>
+            <text x="16" y="94" font-family="Instrument Sans, sans-serif" font-size="10.5" fill="#4F4866">Scoped, expiring personal tokens</text>
+
+            <rect x="6" y="112" width="180" height="42" rx="6" fill="#FFFFFF" stroke="#DCD6E8" stroke-width="1.2"/>
+            <text x="16" y="130" font-family="Bricolage Grotesque, sans-serif" font-size="12" font-weight="700" fill="#1C1530">Internal Apps (/api/v1)</text>
+            <text x="16" y="145" font-family="Instrument Sans, sans-serif" font-size="10.5" fill="#4F4866">OpenAPI contract + app creds</text>
+
+            <!-- Arrows Left -> Center -->
+            <line x1="186" y1="31" x2="226" y2="59" stroke="#7A2FA0" stroke-width="1.5"/>
+            <polygon points="233,63 223,62 227,54" fill="#7A2FA0"/>
+            <line x1="186" y1="82" x2="226" y2="82" stroke="#7A2FA0" stroke-width="1.5"/>
+            <polygon points="234,82 225,77 225,87" fill="#7A2FA0"/>
+            <line x1="186" y1="133" x2="226" y2="105" stroke="#7A2FA0" stroke-width="1.5"/>
+            <polygon points="233,101 227,110 223,102" fill="#7A2FA0"/>
+
+            <!-- Center: Clio Container -->
+            <rect x="236" y="8" width="268" height="148" rx="8" fill="#1F1538" stroke="#7A2FA0" stroke-width="1.6"/>
+            <text x="370" y="27" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9.2" font-weight="500" fill="#FFDD7A">CLIO CONTAINER · UID 10001 · READ-ONLY</text>
+            <rect x="248" y="38" width="244" height="24" rx="4" fill="#2C1F4D"/>
+            <text x="370" y="54" text-anchor="middle" font-family="Instrument Sans, sans-serif" font-size="11" fill="#F3EEFB">Identity · Collection ACL · Markings · Audit</text>
+            <rect x="248" y="68" width="244" height="24" rx="4" fill="#2C1F4D"/>
+            <text x="370" y="84" text-anchor="middle" font-family="Instrument Sans, sans-serif" font-size="11" fill="#F3EEFB">Hybrid FAISS + BM25 + Local ONNX Reranker</text>
+            <rect x="248" y="98" width="244" height="24" rx="4" fill="#2C1F4D"/>
+            <text x="370" y="114" text-anchor="middle" font-family="Instrument Sans, sans-serif" font-size="11" fill="#F3EEFB">Read-Only SQL Tables + Code Answer Check</text>
+            <text x="370" y="143" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9.2" fill="#C4B9DF">Port 8473 (behind TLS proxy) · Zero Telemetry</text>
+
+            <!-- Arrows Center -> Right -->
+            <line x1="504" y1="52" x2="538" y2="35" stroke="#7A2FA0" stroke-width="1.5"/>
+            <polygon points="546,31 536,31 540,39" fill="#7A2FA0"/>
+            <line x1="504" y1="82" x2="538" y2="82" stroke="#7A2FA0" stroke-width="1.5"/>
+            <polygon points="546,82 537,77 537,87" fill="#7A2FA0"/>
+            <line x1="504" y1="112" x2="538" y2="129" stroke="#7A2FA0" stroke-width="1.5"/>
+            <polygon points="546,133 540,125 536,133" fill="#7A2FA0"/>
+
+            <!-- Right: Operator Infra -->
+            <rect x="548" y="10" width="186" height="42" rx="6" fill="#FFFFFF" stroke="#DCD6E8" stroke-width="1.2"/>
+            <text x="558" y="28" font-family="Bricolage Grotesque, sans-serif" font-size="12" font-weight="700" fill="#1C1530">DATA_DIR Volume</text>
+            <text x="558" y="43" font-family="Instrument Sans, sans-serif" font-size="10.5" fill="#4F4866">Docs, SQLite, FAISS, backups</text>
+
+            <rect x="548" y="61" width="186" height="42" rx="6" fill="#FFFFFF" stroke="#DCD6E8" stroke-width="1.2"/>
+            <text x="558" y="79" font-family="Bricolage Grotesque, sans-serif" font-size="12" font-weight="700" fill="#1C1530">Model (Optional)</text>
+            <text x="558" y="94" font-family="Instrument Sans, sans-serif" font-size="10.5" fill="#4F4866">Built-in llama.cpp, Ollama, vLLM</text>
+
+            <rect x="548" y="112" width="186" height="42" rx="6" fill="#FFFFFF" stroke="#DCD6E8" stroke-width="1.2"/>
+            <text x="558" y="130" font-family="Bricolage Grotesque, sans-serif" font-size="12" font-weight="700" fill="#1C1530">Your IdP &amp; SIEM</text>
+            <text x="558" y="145" font-family="Instrument Sans, sans-serif" font-size="10.5" fill="#4F4866">OIDC/mTLS · JSON audit logs</text>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Security controls + Deployment shapes -->
+      <div class="two-even">
+        <div>
+          <div class="section-label">Security &amp; assessor controls (NIST 800-53 mapped)</div>
+          <table class="data">
+            <thead><tr><th>Control</th><th>Implementation</th></tr></thead>
+            <tbody>
+              <tr><td><code>CLIO_PROFILE=secure</code></td><td>Enables <code>OFFLINE_MODE=1</code>, MCP tool audit, <code>TRUST_NO_ONE</code> (prompt-injection + PII scan), 90d token max; fails closed if exposed unauthenticated.</td></tr>
+              <tr><td>Container hardening</td><td><code>uid 10001</code>, read-only rootfs, <code>cap_drop: ALL</code>, <code>no-new-privileges</code>, <code>pids_limit: 512</code>.</td></tr>
+              <tr><td>CUI / Local-only</td><td>Markings travel across copies, bundles &amp; re-indexes; block cloud models, external agents, webhooks &amp; exports.</td></tr>
+              <tr><td>Identity &amp; Audit</td><td>No local user DB: integrates with Entra ID, Okta, Keycloak, mTLS, Kerberos; append-only audit + JSON logs.</td></tr>
+              <tr><td>Supply chain</td><td>Keyless <strong>Cosign</strong> image signatures + attached <strong>OCI SPDX SBOM</strong> &amp; SLSA provenance (verify via <code>scripts/verify_image.sh</code>).</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <div class="section-label">One image, five deployment shapes</div>
+          <table class="data">
+            <thead><tr><th>Shape</th><th>How it runs</th></tr></thead>
+            <tbody>
+              <tr><td>Solo laptop</td><td>Loopback <code>127.0.0.1:8473</code>, zero config, no password.</td></tr>
+              <tr><td>NVIDIA GPU host</td><td>Standard <code>:slim</code> or <code>:latest</code> with <code>--gpus all</code> (CUDA 12 auto-detects, CPU fallback built in).</td></tr>
+              <tr><td>Team over HTTPS</td><td><code>install.sh --mode team</code> (32-char password, <code>0600 .env</code>) behind Caddy, nginx, or Tailscale.</td></tr>
+              <tr><td>Corporate / Enclave</td><td><code>onprem</code> + <code>hardened</code> + <code>proxy</code> Compose overlays, IdP SSO, private CA, SIEM.</td></tr>
+              <tr><td>Fully air-gapped</td><td><code>package_image.sh --offline-bundle</code> bakes models in; verified on arrival with <code>preflight.py</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Guided install + verification commands -->
+      <div class="code-strip">
+        <span class="cmd-title">Guided hardened install &amp; live security verification (Linux/macOS · Windows: scripts/install.ps1)</span>
+        <pre>curl -fsSL https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/install.sh -o install-clio.sh
+bash install-clio.sh --dry-run                       # preview generated Compose &amp; .env first
+bash install-clio.sh --mode secure                   # secure profile, offline mode, read-only
+docker exec clio python scripts/preflight.py --probe --strict   # auditable egress report (--json)
+sh scripts/check_deployment.sh https://clio.corp.internal       # external TLS &amp; bypass check</pre>
+      </div>
+
+      <!-- 30-Day Pilot + Honest Limits -->
+      <div class="two-even">
+        <div class="box">
+          <h3>30-Day Industry Pilot Path</h3>
+          <p><strong>Week 1:</strong> Deploy on a workstation or VM; attach <code>preflight.py --json</code> for IT/security sign-off.<br>
+             <strong>Week 2:</strong> Index 20–50 painful records; accept suggested revision pairs.<br>
+             <strong>Week 3:</strong> Score 15–25 real questions (incl. unanswerable &amp; ID queries) via <code>scripts/pilot_eval.py</code>.<br>
+             <strong>Week 4:</strong> Issue a scoped read-only MCP token to one developer/analyst workflow and measure time-to-checked-answer.</p>
+        </div>
+        <div class="box">
+          <h3>Honest Limits (What Clio Is Not)</h3>
+          <p><strong>Single-replica by design:</strong> No multi-node cluster or hosted multi-tenant SaaS — keeping the authorization surface small.<br>
+             <strong>Not a certification:</strong> Clio enforces markings and local egress; compliance belongs to your environment.<br>
+             <strong>Verifier scope:</strong> Catches unsupported specifics and clear polarity/bound flips, not subtle semantic misreadings. Keep a human reviewer in the loop.</p>
+        </div>
+      </div>
+    </div>
+
+    <footer class="sheet-foot">
+      <span>Docs: ADOPTERS.md · ASSESSMENT.md · SECURE_PROFILE.md · RETRIEVAL.md · CHALLENGE.md</span>
+      <span>Page 2 of 2 · Security &amp; Pilot Plan</span>
+    </footer>
+  </article>
+
+</div>
+
+<script>
+document.getElementById('btn-print').addEventListener('click', function () {
+  window.print();
+});
+</script>
+</body>
+</html>

@@ -231,7 +231,10 @@ footer p { max-width: 52rem; }
         <a href="#industries">Who it's for</a>
         <a href="#deploy">Where it runs</a>
         <a href="#get">Get it</a>
+        <a href="regulated.html">For regulated teams</a>
         <a href="research.html">For research</a>
+        <a href="deck.html">Slides</a>
+        <a href="handout.html">Handout</a>
         <a href="https://github.com/jordanboyce/clio">GitHub</a>
       </span>
     </nav>
@@ -429,7 +432,7 @@ footer p { max-width: 52rem; }
       <div>
         <h3>For people</h3>
         <dl>
-          <dt>Cited answers</dt><dd>Every answer carries [Source N] markers that open the passage, the page and the original file.</dd>
+          <dt>Cited answers &amp; Audit Evidence Packets</dt><dd>Every answer carries [Source N] markers that open the passage, the page and the original file — and exports in one click as a timestamped, SHA-256-sealed Markdown Evidence Packet (verifiable offline via <code>scripts/evidence_packet.py</code>).</dd>
           <dt>Search without a model</dt><dd>Meaning and keywords balanced per query, reranked locally. Exact strings, numbers and negation survive.</dd>
           <dt>Spreadsheets as tables</dt><dd>CSV and XLSX become typed tables. Counts, sums, filters and rankings run as SQL, never as guessed passage search — with optional deterministic financial tools (portfolio rollups, IPS drift, wash-sale TLH, statement ratios and variance bridges) via <code>ENABLE_FINANCE</code>.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/FINANCE.md">[FINANCE]</a></dd>
           <dt>Reports</dt><dd>Summaries, FAQs, timelines, briefings and study guides, grounded in the collection and cited.</dd>
@@ -452,7 +455,7 @@ footer p { max-width: 52rem; }
         <dl>
           <dt>Almost any source</dt><dd>PDFs, Office files, scanned pages by OCR, photos, audio by Whisper, code in more than sixty languages split by function and class, and optional safe UTF-8 text fallback (<code>INDEX_UNKNOWN_TEXT_FILES</code>).</dd>
           <dt>Built-in local models &amp; GPU</dt><dd>Standard <code>amd64</code> images auto-detect NVIDIA GPUs (CUDA 12, automatic CPU fallback), and built-in <code>llama.cpp</code> local models pick GGUF quantizations that fit your VRAM.</dd>
-          <dt>Resumable syncs and jobs</dt><dd>Point it at a folder, git repository (with scheduled auto-pull) or link list. Later syncs re-index only what changed, and interrupted batches checkpoint completed items so reruns pick up where they left off.</dd>
+          <dt>Resumable syncs &amp; QMS/SharePoint connectors</dt><dd>Point it at a folder, git repository (with scheduled auto-pull) or link list — or run standalone <code>integrations/doc_sync</code> to sync QMS drops, SharePoint/OneDrive and Confluence over <code>/api/v1</code> with SHA-256 deduplication and revision-chain alerts.</dd>
           <dt>An accountable corpus</dt><dd>Attribution on every source, an append-only audit trail, hardened classification markings, disclosure exports, sensitivity labels and content-policy scanning.</dd>
           <dt>Your agency's vocabulary</dt><dd>Deployments can say superintelligence where the interface says artificial intelligence — per deployment or per person — alongside custom color schemes.</dd>
           <dt>Search for a static website</dt><dd>Publish a public collection as a standalone showcase with in-browser search, interactive knowledge graph, source-highlight map, approved answers and offline reader.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/STATIC_SEARCH.md">[STATIC_SEARCH]</a></dd>
@@ -480,7 +483,7 @@ footer p { max-width: 52rem; }
       <div>
         <div class="ind-panel" role="tabpanel" id="ip1" aria-labelledby="i1">
           <h3>Which revision applied to this lot?</h3>
-          <p>Quality teams at AS9100 suppliers answer that by opening several files. Clio answers from the released revision, labels the older one when it turns up, and says plainly when the records do not say.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/QUALITY_PILOT.md">[QUALITY_PILOT]</a></p>
+          <p>Quality teams at AS9100 suppliers answer that by opening several files. Clio answers from the released revision, labels the older one when it turns up, syncs QMS/SharePoint folders via <code>doc_sync</code>, and exports SHA-256-sealed Audit Evidence Packets.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/QUALITY_PILOT.md">[QUALITY_PILOT]</a> <a href="regulated.html">Try the interactive AS9100 simulator</a></p>
           <div class="ask"><span>A question it answers</span><q>Lot 2608 of the 7731-204 bracket: which torque applied when it was built?</q></div>
           <dl class="facts">
             <div><dt>What goes in</dt><dd>Procedures, work instructions, ECNs, deviations, NCR logs and audit reports from the shared drive.</dd></div>
@@ -577,9 +580,9 @@ footer p { max-width: 52rem; }
     <div class="shapes">
       <div class="shape"><h3>One process, one port, one volume</h3><p><b>No telemetry, no cloud dependency.</b></p><p>Offline mode refuses to start when unsafely exposed, and a preflight command reports exactly where data can go.</p></div>
       <div class="shape"><h3>CUI as data, enforced</h3><p><b>A local-only marking</b> closes a collection to outside models, agents, apps and website exports. Held sources and what they derived never leave in an export.</p></div>
-      <div class="shape"><h3>Your controls wired in</h3><p><b>Your identity provider, your SIEM, your model endpoint.</b></p><p>An audit trail on every change, hardened container defaults, and an assessor's kit with the egress table and control mappings already written.</p></div>
+      <div class="shape"><h3>Your controls wired in</h3><p><b>Your identity provider, your SIEM, your model endpoint, signed images.</b></p><p>Keyless Cosign signatures + OCI SPDX SBOM &amp; SLSA provenance (<code>scripts/verify_image.sh</code>), hardened read-only container defaults, and an assessor's kit with NIST 800-53 mappings already written.</p></div>
     </div>
-    <p class="hero-links"><a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">[ASSESSMENT]</a></p>
+    <p class="hero-links"><a href="regulated.html">Regulated engineering &amp; interactive AS9100 simulator</a><a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">[ASSESSMENT]</a></p>
   </div>
 </section>
 
@@ -614,7 +617,7 @@ footer p { max-width: 52rem; }
       </div>
       <p class="note">The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container Toolkit; Docker Desktop on Windows has it with WSL 2. With Apptainer, pull <code>docker://ghcr.io/jordanboyce/clio:latest</code> and add <code>--nv</code> to <code>apptainer run</code>. Each release is also tagged by version (<code>:1.28.0</code>, <code>:1.28.0-slim</code>, <code>:1.28.0-bge</code>); name one to stay on it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p>
     </div>
-    <p class="hero-links"><a href="https://github.com/jordanboyce/clio">github.com/jordanboyce/clio</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md">Deployment guide</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/ROADMAP.md">Roadmap</a></p>
+    <p class="hero-links"><a href="https://github.com/jordanboyce/clio">github.com/jordanboyce/clio</a><a href="regulated.html">For regulated engineering</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/ADOPTERS.md">Start &amp; pilot guide</a><a href="deck.html">Slide deck</a><a href="handout.html">2-page handout (PDF)</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md">Deployment guide</a></p>
   </div>
 </div>
 

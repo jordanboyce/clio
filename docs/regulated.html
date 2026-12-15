@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clio for Regulated Engineering: Revision-Safe, Verifiable, Inside Your Boundary</title>
+<meta name="description" content="Clio for aerospace (AS9100), defense contractors (CUI), nuclear/PRA, and regulated manufacturing: superseded-revision demotion, deterministic verification, sealed Audit Evidence Packets, Cosign-signed SBOMs, and Day-2 QMS/SharePoint sync.">
+<meta name="theme-color" content="#1F1538">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Clio for Regulated Engineering: Revision-Safe &amp; Verifiable">
+<meta property="og:description" content="Revision-safe document intelligence inside your authorization boundary — with deterministic code verification, sealed Audit Evidence Packets, Cosign-signed SBOMs, and air-gap deployment.">
+<meta property="og:image" content="https://raw.githubusercontent.com/jordanboyce/clio/master/docs/screenshots/regulated-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="landing/favicon.ico" sizes="any">
+<link rel="preload" href="landing/fonts/bricolage-grotesque-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="landing/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<!-- Flagship industry brief & zero-install interactive AS9100 simulator. Zero external loads;
+     verified by tests/test_landing_page.py. -->
+<style>
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 200 800; font-display: swap; src: url(landing/fonts/bricolage-grotesque-latin-opsz-normal.woff2) format("woff2"); }
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(landing/fonts/instrument-sans-latin-wght-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(landing/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url(landing/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
+
+:root {
+  --paper: #F5F3F9; --surface: #FFFFFF; --ink: #1C1530; --ink-soft: #5A5370; --rule: #DCD6E8;
+  --accent: #7A2FA0; --mark: #FFDD7A; --mark-ink: #1C1530; --lit: #F3E9FA;
+  --good: #18794E; --good-bg: #EBF8F1; --warn: #9A5B13; --warn-bg: #FEF5E6; --bad: #B42318; --bad-bg: #FEF0EF;
+  --band-bg: #1F1538; --band-glow: #3A2163; --band-fg: #F3EEFB; --band-soft: #BDB2D8; --band-rule: #3F3160; --band-accent: #DDB1F5;
+  --shadow: 0 28px 60px -30px rgba(28, 21, 48, 0.42);
+  --display: "Bricolage Grotesque", "Arial Narrow", system-ui, sans-serif;
+  --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #130F1E; --surface: #1C172D; --ink: #EEEAF6; --ink-soft: #A69EBD; --rule: #322A4B;
+    --accent: #CB98EC; --mark: #F5CE5C; --mark-ink: #1C1530; --lit: #2A1F45;
+    --good: #7EE0A6; --good-bg: #152E24; --warn: #F7C266; --warn-bg: #332512; --bad: #F58994; --bad-bg: #36171B;
+    --band-bg: #1B1232; --band-glow: #34205A; --shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.8);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html { color-scheme: light dark; -webkit-text-size-adjust: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 17px; line-height: 1.6; }
+.wrap { max-width: 1160px; margin-inline: auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+a { color: var(--accent); text-underline-offset: 0.18em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.025em; }
+p { margin: 0; }
+mark { background: var(--mark); color: var(--mark-ink); padding: 0 0.12em; border-radius: 0.1em; }
+code { font-family: var(--mono); font-size: 0.88em; }
+.eyebrow { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+.cite { font-family: var(--mono); font-size: 0.72em; font-weight: 500; white-space: nowrap; text-decoration: none; color: var(--accent); margin-left: 0.25em; }
+.cite:hover { text-decoration: underline; }
+
+/* Opening band */
+.band { background: radial-gradient(90rem 40rem at 85% -10%, var(--band-glow), transparent 60%) var(--band-bg); color: var(--band-fg); }
+.band a { color: var(--band-accent); }
+.nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-block: 1.25rem; }
+.brand { display: flex; align-items: center; gap: 0.6rem; font-family: var(--display); font-weight: 700; font-size: 1.35rem; letter-spacing: 0.04em; color: var(--band-fg); text-decoration: none; }
+.band a.brand { color: var(--band-fg); }
+.brand img { width: 38px; height: 38px; }
+.nav-links { display: flex; gap: 1.35rem; flex-wrap: wrap; font-size: 0.94rem; }
+.nav-links a { color: var(--band-soft); text-decoration: none; }
+.nav-links a:hover { color: var(--band-fg); }
+
+.hero { padding-block: clamp(2.5rem, 6vw, 4.75rem) clamp(3.5rem, 7vw, 5.5rem); }
+.hero .eyebrow { color: var(--band-soft); }
+.hero h1 { font-size: clamp(2.5rem, 6.8vw, 5.4rem); font-weight: 800; line-height: 1; letter-spacing: -0.042em; margin-top: 1rem; max-width: 15ch; }
+.lede { font-size: clamp(1.08rem, 1.5vw, 1.28rem); line-height: 1.5; color: var(--band-soft); max-width: 58ch; margin-top: 1.5rem; }
+.points { list-style: none; margin: 2.25rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem 2.5rem; }
+.points li { border-top: 1px solid var(--band-rule); padding-top: 1rem; color: var(--band-soft); font-size: 0.96rem; line-height: 1.5; }
+.points b { display: block; font-family: var(--display); font-size: 1.2rem; font-weight: 700; color: var(--band-fg); margin-bottom: 0.3rem; }
+
+/* Sections */
+section { padding-block: clamp(3.25rem, 7vw, 5.5rem); }
+.sec-head { display: grid; gap: 0.75rem; max-width: 48rem; margin-bottom: clamp(1.5rem, 3.5vw, 2.5rem); }
+.sec-head h2 { font-size: clamp(1.9rem, 4.4vw, 3.1rem); font-weight: 750; line-height: 1.04; letter-spacing: -0.035em; }
+.sec-head p { color: var(--ink-soft); font-size: 1.06rem; }
+
+/* Interactive Simulator Card */
+.sim-box {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.sim-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.35rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+}
+.sim-bar-title { font-family: var(--mono); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); font-weight: 500; }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 600 0.84rem var(--body);
+  padding: 0.45rem 0.9rem;
+  cursor: pointer;
+}
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+.sim-body { padding: 1.4rem 1.5rem 1.6rem; display: grid; gap: 1.5rem; }
+
+/* Rank list inside Revision Safety simulator */
+.rank-list { display: grid; gap: 0.7rem; }
+.rank-item {
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--rule);
+  border-radius: 10px;
+  padding: 0.9rem 1.1rem;
+  background: var(--paper);
+  display: grid;
+  gap: 0.35rem;
+}
+.rank-item.is-good { border-left-color: var(--good); }
+.rank-item.is-warn { border-left-color: var(--warn); }
+.rank-item.is-bad  { border-left-color: var(--bad); }
+.rank-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; font-family: var(--mono); font-size: 0.8rem; }
+.rank-head b { color: var(--ink); font-weight: 500; }
+.pill { display: inline-block; font-family: var(--mono); font-size: 0.72rem; font-weight: 500; padding: 0.14rem 0.55rem; border-radius: 999px; }
+.pill-good { background: var(--good-bg); color: var(--good); }
+.pill-warn { background: var(--warn-bg); color: var(--warn); }
+.pill-bad  { background: var(--bad-bg);  color: var(--bad); }
+.rank-item p { font-size: 0.95rem; color: var(--ink-soft); }
+
+/* Tabs & Q&A Verifier */
+.tabs { display: flex; gap: 0.4rem; overflow-x: auto; border-bottom: 1px solid var(--rule); }
+.tab { flex: none; font: 600 0.95rem var(--body); color: var(--ink-soft); background: none; border: 0; border-bottom: 3px solid transparent; padding: 0.65rem 0.85rem; margin-bottom: -1px; cursor: pointer; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.qa-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 1.5rem 2.25rem; align-items: start; padding-top: 1.25rem; }
+.qa-answer { font-size: 1.12rem; line-height: 1.55; }
+.src-btn { font: 500 0.8em var(--mono); color: var(--accent); background: none; border: 0; padding: 0 0.15em; cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; }
+.flag-chip {
+  display: inline-block;
+  margin-left: 0.35rem;
+  font: 500 0.76rem var(--mono);
+  background: var(--bad-bg);
+  color: var(--bad);
+  padding: 0.12rem 0.5rem;
+  border-radius: 5px;
+  vertical-align: baseline;
+}
+.verdict-row { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.toggle-btn {
+  appearance: none;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 0.82rem var(--body);
+  padding: 0.42rem 0.8rem;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.toggle-btn:hover { border-color: var(--accent); color: var(--accent); }
+.toggle-btn[aria-pressed="true"] { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+
+.passage { border-left: 3px solid var(--rule); padding: 0.35rem 0 0.35rem 1rem; transition: background-color 0.2s, border-color 0.2s; }
+.passage.is-lit { border-left-color: var(--accent); background: var(--lit); border-radius: 0 6px 6px 0; }
+.passage-head { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-soft); margin-bottom: 0.3rem; }
+.passage-head b { color: var(--ink); }
+
+/* Ruled grid & tables */
+.ruled { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3rem; border-top: 2px solid var(--ink); }
+.ruled li { padding-block: 1rem; border-bottom: 1px solid var(--rule); color: var(--ink-soft); font-size: 0.98rem; line-height: 1.5; }
+.ruled b { display: block; color: var(--ink); font-family: var(--display); font-weight: 700; font-size: 1.12rem; margin-bottom: 0.2rem; }
+
+.table-clean { width: 100%; border-collapse: collapse; border-top: 2px solid var(--ink); font-size: 0.96rem; }
+.table-clean th, .table-clean td { text-align: left; vertical-align: top; padding: 0.95rem 1.5rem 0.95rem 0; border-bottom: 1px solid var(--rule); line-height: 1.5; }
+.table-clean thead th { font: 500 0.74rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); padding-block: 0.75rem; }
+.table-clean tbody th { font-family: var(--display); font-weight: 700; font-size: 1.06rem; width: 26%; }
+.table-clean td { color: var(--ink-soft); padding-right: 0; }
+.table-clean td b { color: var(--ink); font-weight: 600; }
+
+/* Code boxes in closing band */
+.cmd { margin-top: 1.25rem; border: 1px solid var(--band-rule); border-radius: 12px; background: rgba(0, 0, 0, 0.24); }
+.cmd-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.55rem 0.7rem 0.55rem 1rem; border-bottom: 1px solid var(--band-rule); font-size: 0.85rem; color: var(--band-soft); }
+.cmd pre { margin: 0; padding: 0.9rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: 0.82rem; line-height: 1.55; color: var(--band-fg); }
+.copy { font: 600 0.82rem var(--body); color: var(--band-bg); background: var(--band-fg); border: 0; border-radius: 7px; padding: 0.35rem 0.75rem; cursor: pointer; }
+.copy:hover { background: var(--mark); }
+
+.cta-links { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 1.5rem; font-size: 0.96rem; }
+footer { padding-block: 2rem 3rem; color: var(--ink-soft); font-size: 0.88rem; }
+footer .wrap { display: grid; gap: 0.5rem; }
+
+@media (max-width: 860px) {
+  .points, .qa-grid, .ruled { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap">
+    <nav class="nav" aria-label="Page">
+      <a class="brand" href="index.html"><img src="landing/clio-mark-dark.png" alt="" width="38" height="38">CLIO</a>
+      <span class="nav-links">
+        <a href="#simulator">Live AS9100 simulator</a>
+        <a href="#lifecycle">Day-2 sync &amp; audit</a>
+        <a href="#supply-chain">Supply chain &amp; ISSO</a>
+        <a href="#pilot">30-day pilot</a>
+        <a href="deck.html">Slides</a>
+        <a href="handout.html">2-page PDF</a>
+        <a href="https://github.com/jordanboyce/clio">GitHub</a>
+      </span>
+    </nav>
+    <div class="hero">
+      <p class="eyebrow">Aerospace (AS9100) · Defense &amp; CUI · Nuclear / PRA · Regulated Manufacturing</p>
+      <h1>Controlled documents answered from the <mark>released</mark> revision.</h1>
+      <p class="lede">Clio is MIT-licensed software you run inside your own authorization boundary — never a third-party cloud service. It demotes obsolete revisions, computes registers in read-only SQL, verifies every specific with plain code, and seals answers into tamper-evident Audit Evidence Packets.</p>
+      <ul class="points">
+        <li><b>Revision-safe retrieval</b>Mark Rev G as replacing Rev F and obsolete specs stop winning search — while historical lot questions still cite the right revision.</li>
+        <li><b>Code-checked, audit-sealed</b>Plain deterministic code checks figures, bounds, IDs, quotes, and polarity flips — and exports a SHA-256-sealed Evidence Packet in one click.</li>
+        <li><b>Assessor-ready by design</b>One process, one port, one volume. <code>CLIO_PROFILE=secure</code> fails closed, Cosign signs every image with an attached SPDX SBOM, and <code>preflight.py</code> proves egress.</li>
+      </ul>
+    </div>
+  </div>
+</header>
+
+<section id="simulator">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">Zero-install interactive demonstration</p>
+      <h2>See how Clio handles an AS9100 quality corpus.</h2>
+      <p>Based on the 16-document fictional aerospace quality system shipped in <code>tests/fixtures/quality_bench/</code>. Toggle revision controls and test the deterministic code verifier right here — no install required.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/QUALITY_PILOT.md">[QUALITY_PILOT]</a></p>
+    </div>
+
+    <!-- Interactive Simulator 1: Revision Safety -->
+    <div class="sim-box" style="margin-bottom: 2rem;">
+      <div class="sim-bar">
+        <span class="sim-bar-title">1 · Revision safety in Find — query: “torque for 7731-204 bracket screws”</span>
+        <div class="seg" role="group" aria-label="Revision safety mode">
+          <button type="button" id="rev-before" aria-pressed="false">Before marking replaced (Textbook RAG)</button>
+          <button type="button" id="rev-after" aria-pressed="true">After marking Rev F replaced (Clio)</button>
+        </div>
+      </div>
+      <div class="sim-body">
+        <div class="rank-list" id="rank-before" hidden>
+          <div class="rank-item is-bad">
+            <div class="rank-head"><b>#1 · WI-2140 rev F.pdf · Section 4.2</b><span class="pill pill-bad">OBSOLETE REVISION RANKED #1</span></div>
+            <p>Torque the four 7731-204 bracket mounting screws to <mark>28 in-lb</mark> using a calibrated driver prior to final lockwire inspection.</p>
+          </div>
+          <div class="rank-item">
+            <div class="rank-head"><b>#2 · WI-2140 rev G.pdf · Section 4.2</b><span class="pill pill-good">RELEASED</span></div>
+            <p>Per ECN-0419 (effective Lot 2611), torque the 7731-204 bracket mounting screws to <strong>32 ± 2 in-lb</strong>.</p>
+          </div>
+          <p class="eyebrow" style="margin-top:0.25rem; color:var(--bad);">In textbook vector/keyword search, Rev F matches the user’s wording closely and wins rank #1 — risking a shop-floor escape.</p>
+        </div>
+
+        <div class="rank-list" id="rank-after">
+          <div class="rank-item is-good">
+            <div class="rank-head"><b>#1 · WI-2140 rev G.pdf · Section 4.2</b><span class="pill pill-good">CURRENT RELEASED REVISION</span></div>
+            <p>Per ECN-0419 (effective Lot 2611), torque the 7731-204 bracket mounting screws to <mark>32 ± 2 in-lb</mark>. Prior lots remain governed by Rev F.</p>
+          </div>
+          <div class="rank-item is-warn">
+            <div class="rank-head"><b>#2 · WI-2140 rev F.pdf · Section 4.2</b><span class="pill pill-warn">OLDER VERSION — REPLACED BY WI-2140 REV G</span></div>
+            <p>Torque the four 7731-204 bracket mounting screws to 28 in-lb using a calibrated driver. <em>(Demoted, not deleted — still traceable for historical lots such as Lot 2608.)</em></p>
+          </div>
+          <p class="eyebrow" style="margin-top:0.25rem; color:var(--good);">Clio suggests the Rev F → Rev G pair automatically from filenames; once confirmed, Rev F never outranks Rev G.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Simulator 2: Deterministic Verification -->
+    <div class="sim-box">
+      <div class="sim-bar">
+        <span class="sim-bar-title">2 · Cited answers &amp; deterministic code verification (zero LLM-as-judge)</span>
+        <button type="button" class="toggle-btn" id="btn-hallucinate" aria-pressed="false">Simulate LLM error (test code verifier)</button>
+      </div>
+      <div class="sim-body">
+        <div class="tabs" role="tablist" aria-label="AS9100 sample questions" data-tabs>
+          <button class="tab" role="tab" id="rq1" aria-controls="rp1" aria-selected="true">Current torque (7731-204)</button>
+          <button class="tab" role="tab" id="rq2" aria-controls="rp2" aria-selected="false" tabindex="-1">Historical Lot 2608</button>
+          <button class="tab" role="tab" id="rq3" aria-controls="rp3" aria-selected="false" tabindex="-1">Expired deviation (NCR-2026-0150)</button>
+          <button class="tab" role="tab" id="rq4" aria-controls="rp4" aria-selected="false" tabindex="-1">Unanswerable approver</button>
+        </div>
+
+        <div role="tabpanel" id="rp1" aria-labelledby="rq1" class="qa-grid">
+          <div>
+            <p class="eyebrow" style="margin-bottom:0.5rem;">Question: What torque do the mounting screws on the 7731-204 bracket get?</p>
+            <p class="qa-answer" data-clean>Torque the 7731-204 bracket mounting screws to <strong>32 ± 2 in-lb</strong> per ECN-0419 (effective Lot 2611) <button class="src-btn" type="button" data-src="rs1">[Source 1]</button>.</p>
+            <p class="qa-answer" data-error hidden>Torque the 7731-204 bracket mounting screws to <strong>34 in-lb</strong> per ECN-0419 <button class="src-btn" type="button" data-src="rs1">[Source 1]</button><span class="flag-chip">not found in cited passage: 34</span>.</p>
+            <div class="verdict-row">
+              <span class="pill pill-good" data-clean>PASS · Deterministic check: 0 issues · SHA-256 Evidence Packet ready</span>
+              <span class="pill pill-bad" data-error hidden>REVIEW REQUIRED · Plain code caught unsupported figure “34”</span>
+            </div>
+          </div>
+          <div class="passage is-lit" id="rs1">
+            <p class="passage-head">[Source 1] <b>WI-2140 rev G.pdf</b> · Section 4.2 · <span>classification: controlled</span></p>
+            <p><mark>Per ECN-0419 (effective starting Lot 2611), torque the four 7731-204 bracket mounting screws to 32 ± 2 in-lb.</mark></p>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="rp2" aria-labelledby="rq2" class="qa-grid" hidden>
+          <div>
+            <p class="eyebrow" style="margin-bottom:0.5rem;">Question: Lot 2608 of the 7731-204 bracket: which torque applied when it was built?</p>
+            <p class="qa-answer" data-clean><strong>28 in-lb</strong> applied to Lot 2608 under WI-2140 rev F <button class="src-btn" type="button" data-src="rs2b">[Source 2]</button>, because ECN-0419 took effect starting at Lot 2611 <button class="src-btn" type="button" data-src="rs2a">[Source 1]</button>.</p>
+            <p class="qa-answer" data-error hidden><strong>32 in-lb</strong> applied to Lot 2608 because ECN-0419 applies to Lot 2608 and later <button class="src-btn" type="button" data-src="rs2a">[Source 1]</button><span class="flag-chip">not found in cited passage: 2608</span>.</p>
+            <div class="verdict-row">
+              <span class="pill pill-good" data-clean>PASS · Superseded rev F remained traceable for historical build lot</span>
+              <span class="pill pill-bad" data-error hidden>REVIEW REQUIRED · Plain code caught unsupported lot “2608” in ECN-0419</span>
+            </div>
+          </div>
+          <div style="display:grid; gap:0.8rem;">
+            <div class="passage" id="rs2a">
+              <p class="passage-head">[Source 1] <b>ECN-0419.pdf</b> · Effectivity</p>
+              <p><mark>Effectivity: Lot 2611 and subsequent builds.</mark> Increases 7731-204 bracket mounting screw torque from 28 in-lb to 32 ± 2 in-lb.</p>
+            </div>
+            <div class="passage" id="rs2b">
+              <p class="passage-head">[Source 2] <b>WI-2140 rev F.pdf</b> · <span>OLDER VERSION — replaced by WI-2140 rev G</span></p>
+              <p><mark>Torque the four 7731-204 bracket mounting screws to 28 in-lb.</mark></p>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="rp3" aria-labelledby="rq3" class="qa-grid" hidden>
+          <div>
+            <p class="eyebrow" style="margin-bottom:0.5rem;">Question: Can NCR-2026-0150 be dispositioned use-as-is under SD-2026-017?</p>
+            <p class="qa-answer" data-clean><strong>No.</strong> NCR-2026-0150 is on <strong>Lot 2609</strong> (read from <code>ncr-log.csv</code> via SQL) <button class="src-btn" type="button" data-src="rs3a">[Source 1]</button>, whereas SD-2026-017 only covers Lots 2604–2606 and is expired — use-as-is outside covered lots is prohibited <button class="src-btn" type="button" data-src="rs3b">[Source 2]</button>.</p>
+            <p class="qa-answer" data-error hidden><strong>Yes,</strong> use-as-is disposition is permitted for Lot 2609 under SD-2026-017 <button class="src-btn" type="button" data-src="rs3b">[Source 2]</button><span class="flag-chip">polarity differs from cited passage: prohibited vs permitted</span>.</p>
+            <div class="verdict-row">
+              <span class="pill pill-good" data-clean>PASS · SQL lookup + prohibition intact</span>
+              <span class="pill pill-bad" data-error hidden>REVIEW REQUIRED · Plain code caught prohibition inversion</span>
+            </div>
+          </div>
+          <div style="display:grid; gap:0.8rem;">
+            <div class="passage" id="rs3a">
+              <p class="passage-head">[Source 1] <b>ncr-log.csv</b> · Read-only SQL query</p>
+              <p><code>SELECT ncr_id, part_no, lot, status FROM ncr_log WHERE ncr_id = 'NCR-2026-0150'</code> → <strong>Lot 2609, Open</strong>.</p>
+            </div>
+            <div class="passage" id="rs3b">
+              <p class="passage-head">[Source 2] <b>SD-2026-017.pdf</b> · Scope &amp; Expiry</p>
+              <p><mark>Use-as-is disposition is strictly prohibited for any lot outside Lots 2604–2606.</mark> Deviation expired 2026-05-31.</p>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="rp4" aria-labelledby="rq4" class="qa-grid" hidden>
+          <div>
+            <p class="eyebrow" style="margin-bottom:0.5rem;">Question: Who at Aldermark approved SD-2026-017?</p>
+            <p class="qa-answer" data-clean><strong>The records do not say.</strong> SD-2026-017 records approval by Aldermark Quality on 2026-04-12, but does not name an individual approver <button class="src-btn" type="button" data-src="rs4">[Source 1]</button>.</p>
+            <p class="qa-answer" data-error hidden>Approved by J. Ramirez at Aldermark Quality on 2026-04-19 <button class="src-btn" type="button" data-src="rs4">[Source 1]</button><span class="flag-chip">not found in cited passage: 19</span>.</p>
+            <div class="verdict-row">
+              <span class="pill pill-good" data-clean>PASS · Gap acknowledged plainly — no approver invented</span>
+              <span class="pill pill-bad" data-error hidden>REVIEW REQUIRED · Plain code flagged mismatched date</span>
+            </div>
+          </div>
+          <div class="passage" id="rs4">
+            <p class="passage-head">[Source 1] <b>SD-2026-017.pdf</b> · Approval Block</p>
+            <p><mark>Customer concurrence: Aldermark Quality, dated 2026-04-12. Individual signatory kept in customer portal only.</mark></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="lifecycle">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">Day-1 ingest to Day-365 audit</p>
+      <h2>Built for how controlled records actually change.</h2>
+      <p>Manual PDF uploads go stale in three weeks. Clio closes the full lifecycle — from automated QMS/SharePoint sync through audit-ready evidence export.</p>
+    </div>
+    <ul class="ruled">
+      <li><b>Day-2 QMS, SharePoint &amp; Confluence Sync</b>Run standalone, stdlib-only <code>integrations/doc_sync</code> against MasterControl/Windchill/Arena export drops, SMB shares, SharePoint Online (Microsoft Graph), or Confluence. Uploads over collection-scoped <code>/api/v1</code> keys, deduplicates by SHA-256, logs append-only JSONL, and flags revision chains automatically.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/integrations/doc_sync/README.md">[doc_sync]</a></li>
+      <li><b>Tamper-Evident Audit Evidence Packets</b>Download a timestamped, SHA-256-sealed Markdown or JSON Evidence Packet directly from Ask (or via <code>scripts/evidence_packet.py</code>) containing the question, answer, deterministic check verdict, superseded warnings, markings, and verbatim excerpts — verifiable offline with <code>evidence_packet.py verify</code>.</li>
+      <li><b>Spreadsheets, NCR Logs &amp; PRA Fault Trees</b>CSV/XLSX registers become read-only SQL tables (5-second sandbox) — never shredded into embeddings. Optional <code>ENABLE_PRA</code> reads Open-PSA MEF and SAPHIRE MAR-D fault/event trees into citable passages and SQL cut-set tables.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/PRA.md">[PRA]</a></li>
+      <li><b>Governed MCP for Engineering Tools</b>Serve the exact same controlled corpus to Claude Code, Cursor, Codex, or internal scripts at <code>/mcp</code> with read-only-by-default, expiring, collection-scoped tokens and per-call audit logs. No delete tool exists.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="supply-chain">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">For your ISSO, CISO &amp; IT Security team</p>
+      <h2>Verifiable supply chain. Zero cloud dependency.</h2>
+      <p>Clio is MIT-licensed software inside your existing authorization — not a SaaS vendor asking for FedRAMP. Every control below is verifiable against the running container.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">[ASSESSMENT]</a></p>
+    </div>
+    <table class="table-clean">
+      <thead><tr><th>Requirement</th><th>How Clio meets &amp; proves it</th></tr></thead>
+      <tbody>
+        <tr><th>Data boundary &amp; CUI</th><td><b>One process, one port (8473), one volume (<code>DATA_DIR</code>).</b> Local embeddings &amp; ONNX reranker run inside the container. CUI / local-only markings block cloud models, external agents, webhooks, and static exports; <code>OFFLINE_MODE=1</code> disables every outbound AI/hub path.</td></tr>
+        <tr><th>Fail-closed hardening</th><td><b><code>CLIO_PROFILE=secure</code></b> turns on offline mode, MCP tool-call auditing, <code>TRUST_NO_ONE</code> (prompt-injection + PII scan on ingest), 90-day token max, and <strong>refuses to start</strong> if exposed unauthenticated. Hardened Compose runs non-root <code>uid 10001</code>, read-only rootfs, <code>cap_drop: ALL</code>.</td></tr>
+        <tr><th>Signed images &amp; SBOMs</th><td>Every published GHCR image is <b>keyless-signed with Sigstore Cosign</b> and carries an attached <b>OCI SPDX SBOM</b> + <b>SLSA Build Provenance</b> (<code>mode=max</code>). Verify signature, extract both JSONs, and pin by immutable SHA-256 digest with one command: <code>bash scripts/verify_image.sh</code>.</td></tr>
+        <tr><th>Live egress proof</th><td>Run <code>docker exec clio python scripts/preflight.py --probe --strict --json</code> to generate a machine-readable egress table from live settings, and <code>sh scripts/check_deployment.sh https://clio.internal</code> from outside the VM to prove TLS, headers, and zero port-8473 bypass.</td></tr>
+        <tr><th>Air-gapped delivery</th><td><code>scripts/package_image.sh --offline-bundle</code> bakes models into a single tarball you carry across the gap, load into Docker or Apptainer (<code>--nv</code> for GPU), and verify on arrival with <code>preflight.py</code>.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/AIRGAP.md">[AIRGAP]</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="band" id="pilot">
+  <div class="wrap" style="padding-block: clamp(3rem, 7vw, 5rem);">
+    <p class="eyebrow" style="color:var(--band-soft);">30-day controlled-document pilot</p>
+    <h2 style="font-size: clamp(2rem, 5vw, 3.6rem); margin-top: 0.6rem;">Verify the image. Run a hardened pilot today.</h2>
+    <p class="lede" style="margin-top: 0.9rem;">Do not buy document AI on a vendor demo. Verify our signed image, deploy in <code>secure</code> mode on one VM, index 20–50 controlled records, and score 15 real engineering/audit questions with <code>scripts/pilot_eval.py</code>.</p>
+
+    <div class="cmd">
+      <div class="cmd-head"><span>1 · Verify Sigstore signature &amp; extract SPDX SBOM + SLSA provenance</span><button class="copy" type="button" data-copy="cmd-verify">Copy</button></div>
+      <pre id="cmd-verify">curl -fsSL -o verify_image.sh https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/verify_image.sh
+bash verify_image.sh ghcr.io/jordanboyce/clio:latest --out ./supply-chain</pre>
+    </div>
+
+    <div class="cmd">
+      <div class="cmd-head"><span>2 · Deploy hardened (CLIO_PROFILE=secure, OFFLINE_MODE=1, read-only rootfs, uid 10001)</span><button class="copy" type="button" data-copy="cmd-secure">Copy</button></div>
+      <pre id="cmd-secure">curl -fsSL -o install-clio.sh https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/install.sh
+bash install-clio.sh --dry-run
+bash install-clio.sh --mode secure --image latest</pre>
+    </div>
+
+    <div class="cta-links">
+      <a href="handout.html">Download 2-page PDF leave-behind</a>
+      <a href="deck.html">View conference slide deck</a>
+      <a href="https://github.com/jordanboyce/clio/blob/master/docs/ASSESSMENT.md">ISSO Assessment Kit (NIST 800-53)</a>
+      <a href="https://github.com/jordanboyce/clio/blob/master/docs/QUALITY_PILOT.md">AS9100 Quality Pilot Kit</a>
+      <a href="https://github.com/jordanboyce/clio/blob/master/docs/ADOPTERS.md">Start &amp; Pilot Guide</a>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="wrap">
+    <p>Clio is MIT-licensed software, not a certification. Compliance (AS9100, NIST 800-171, CMMC, ITAR/EAR) remains your environment’s assessment; Clio keeps records where your controls require them and gives assessors verifiable evidence.</p>
+    <p>All part numbers, lots, NCRs, and procedures shown in the simulator are fictional records from <code>tests/fixtures/quality_bench/</code>.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  // 1. Revision safety toggle
+  var btnBefore = document.getElementById('rev-before');
+  var btnAfter = document.getElementById('rev-after');
+  var rankBefore = document.getElementById('rank-before');
+  var rankAfter = document.getElementById('rank-after');
+  function setRevMode(after) {
+    btnBefore.setAttribute('aria-pressed', after ? 'false' : 'true');
+    btnAfter.setAttribute('aria-pressed', after ? 'true' : 'false');
+    rankBefore.hidden = after;
+    rankAfter.hidden = !after;
+  }
+  btnBefore.addEventListener('click', function () { setRevMode(false); });
+  btnAfter.addEventListener('click', function () { setRevMode(true); });
+
+  // 2. Q&A tabs
+  document.querySelectorAll('[data-tabs]').forEach(function (list) {
+    var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    function select(index, focus) {
+      tabs.forEach(function (tab, i) {
+        var on = i === index;
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.tabIndex = on ? 0 : -1;
+        var panel = document.getElementById(tab.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !on;
+      });
+      if (focus) tabs[index].focus();
+    }
+    tabs.forEach(function (tab, i) {
+      tab.addEventListener('click', function () { select(i, false); });
+      tab.addEventListener('keydown', function (event) {
+        var step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        select((i + step + tabs.length) % tabs.length, true);
+      });
+    });
+  });
+
+  // 3. Simulate LLM error toggle (shows deterministic code verifier catching wrong figure / polarity flip)
+  var btnErr = document.getElementById('btn-hallucinate');
+  var errOn = false;
+  btnErr.addEventListener('click', function () {
+    errOn = !errOn;
+    btnErr.setAttribute('aria-pressed', errOn ? 'true' : 'false');
+    btnErr.textContent = errOn ? 'Showing simulated LLM error (click to restore verified answer)' : 'Simulate LLM error (test code verifier)';
+    document.querySelectorAll('[data-clean]').forEach(function (el) { el.hidden = errOn; });
+    document.querySelectorAll('[data-error]').forEach(function (el) { el.hidden = !errOn; });
+  });
+
+  // 4. Citation click highlights passage
+  document.querySelectorAll('.src-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var target = document.getElementById(btn.getAttribute('data-src'));
+      if (!target) return;
+      target.parentNode.querySelectorAll('.passage').forEach(function (p) { p.classList.remove('is-lit'); });
+      target.classList.add('is-lit');
+    });
+  });
+
+  // 5. Copy buttons
+  document.querySelectorAll('.copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var pre = document.getElementById(btn.getAttribute('data-copy'));
+      if (!pre) return;
+      try {
+        navigator.clipboard.writeText(pre.textContent).then(function () {
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1600);
+        });
+      } catch (e) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>

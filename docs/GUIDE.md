@@ -30,12 +30,13 @@ Her symbols are an open scroll, a chest of books, tablets and a stylus, and
 her work was to see that deeds and events were written down so they would not
 be forgotten. That is the job here too. The record remembers.
 
+[Start & Pilot Guide](ADOPTERS.md) · [Regulated Engineering](regulated.html) · [Slide Deck](deck.html) · [2-Page Handout](handout.html) ·
 [Deployment](DEPLOYMENT.md) · [How Clio retrieves](RETRIEVAL.md) · [Architecture](ARCHITECTURE.md) ·
 [Library](RESEARCH.md) · [Deep search for agents](AGENTIC_RESEARCH.md) ·
 [On-prem](ONPREM.md) · [Behind a corporate firewall](ENTERPRISE.md) · [App API](APP_API.md) ·
-[Search on a static website](STATIC_SEARCH.md) ·
-[Roadmap](ROADMAP.md) · [The name](BRAND.md) ·
-[Supplier quality pilot](QUALITY_PILOT.md) · [Provenance](PROVENANCE.md) · [PRA models](PRA.md) · [Engineering conventions](ENGINEERING.md)
+[Search on a static website](STATIC_SEARCH.md) · [Assessment Kit](ASSESSMENT.md) ·
+[Roadmap](ROADMAP.md) · [The name](BRAND.md) · [Presenting](PRESENTING.md) ·
+[Supplier quality pilot](QUALITY_PILOT.md) · [Provenance](PROVENANCE.md) · [PRA models](PRA.md) · [Financial analysis](FINANCE.md) · [Engineering conventions](ENGINEERING.md)
 
 ---
 
@@ -113,7 +114,27 @@ your own sources.
 Pick one. Every route ends at http://localhost:8473, reachable from this
 machine only, with nothing to configure and no sign-in.
 
-**Docker, prebuilt image** (nothing to build; the models are already inside)
+**Guided hardened installer (recommended — zero clone, prebuilt image)**
+
+Generates an inspectable `./clio` folder with a hardened `docker-compose.yml`
+and a private `.env` (`chmod 600`), pulls the prebuilt GHCR image, waits for
+`/readyz`, and runs `scripts/preflight.py`:
+
+```bash
+# Linux / macOS (add --mode team or --mode secure for hardened / offline posture)
+curl -fsSL -o install-clio.sh https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/install.sh
+bash install-clio.sh --dry-run
+bash install-clio.sh
+```
+
+```powershell
+# Windows (PowerShell)
+Invoke-WebRequest -UseBasicParsing -OutFile install-clio.ps1 https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/install.ps1
+.\install-clio.ps1 -DryRun
+.\install-clio.ps1
+```
+
+**Docker, prebuilt image** (single command; the models are already inside)
 
 ```bash
 docker pull ghcr.io/jordanboyce/clio:latest
@@ -122,20 +143,23 @@ docker run -d --name clio --restart unless-stopped -p 127.0.0.1:8473:8473 -e BIN
 
 Each command is one line, so it pastes the same into a Linux or macOS shell,
 PowerShell or the Windows command prompt. The image is public: no
-`docker login`. Your sources, indexes and settings live in the `clio-data`
-volume, so the container can be replaced at any time without losing them.
-`--restart unless-stopped` starts it again after a reboot.
+`docker login`. Every published image is signed with **Sigstore Cosign** and
+carries an attached **OCI SPDX SBOM** and **SLSA Build Provenance** — verify
+all three before pulling with `bash scripts/verify_image.sh`. Your sources,
+indexes and settings live in the `clio-data` volume, so the container can be
+replaced at any time without losing them. `--restart unless-stopped` starts it
+again after a reboot.
 
-| Image | Download / on disk | What it is |
-|---|---|---|
-| `ghcr.io/jordanboyce/clio:latest` | 1.3 GB / 4.4 GB | Everything, including OCR for scanned PDFs and audio transcription |
-| `ghcr.io/jordanboyce/clio:slim` | 0.45 GB / 1.5 GB | No PyTorch, OCR or transcription; search, reranking, chat, the Library and every MCP tool |
-| `ghcr.io/jordanboyce/clio:bge`, `:bge-slim` | about the same | The same two, built around `BAAI/bge-small-en-v1.5` instead of `all-MiniLM-L6-v2` |
-| `ghcr.io/jordanboyce/clio:gpu` | about 3× `:latest` | `:latest` with CUDA builds, so search, reranking and transcription run on an NVIDIA GPU. Run it with `--gpus all`; see [Running on a GPU](DEPLOYMENT.md#running-on-a-gpu) |
-| `ghcr.io/jordanboyce/clio:bge-gpu` | about the same | `:gpu` built around `BAAI/bge-small-en-v1.5`, as `:bge` is to `:latest` |
+| Image | What it is |
+|---|---|
+| `ghcr.io/jordanboyce/clio:slim` | Search, reranking, chat, the Library, built-in local models (`llama.cpp`) and every MCP tool, with CUDA 12 GPU auto-detection on `amd64` (no OCR or transcription) |
+| `ghcr.io/jordanboyce/clio:latest` | Everything, adding OCR for scanned PDFs and Whisper transcription of audio and video, with CUDA 12 GPU auto-detection on `amd64` and automatic CPU fallback (`--gpus all`) |
+| `ghcr.io/jordanboyce/clio:bge`, `:bge-slim` | The same two, built around `BAAI/bge-small-en-v1.5` instead of `all-MiniLM-L6-v2` |
+| `ghcr.io/jordanboyce/clio:gpu`, `:bge-gpu` | Alias tags pointing to `:latest` and `:bge` for existing scripts |
 
-Every release is also tagged by its version (`:1.19.0`, `:1.19.0-slim`,
-`:1.19.0-bge`, `:1.19.0-bge-slim`, `:1.19.0-gpu`, `:1.19.0-bge-gpu`); name one to stay on it. Read
+Every release is also tagged by its version (`:1.28.0`, `:1.28.0-slim`,
+`:1.28.0-bge`, `:1.28.0-bge-slim`); name one (or pin a `sha256:` digest from
+`scripts/verify_image.sh`) to stay on a release. Read
 [docs/AIRGAP.md](AIRGAP.md#changing-the-embedding-model) before moving an
 existing install to or from a `bge` image.
 

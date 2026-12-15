@@ -11,6 +11,7 @@ network where other people can reach it.
     python scripts/setup.py --open          # only this machine, no password
     python scripts/setup.py --password      # others on the network; generates a password
     python scripts/setup.py --password XYZ  # ... with a password you choose
+    python scripts/setup.py --secure        # hardened secure profile (OFFLINE_MODE=1, CLIO_PROFILE=secure)
     python scripts/setup.py --show          # report the current choice and stop
 
 run.sh and run.bat call it on first run. Docker users run it before
@@ -156,15 +157,38 @@ def read_env(path: str = ENV_PATH, template: str = TEMPLATE_PATH) -> "tuple[str,
         return f.read(), False
 
 
+def apply_secure_profile(text: str, allowed_hosts: Optional[str] = None) -> str:
+    """Enable the hardened secure profile (CLIO_PROFILE=secure, OFFLINE_MODE=1)."""
+    text = set_key(text, "CLIO_PROFILE", "secure")
+    text = set_key(text, "OFFLINE_MODE", "1")
+    if allowed_hosts:
+        text = set_key(text, "ALLOWED_HOSTS", allowed_hosts)
+    return text
+
+
+def _chmod_owner_only(path: str) -> None:
+    """Restrict a secret-bearing file to owner read/write on POSIX systems."""
+    if os.name == "posix":
+        os.chmod(path, 0o600)
+
+
 def write_env(text: str, path: str = ENV_PATH, backup: str = BACKUP_PATH) -> bool:
-    """Write .env, keeping the previous file as .env.bak. Returns whether a
-    backup was made."""
+    """Write .env with owner-only permissions on POSIX, keeping the previous
+    file as .env.bak. Returns whether a backup was made."""
     backed_up = False
     if os.path.exists(path):
         shutil.copyfile(path, backup)
+        _chmod_owner_only(backup)
         backed_up = True
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    if os.name == "posix":
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(path, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        _chmod_owner_only(path)
+    else:
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
     return backed_up
 
 
@@ -228,6 +252,11 @@ def main(argv=None) -> int:
                            "require this password (generated when omitted)")
     mode.add_argument("--show", action="store_true",
                       help="print the current choice and exit")
+    parser.add_argument("--secure", action="store_true",
+                        help="enable CLIO_PROFILE=secure and OFFLINE_MODE=1 "
+                             "(implies --password when combined with network access)")
+    parser.add_argument("--allowed-hosts", default="", metavar="HOSTS",
+                        help="comma-separated hostnames Clio answers to (ALLOWED_HOSTS)")
     parser.add_argument("--env", default=ENV_PATH, help=argparse.SUPPRESS)
     parser.add_argument("--template", default=TEMPLATE_PATH, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -252,6 +281,15 @@ def main(argv=None) -> int:
             return 2
         password = args.password or secrets.token_urlsafe(24)
         generated = not args.password
+    elif args.secure and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        # Non-interactive --secure without --open or --password: keep loopback if
+        # no network exposure was requested, preserving existing password if any.
+        existing_p = posture(text)
+        if existing_p["reachable"] and not existing_p["password_set"]:
+            password = secrets.token_urlsafe(24)
+            generated = True
+        else:
+            password = get_key(text, "AUTH_PASSWORD") or ""
     elif sys.stdin.isatty() and sys.stdout.isatty():
         password, generated = ask_choice(existed, text)
         if password is None:
@@ -267,6 +305,10 @@ def main(argv=None) -> int:
         print("Re-run `python scripts/setup.py` to change it.")
 
     new_text = apply_choice(text, password or None)
+    if args.secure:
+        new_text = apply_secure_profile(new_text, allowed_hosts=args.allowed_hosts.strip() or None)
+    elif args.allowed_hosts.strip():
+        new_text = set_key(new_text, "ALLOWED_HOSTS", args.allowed_hosts.strip())
     backed_up = write_env(new_text, args.env, BACKUP_PATH if args.env == ENV_PATH
                           else args.env + ".bak")
 
@@ -274,11 +316,15 @@ def main(argv=None) -> int:
     print(f"{'Updated' if existed else 'Created'} {_display_path(args.env)}"
           + (" (previous copy kept as .env.bak)" if backed_up else ""))
     print("  " + describe(new_text).replace("\n", "\n  "))
+    if args.secure:
+        print("  Profile:        secure (CLIO_PROFILE=secure, OFFLINE_MODE=1)")
     if password and generated:
         print()
         print(f"Generated password: {password}")
         print("It is stored in .env; this is the only time it is printed.")
     print()
+    if args.secure:
+        print("Verify posture: `python scripts/preflight.py`")
     print("Next: `python main.py` or `./run.sh`, or for Docker `docker compose up -d`")
     print("(a running container is recreated with the new settings).")
     return 0

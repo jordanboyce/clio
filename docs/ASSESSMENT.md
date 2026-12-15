@@ -97,13 +97,24 @@ not have to read about.
 ## Supply chain
 
 - MIT-licensed, full source on GitHub; no binary blobs.
-- Container image build from a pinned base; `Dockerfile` and lockfiles are
-  inspectable, and a dependency-audit workflow runs on every push.
-- An SBOM for the exact image you run takes one command:
+- Container images build from a pinned base with pinned lockfiles (`constraints*.txt`)
+  and pinned GitHub Actions; `pip-audit` and `npm audit` run in CI on every push.
+- Every published GHCR image is **keyless-signed with Sigstore Cosign** and
+  carries an attached **OCI SPDX SBOM** and **SLSA Build Provenance**
+  (`provenance: mode=max`). Verify the signature, extract both attestations,
+  and get the immutable digest to pin in one command:
+
+```bash
+bash scripts/verify_image.sh ghcr.io/jordanboyce/clio:latest --out ./supply-chain
+```
+
+- Or inspect manually with `cosign verify` and
+  `docker buildx imagetools inspect <image>@<digest> --format '{{json .SBOM}}'`.
+  For standalone CycloneDX output on a locally built tarball, `syft` still works:
   `syft ghcr.io/jordanboyce/clio:<tag> -o cyclonedx-json > clio-sbom.json`.
-  Generated SBOMs are not yet attached to releases; pin the image by digest
-  when you pull it ([docs/ONPREM.md](ONPREM.md)) and the SBOM you generate
-  describes exactly what you run.
+- For audit-ready Q&A records, Ask exports **SHA-256-sealed Evidence Packets**
+  in one click, and `python scripts/evidence_packet.py verify packet.json`
+  re-verifies the integrity seal and deterministic answer check offline.
 
 ## Vocabulary
 

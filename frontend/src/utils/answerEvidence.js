@@ -159,3 +159,111 @@ export function answerWithReferences(message) {
     ? `${message.content}\n\nRetrieved evidence (review before relying on the answer):\n\n${references.join('\n\n')}`
     : message.content
 }
+
+async function sha256Hex(text) {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+      const bytes = new TextEncoder().encode(String(text || ''))
+      const hash = await crypto.subtle.digest('SHA-256', bytes)
+      return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
+    }
+  } catch { /* plain-HTTP contexts may not expose crypto.subtle */ }
+  return ''
+}
+
+// Build a self-contained, audit-ready Markdown Evidence Packet for quality,
+// engineering, or compliance reviews (matches services/evidence_packet.py).
+export async function buildEvidencePacket({ question = '', message = {}, collection = '' } = {}) {
+  const exportedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const sources = message.sources || []
+  const checks = message.answer_checks || []
+  const uncited = message.uncited_claims || []
+  const superseded = sources
+    .map((s, i) => (s?.superseded_by ? { n: i + 1, filename: s.filename, superseded_by: s.superseded_by } : null))
+    .filter(Boolean)
+  const markings = [...new Set(
+    sources.flatMap(s => [s?.classification, s?.sensitivity]).filter(Boolean)
+  )].sort()
+
+  const verdict = (checks.length || uncited.length || superseded.length)
+    ? 'REVIEW REQUIRED (see deterministic verification findings below)'
+    : 'PASS (all checked specifics matched cited passages; no superseded sources)'
+
+  const canonical = JSON.stringify({
+    exported_at: exportedAt,
+    collection: String(collection || ''),
+    question: String(question || ''),
+    answer: String(message.content || ''),
+    answer_checks: checks,
+    uncited_claims: uncited,
+    sources: sources.map((s, i) => ({
+      n: i + 1,
+      filename: s?.filename || '',
+      document_id: s?.document_id || '',
+      page_number: s?.page_number ?? null,
+      superseded_by: s?.superseded_by || null,
+      text_snippet: s?.text_snippet || '',
+    })),
+  })
+  const digest = await sha256Hex(canonical)
+
+  const lines = [
+    '# Clio Audit Evidence Packet',
+    '',
+    '> Self-contained record for peer, quality, or compliance review. Keep a human reviewer responsible for decisions and verify wording, dates, and exceptions in the originals.',
+    '',
+    '## Record Metadata',
+    '',
+    '| Field | Value |',
+    '|---|---|',
+    '| Schema | `clio.evidence-packet.v1` |',
+    `| Exported (UTC) | \`${exportedAt}\` |`,
+  ]
+  if (digest) lines.push(`| Integrity (SHA-256) | \`${digest}\` |`)
+  if (collection) lines.push(`| Collection | ${collection} |`)
+  if (message.provider || message.model) {
+    lines.push(`| Model | \`${[message.provider, message.model].filter(Boolean).join(' / ')}\` |`)
+  }
+  if (markings.length) lines.push(`| Markings | ${markings.join(', ')} |`)
+  lines.push(`| Deterministic check | **${verdict}** |`)
+
+  lines.push('', '## Question', '', question || '_(no question recorded)_')
+  lines.push('', '## Answer', '', message.content || '_(empty answer)_')
+  lines.push('', '## Deterministic Verification Findings', '', '- Method: `deterministic_code (services/answer_check.py, no LLM)`')
+
+  if (!checks.length && !uncited.length && !superseded.length) {
+    lines.push('- Findings: None — all checked figures, dates, identifiers, quotes, bounds, and polarity checks matched cited passages.')
+  } else {
+    for (const c of checks) {
+      lines.push(`- **Cited sentence check (${c.reason || 'mismatch'}):** ${(c.missing || []).join(', ')}`)
+    }
+    for (const u of uncited) {
+      lines.push(`- **Uncited sentence specific not in evidence:** ${(u.missing || []).join(', ')}`)
+    }
+    for (const sup of superseded) {
+      lines.push(`- **Superseded source cited:** \`[Source ${sup.n}]\` ${sup.filename} (replaced by \`${sup.superseded_by}\`)`)
+    }
+  }
+
+  lines.push('', '## Cited & Retrieved Evidence', '')
+  if (!sources.length) {
+    lines.push('_No source passages were attached._')
+  } else {
+    sources.forEach((source, index) => {
+      const location = source.page_number ? `, page / section ${source.page_number}` : ''
+      const bits = []
+      if (source.document_id) bits.push(`doc \`${source.document_id}\``)
+      if (source.classification) bits.push(`classification \`${source.classification}\``)
+      if (source.sensitivity) bits.push(`sensitivity \`${source.sensitivity}\``)
+      if (source.superseded_by) bits.push(`**OLDER VERSION — replaced by \`${source.superseded_by}\`**`)
+      lines.push(`### [Source ${index + 1}] ${source.filename || 'Source'}${location}`)
+      if (bits.length) lines.push(`(${bits.join('; ')})`)
+      lines.push('')
+      for (const sline of String(source.text_snippet || '').split('\n')) {
+        lines.push(`> ${sline}`)
+      }
+      lines.push('')
+    })
+  }
+  return lines.join('\n').trimEnd() + '\n'
+}

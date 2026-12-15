@@ -620,6 +620,18 @@
                     <Copy v-else :size="11" />
                     <span class="text-xs">{{ copiedMessageIndex === index ? 'Copied' : 'Copy with evidence' }}</span>
                   </button>
+                  <button
+                    v-if="msg.content && !msg.streaming"
+                    type="button"
+                    class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-base-content/50 hover:text-base-content gap-1"
+                    title="Download a timestamped, SHA-256-sealed Markdown Evidence Packet for quality, engineering, or audit review"
+                    aria-label="Download audit evidence packet"
+                    data-testid="download-evidence-packet"
+                    @click="downloadEvidencePacket(msg, index)"
+                  >
+                    <Download :size="11" aria-hidden="true" />
+                    <span class="text-xs">Evidence packet</span>
+                  </button>
                   <!-- [Source N] becomes a real citation, page included, with a
                        reference list built from each source's own record. -->
                   <button
@@ -858,7 +870,7 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, toRef } fro
 import { aiText } from '../utils/terminology'
 import http from '../utils/http'
 import AnswerEvidence from './AnswerEvidence.vue'
-import { answerWithReferences } from '../utils/answerEvidence'
+import { answerWithReferences, buildEvidencePacket } from '../utils/answerEvidence'
 import { answerWithCitations, citeSources, copyRich, styleLabel, useCitationStyle } from '../utils/citations.js'
 import { countOf } from '../utils/format'
 import { researchApi } from '../utils/researchApi.js'
@@ -1353,6 +1365,29 @@ const copyMessage = async (msg, index) => {
     if (copyResetTimer) clearTimeout(copyResetTimer)
     copyResetTimer = setTimeout(() => { copiedMessageIndex.value = null }, 1600)
   }
+}
+
+const downloadEvidencePacket = async (msg, index) => {
+  if (!msg?.content) return
+  let question = ''
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (messages.value[i]?.role === 'user') {
+      question = messages.value[i].content || ''
+      break
+    }
+  }
+  const collectionName = collectionStore.currentCollection?.name || collectionStore.currentCollectionId || ''
+  const markdown = await buildEvidencePacket({ question, message: msg, collection: collectionName })
+  const slug = (question || activeSessionTitle.value || 'evidence')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'evidence'
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `clio-evidence-${slug}.md`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(link.href)
 }
 
 const citationStyle = useCitationStyle()

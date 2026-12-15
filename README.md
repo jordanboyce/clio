@@ -82,7 +82,30 @@ add your own sources.
 
 ## Installation
 
-### Docker
+### Guided installer (Docker, prebuilt image)
+
+Creates a small `./clio` folder with a hardened `docker-compose.yml` and a
+private `.env` file, pulls the prebuilt image from GHCR (no build step), waits
+for `/readyz`, and runs `scripts/preflight.py` to report where data can go:
+
+```bash
+# Linux / macOS (inspect first, preview with --dry-run, or add --mode team / --mode secure)
+curl -fsSL https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/install.sh -o install-clio.sh
+bash install-clio.sh --dry-run
+bash install-clio.sh
+```
+
+```powershell
+# Windows (PowerShell)
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/jordanboyce/clio/master/scripts/install.ps1 -OutFile install-clio.ps1
+.\install-clio.ps1 -DryRun
+.\install-clio.ps1
+```
+
+See [Start here: installing and piloting Clio](docs/ADOPTERS.md) for solo, team,
+GPU, hardened (`--mode secure`), and 30-day pilot walkthroughs.
+
+### Docker (single command)
 
 ```bash
 docker run -d --name clio --restart unless-stopped -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:latest
@@ -176,24 +199,28 @@ collection**, so set a password before exposing it to others:
 
 ```bash
 python scripts/setup.py              # asks: only me, or others on my network?
+python scripts/setup.py --secure     # enables CLIO_PROFILE=secure + OFFLINE_MODE=1 (0600 .env)
 ```
 
 or set `AUTH_PASSWORD=choose-a-long-passphrase` and `BIND_ADDRESS=0.0.0.0` in
 `.env`. Beyond a trusted LAN, place a TLS reverse proxy or Tailscale in front
 ([DEPLOYMENT.md](docs/DEPLOYMENT.md)). Organisations with single sign-on get
-per-person collections and sharing ([IDENTITY.md](docs/IDENTITY.md)).
+per-person collections and sharing ([IDENTITY.md](docs/IDENTITY.md)). Every
+published GHCR image is keyless-signed with **Sigstore Cosign** and carries an
+attached **OCI SPDX SBOM** and **SLSA Build Provenance** — verify all three and
+get a pinned digest with `bash scripts/verify_image.sh`.
 
 ## Features
 
 | | |
 |---|---|
-| **Ask** | Answers grounded in your sources, with citations and a deterministic check for unsupported specifics. **Deep search** breaks a multi-part question into focused searches and reports the gaps. Run cloud models, Ollama, or built-in **Local Models** (`llama.cpp`). |
+| **Ask** | Answers grounded in your sources, with citations, a deterministic code check for unsupported specifics and polarity/bound inversions, and one-click SHA-256-sealed **Audit Evidence Packets** (`scripts/evidence_packet.py verify`). **Deep search** breaks a multi-part question into focused searches and reports the gaps. Run cloud models, Ollama, or built-in **Local Models** (`llama.cpp`). |
 | **Find** | Hybrid semantic and keyword search with a local reranker, visual **Source-Highlight Map**, and optional AI-answer-first results — no model required. Codes, names, numbers and quotations stay intact. |
 | **Tables** | CSV and XLSX become typed tables; counts, sums and filters run as read-only SQL, plus opt-in deterministic financial analysis (`ENABLE_FINANCE`) and PRA fault/event trees (`ENABLE_PRA`). |
-| **Sources** | PDF, Office, Markdown, HTML, more than sixty programming languages split by symbol, safe UTF-8 text fallback (`INDEX_UNKNOWN_TEXT_FILES`), scanned pages (OCR), audio and video (transcribed) and images. Watched folders and git repositories stay in sync on schedule, interrupted jobs resume from checkpoints, and source updates surface downstream impact. |
+| **Sources** | PDF, Office, Markdown, HTML, more than sixty programming languages split by symbol, safe UTF-8 text fallback (`INDEX_UNKNOWN_TEXT_FILES`), scanned pages (OCR), audio and video (transcribed) and images. Watched folders and git repositories stay in sync on schedule, standalone [doc_sync](integrations/doc_sync/README.md) connects QMS drops, SharePoint and Confluence over `/api/v1`, interrupted jobs resume from checkpoints, and source updates surface downstream impact. |
 | **Library** | What each source is and how sources connect: interactive multi-lens **Map** (`Sources`, `Concepts`, `People`) with document links, citations, front matter, and replacement edges, plus **Tasks & skills** citing governing sources. For papers and books, screening against a question with verified quotes and citation checks. ([guide](docs/RESEARCH.md)) |
 | **Reports** | Briefings, summaries, timelines, study guides and FAQs written from a collection, with citations to review before sharing. |
-| **Governance** | Audit trail, sensitivity labels, hardened classification markings that travel across copies, bundles and re-indexes, disclosure exports, and content-policy scanning. |
+| **Governance** | Audit trail, sensitivity labels, hardened classification markings that travel across copies, bundles and re-indexes, disclosure exports, SHA-256 Audit Evidence Packets, and content-policy scanning. |
 | **Publishing** | Export a collection as a static website with in-browser search, interactive knowledge graph, source-highlight map, approved answers and offline reader. ([guide](docs/STATIC_SEARCH.md)) |
 
 ### A look around
@@ -239,6 +266,18 @@ network all run the same image.
 [ASSESSMENT.md](docs/ASSESSMENT.md).
 
 ## Documentation
+
+New to Clio? Start with [ADOPTERS.md](docs/ADOPTERS.md) (install, security
+check, and 30-day pilot), explore the [regulated engineering & AS9100 brief](docs/regulated.html)
+(with interactive revision-safety simulator), or share the
+[conference slide deck](docs/deck.html), [2-page technical handout](docs/handout.html),
+and [demo playbook](docs/PRESENTING.md).
+
+For enterprise Day-2 sync (QMS export folders, SharePoint/OneDrive, and
+Confluence over `/api/v1`), see [integrations/doc_sync](integrations/doc_sync/README.md).
+To verify Cosign image signatures and extract OCI SPDX SBOMs + SLSA provenance,
+run `bash scripts/verify_image.sh`; to verify SHA-256-sealed Audit Evidence
+Packets offline, run `python scripts/evidence_packet.py verify packet.json`.
 
 The [full guide](docs/GUIDE.md) covers every install route, client, setting,
 the API and the FAQ. See also [How Clio retrieves](docs/RETRIEVAL.md) ·
