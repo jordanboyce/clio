@@ -178,7 +178,17 @@ jobs:
           EMBEDDING_MODEL: ${{ matrix.embedding_model }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}"
-          docker pull --platform linux/amd64 "$image"
+          for attempt in 1 2 3; do
+            if docker pull --platform linux/amd64 "$image"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "docker pull failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "Transient docker pull failure (attempt $attempt/3); retrying in $((attempt * 5))s..." >&2
+            sleep $((attempt * 5))
+          done
           scripts/smoke_image.sh "$image" "$EMBEDDING_MODEL"
 
       - name: Tag the image
