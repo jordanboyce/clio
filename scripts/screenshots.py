@@ -263,6 +263,14 @@ def capture(base: str, collection: str, out: Path, themes: list[str], only: set[
         shoot(page, "02-find-results", theme)
         page.close()
 
+    def library(context, theme):
+        page = open_tab(context, theme, "research")
+        page.get_by_role("tab", name="Map").first.click()
+        page.wait_for_selector("[data-testid='research-map']", timeout=20_000)
+        page.wait_for_timeout(2500)
+        shoot(page, "07-library-map", theme)
+        page.close()
+
     def settings(context, theme):
         page = open_tab(context, theme, "settings")
         page.get_by_text("AI Providers", exact=True).first.click()
@@ -285,6 +293,7 @@ def capture(base: str, collection: str, out: Path, themes: list[str], only: set[
         "collections": simple("04-collections", "collections"),
         "reports": simple("05-reports", "generate"),
         "settings": settings,
+        "library": library,
     }
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=channel, headless=True,
@@ -312,7 +321,7 @@ def main() -> int:
     ap.add_argument("--collection", default="default")
     ap.add_argument("--out", default="docs/screenshots")
     ap.add_argument("--theme", choices=["light", "dark", "both"], default="both")
-    ap.add_argument("--only", help="comma-separated: ask,find,connect,collections,reports,settings")
+    ap.add_argument("--only", help="comma-separated: ask,find,connect,collections,reports,settings,library")
     ap.add_argument("--model", default="gemma3:4b", help="Ollama model for the Ask shot")
     ap.add_argument("--ollama-url", default="http://localhost:11434",
                     help="where the server reaches Ollama (host.docker.internal from a container)")

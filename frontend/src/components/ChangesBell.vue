@@ -36,6 +36,14 @@
             <span class="text-[11px] text-base-content/55 whitespace-nowrap">{{ ago(event.at) }}</span>
           </div>
           <div class="text-base-content/80">{{ event.summary }}<span v-if="event.branch" class="text-base-content/50"> · {{ event.branch }}</span></div>
+          <p
+            v-if="impactText(event)"
+            class="mt-1 text-xs text-warning-content/90 bg-warning/15 rounded px-1.5 py-0.5 truncate"
+            :title="impactTitle(event)"
+            data-testid="change-impact"
+          >
+            Affects {{ impactText(event) }}
+          </p>
           <ul v-if="files(event).length" class="mt-1 text-xs text-base-content/65 font-mono space-y-0.5">
             <li v-for="f in files(event).slice(0, 3)" :key="f.kind + f.name" class="truncate">
               <span :class="kindClass[f.kind]">{{ kindMark[f.kind] }}</span> {{ f.name }}
@@ -59,6 +67,7 @@ import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Activity } from 'lucide-vue-next'
 import { useChangesStore } from '../stores/changesStore'
 import { useCollectionStore } from '../stores/collectionStore'
+import { impactSummary } from '../utils/supersede'
 
 const changes = useChangesStore()
 const collectionStore = useCollectionStore()
@@ -71,6 +80,20 @@ const label = computed(() =>
     ? `${changes.unseen.length} new source update${changes.unseen.length === 1 ? '' : 's'}`
     : 'Source updates'
 )
+
+const impactText = (event) => impactSummary(event?.affects)
+const impactTitle = (event) => {
+  const a = event?.affects
+  if (!a) return ''
+  const names = [
+    ...(a.tasks || []).map(t => `Task: ${t.name}`),
+    ...(a.skills || []).map(s => `Skill: ${s.name}`),
+    ...(a.linked_from || []).map(d => d.filename),
+    ...(a.cited_by || []).map(d => d.filename),
+    ...(a.saved_answers || []).map(ans => `Answer: ${ans.question}`),
+  ].filter(Boolean)
+  return names.length ? `Affects: ${names.join(', ')}` : ''
+}
 
 // Added, changed and removed paths in one list, in that order.
 const files = (event) => [

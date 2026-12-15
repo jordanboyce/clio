@@ -106,9 +106,27 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
         if edge["says"] == "links to" and link["says"] != "links to":
             edge["says"] = link["says"]
 
+    # Owner-recorded replacements (services/supersede.py): old → current.
+    supersede_edges = 0
+    for doc in docs:
+        target = doc.get("superseded_by")
+        if not target or target not in ids or target in hidden or target == doc["document_id"]:
+            continue
+        edges.append({
+            "source": doc["document_id"],
+            "target": target,
+            "kind": "supersede",
+            "says": "replaced by",
+            "reason": doc.get("superseded_note") or "",
+            "external": False,
+        })
+        supersede_edges += 1
+
     nodes = []
     for doc in docs:
         paper = papers.get(doc["document_id"]) or {}
+        sup_target = doc.get("superseded_by")
+        sup_live = sup_target if (sup_target and sup_target not in hidden) else None
         nodes.append({
             "id": doc["document_id"],
             "type": "paper",
@@ -128,6 +146,8 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
             "analyzed": bool(paper.get("analyzed_at")),
             "cited_by": cited_by.get(doc["document_id"], 0),
             "cites": cites.get(doc["document_id"], 0),
+            "superseded_by": sup_live,
+            "superseded_by_filename": doc.get("superseded_by_filename") if sup_live else None,
         })
 
     external_nodes: List[dict] = []
@@ -199,6 +219,7 @@ def build_graph(store: ResearchStore, documents: List[dict], include_external: b
             "internal_edges": sum(1 for e in edges if not e["external"]),
             "external_nodes": len(external_nodes),
             "link_edges": sum(1 for e in edges if e.get("kind") == "link"),
+            "supersede_edges": supersede_edges,
             "missing_files": sum(1 for n in external_nodes if n.get("missing_file")),
         },
     }

@@ -1324,15 +1324,32 @@ def watch_sync_folder(request: SyncWatchRequest) -> SyncFolderRecord:
     summary="Updates feed: what changed in this collection's sources",
     tags=["documents"],
 )
-def list_changes(collection_id: str = "default", since: int = 0, limit: int = 50) -> dict:
+def list_changes(
+    collection_id: str = "default",
+    since: int = 0,
+    limit: int = 50,
+    include_impact: bool = True,
+) -> dict:
     """Source changes after event id ``since`` (oldest first). ``latest_id`` is
     the newest id in the collection; compare it with what you last saw to
-    know whether anything is new without fetching the events."""
+    know whether anything is new without fetching the events. When
+    ``include_impact`` is true, each event whose changed or removed files are
+    referenced elsewhere carries an ``affects`` summary."""
     try:
-        get_indexer(collection_id)
+        indexer = get_indexer(collection_id)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    return source_changes.list_events(collection_id, since_id=max(0, since), limit=limit)
+    payload = source_changes.list_events(collection_id, since_id=max(0, since), limit=limit)
+    if include_impact and payload.get("events"):
+        from services import document_connections
+
+        try:
+            payload["events"] = document_connections.attach_change_impact(
+                collection_id, indexer, payload["events"]
+            )
+        except Exception as e:  # noqa: BLE001 - impact is extra; never break the feed
+            logger.debug("Could not attach change impact for %s: %s", collection_id, e)
+    return payload
 
 
 def _sync_record(entry: dict) -> SyncFolderRecord:
@@ -2512,6 +2529,32 @@ def supersede_suggestions(collection_id: str = "default", limit: int = 50) -> di
         logger.warning(f"Supersede suggestions failed for {collection_id}: {e}")
         found = []
     return {"collection_id": collection_id, "suggestions": found}
+
+
+@router.get(
+    "/documents/{document_id}/connections",
+    summary="Everything in the collection connected to or depending on a source",
+    tags=["documents"],
+)
+def get_document_connections(document_id: str, collection_id: str = "default") -> dict:
+    """Return a source's links, citations, replacements, and collection objects
+    (tasks, skills, saved answers, coverage questions) that reference it.
+
+    Read access suffices; hidden/quarantined sources return 404 and never
+    appear as targets."""
+    try:
+        indexer = get_indexer(collection_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    from services import document_connections
+
+    result = document_connections.document_connections(collection_id, indexer, document_id)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id} not found in this collection",
+        )
+    return result
 
 
 @router.post(

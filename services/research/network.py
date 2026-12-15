@@ -996,7 +996,7 @@ def citation_network(graph_json: dict, seed: int = SEED) -> dict:
     stats = graph_json.get("stats") or {}
     # A map of notes and pages connects by links, not citations, and says so.
     kinds = {e.get("kind") or "citation" for e in graph_json.get("edges") or []}
-    kind = "links" if kinds == {"link"} else "connections" if "link" in kinds else "citation"
+    kind = "links" if kinds == {"link"} else "connections" if kinds - {"citation"} else "citation"
     return analyze(G, kind, seed=seed, node_texts=texts, sources=stats.get("papers"))
 
 

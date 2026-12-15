@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  connections,
   exportGraphJson,
   exportGraphMermaid,
   exportGraphMl,
   filterByYear,
+  mapInsights,
+  nodeRole,
   nodesInGroup,
   projectNetworkGraph,
   shortestPath,
@@ -135,5 +138,46 @@ describe('graph view exporters', () => {
     const mmd = exportGraphMermaid(shown)
     expect(mmd).toContain('graph LR')
     expect(mmd).toContain('n0 -->|governs| n1')
+  })
+})
+
+describe('supersede edges in connections, insights, and role copy', () => {
+  const shown = {
+    nodes: [
+      { id: 'v1', type: 'paper', form: 'document', label: 'Policy v1', superseded_by: 'v2', superseded_by_filename: 'Policy v2' },
+      { id: 'v2', type: 'paper', form: 'document', label: 'Policy v2' },
+      { id: 'sop', type: 'paper', form: 'document', label: 'Checkout SOP' },
+    ],
+    edges: [
+      { source: 'v1', target: 'v2', kind: 'supersede', says: 'replaced by', reason: 'Updated limits' },
+      { source: 'sop', target: 'v1', kind: 'link', says: 'links to' },
+    ],
+  }
+
+  it('routes supersede edges to replacedBy and replaces rather than citations', () => {
+    const v1Links = connections('v1', shown)
+    expect(v1Links.replacedBy.map(r => r.node.id)).toEqual(['v2'])
+    expect(v1Links.cites).toEqual([])
+    expect(v1Links.linkedFrom.map(r => r.node.id)).toEqual(['sop'])
+
+    const v2Links = connections('v2', shown)
+    expect(v2Links.replaces.map(r => r.node.id)).toEqual(['v1'])
+    expect(v2Links.citedBy).toEqual([])
+  })
+
+  it('tracks supersedeLinks separately in mapInsights and flags stale references in nodeRole', () => {
+    const insights = mapInsights(shown)
+    expect(insights.supersedeLinks).toBe(1)
+    expect(insights.citationLinks).toBe(0)
+    expect(insights.documentLinks).toBe(1)
+    expect(insights.orphans).toBe(0)
+
+    const v1Role = nodeRole(shown.nodes[0], { links: connections('v1', shown), shown })
+    expect(v1Role.some(r => r.key === 'replaced-by' && r.text.includes('Policy v2'))).toBe(true)
+    expect(v1Role.find(r => r.key === 'replaced-by').detail).toContain('Still referenced')
+
+    const v2Role = nodeRole(shown.nodes[1], { links: connections('v2', shown), shown })
+    expect(v2Role.some(r => r.key === 'replaces')).toBe(true)
+    expect(v2Role.some(r => r.key === 'alone')).toBe(false)
   })
 })

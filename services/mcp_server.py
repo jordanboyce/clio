@@ -3138,13 +3138,14 @@ def get_document_metadata(
       - schema_version: metadata schema version for compatibility checks
       - num_pages / num_chunks: document sizing
       - upload_timestamp: when it was indexed
-      - links: how it connects to the collection's other sources, once the
-        Library has read it (read_by_library). `properties` is its front
-        matter; `links_to` and `linked_from` list Markdown, wiki and HTML
-        links and front-matter values that name another source, each with
-        what it says ("links to", "reports to"). document_id null means the
-        file or title is not in this collection. Follow them to read a set of
-        notes or job descriptions the way they refer to one another.
+      - links: how this source connects to the rest of the collection. Holds
+        front-matter `properties`, `links_to` / `linked_from` (Markdown, wiki,
+        HTML and front-matter links), `cites` / `cited_by` (citations among
+        sources), `replaced_by` / `replaces` (owner-recorded replacements),
+        and any `tasks`, `skills`, `saved_answers` and `coverage_questions`
+        that cite it, plus a `summary` count of dependents. Follow these before
+        relying on a single source so you do not miss an amendment, replacement
+        or dependent procedure.
     """
     resolved_collection = _resolve_collection_id(collection_id)
     doc_info = _visible_document_info(resolved_collection, document_id)
@@ -3241,30 +3242,33 @@ def cite_sources(
 
 
 def _document_links_payload(collection_id: str, doc_info: dict[str, Any]) -> dict[str, Any]:
-    """A source's front matter and its links to and from the collection's
-    other sources, as the Library read them (services/research/doclinks.py)."""
-    from services.governance import is_hidden
-    from services.research import doclinks
-    from services.research.library import research_store
+    """A source's connections and dependents across the collection
+    (services/document_connections.py): links, citations, replacements, tasks,
+    skills, saved answers and coverage questions."""
+    from services import document_connections
 
     indexer = indexer_manager.get_indexer(collection_id)
-    linkable = [d for d in indexer.list_documents() if not is_hidden(d)]
-    visible = {d["document_id"] for d in linkable}
-    store = research_store(indexer)
-    links = doclinks.links_of(store, doc_info["document_id"], linkable, visible)
-    record = store.get_papers([doc_info["document_id"]]).get(doc_info["document_id"]) or {}
-
-    def brief(row: dict) -> dict:
-        return {"says": row["says"], "kind": row["kind"], "as_written": row["target"],
-                "document_id": row["document_id"], "title": row["title"], "filename": row["filename"],
-                "missing_file": row["missing_file"]}
-
-    return {
-        "read_by_library": bool(record.get("analyzed_at")),
-        "properties": record.get("properties") or {},
-        "links_to": [brief(r) for r in links["links_to"]],
-        "linked_from": [brief(r) for r in links["linked_from"]],
-    }
+    conn = document_connections.document_connections(collection_id, indexer, doc_info["document_id"])
+    if conn is None:
+        return {
+            "read_by_library": False,
+            "properties": {},
+            "links_to": [],
+            "linked_from": [],
+            "cites": [],
+            "cited_by": [],
+            "replaced_by": None,
+            "replaces": [],
+            "tasks": [],
+            "skills": [],
+            "saved_answers": [],
+            "coverage_questions": [],
+            "summary": {
+                "linked_from": 0, "cited_by": 0, "replaces": 0, "tasks": 0,
+                "skills": 0, "saved_answers": 0, "coverage_questions": 0, "total_dependents": 0,
+            },
+        }
+    return {k: v for k, v in conn.items() if k not in ("document_id", "filename")}
 
 
 def check_citations_sync(
@@ -4817,6 +4821,7 @@ def list_changes(
     collection_id: str | None = None,
     since_id: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=50)] = 20,
+    include_impact: bool = True,
 ) -> dict[str, Any]:
     """What changed in a collection's watched folders and git repositories.
 
@@ -4825,6 +4830,9 @@ def list_changes(
       - since_id: Return only events newer than this id. Pass the
         `latest_id` from your previous call to ask "anything new?".
       - limit: max events (default 20, cap 50), oldest first.
+      - include_impact: When true (default), events whose changed or removed
+        files are linked, cited or used by tasks/skills/saved answers include
+        an `affects` summary.
 
     Each event has an id, time, the source's label, a one-line summary
     ("3 added, 1 changed"), the file paths added/changed/removed (relative to
@@ -4834,10 +4842,18 @@ def list_changes(
     a task began. An empty list with an unchanged `latest_id` means nothing
     changed.
     """
-    from services import source_changes
+    from services import document_connections, source_changes
 
     resolved = _resolve_collection_id(collection_id)
     payload = source_changes.list_events(resolved, since_id=since_id, limit=limit)
+    if include_impact and payload.get("events"):
+        try:
+            indexer = indexer_manager.get_indexer(resolved)
+            payload["events"] = document_connections.attach_change_impact(
+                resolved, indexer, payload["events"]
+            )
+        except Exception:  # noqa: BLE001 - impact is extra; never break list_changes
+            logger.debug("Could not attach change impact for %s", resolved, exc_info=True)
     payload["corpus_version"] = _corpus_version(resolved)
     return _tool_response(payload, "list_changes")
 

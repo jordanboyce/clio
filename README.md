@@ -21,14 +21,17 @@ any other MCP client, through scoped, revocable tokens.
 - **Answers you can verify.** Each sentence cites the passage it draws on,
   and a citation opens that passage beside the original page. After every
   answer, a check written in plain code, not a second model, confirms that
-  the figures, dates, identifiers and quotations the answer states appear in
-  the passages it cites, and flags anything it cannot confirm for review.
-  When the sources do not settle a question, the answer says so.
+  the figures (digits and written-out numbers, including scale multipliers and
+  bound inversions), dates, identifiers, quotations and unambiguous negation
+  or prohibition inversions appear in the passages it cites, and flags
+  anything it cannot confirm for review. When the sources do not settle a
+  question, the answer says so.
 - **Your data stays with you.** Indexing, search and reranking run on your
-  own hardware, on its GPU when it has one. There are no accounts and no
-  telemetry. A hosted model, if you connect one, receives only the passages
-  relevant to a question, and `OFFLINE_MODE=1` turns off cloud providers and
-  model downloads entirely.
+  own hardware, on its GPU when it has one, and built-in **Local Models**
+  (`llama.cpp`) let you run GGUF models right inside Clio alongside Ollama or
+  cloud providers. There are no accounts and no telemetry. A hosted model, if
+  you connect one, receives only the passages relevant to a question, and
+  `OFFLINE_MODE=1` turns off cloud providers and model downloads entirely.
 - **One image, from a laptop to an air gap.** The same MIT-licensed container
   serves a single user, a team behind single sign-on, or a disconnected
   network.
@@ -89,29 +92,31 @@ Sources, indexes and settings live in the `clio-data` volume, so the container
 can be replaced at any time. To update, pull the image, remove the container
 and run the same command again.
 
-| Image | Download | Contents |
-|---|---|---|
-| `ghcr.io/jordanboyce/clio:slim` | 0.44 GB | Search, reranking, chat, the Library and every MCP tool |
-| `ghcr.io/jordanboyce/clio:latest` | 1.25 GB | Adds OCR for scanned PDFs and transcription of audio and video |
-| `ghcr.io/jordanboyce/clio:gpu` | 5.5 GB | `:latest` built for NVIDIA GPUs (CUDA 12) |
-| `:bge-slim`, `:bge`, `:bge-gpu` | about the same | The same three, with `BAAI/bge-small-en-v1.5` as the embedding model |
+| Image | Contents |
+|---|---|
+| `ghcr.io/jordanboyce/clio:slim` | Search, reranking, chat, the Library, built-in local models (`llama.cpp`) and every MCP tool, with CUDA 12 GPU auto-detection on `amd64` (no OCR or transcription) |
+| `ghcr.io/jordanboyce/clio:latest` | Adds OCR for scanned PDFs and transcription of audio and video, with CUDA 12 GPU auto-detection on `amd64` |
+| `:bge-slim`, `:bge` | The same two, with `BAAI/bge-small-en-v1.5` as the embedding model |
+| `:gpu`, `:bge-gpu` | Alias tags pointing to `:latest` and `:bge` for existing scripts |
 
-Every release is also tagged by version (`:1.19.0`, `:1.19.0-slim`,
-`:1.19.0-gpu`, `:1.19.0-bge-gpu`); use one to stay on a release.
+Every release is also tagged by version (`:1.28.0`, `:1.28.0-slim`,
+`:1.28.0-bge`, `:1.28.0-bge-slim`); use one to stay on a release.
 
 ### On an NVIDIA GPU
 
-The `:gpu` and `:bge-gpu` images run indexing, reranking and transcription on
-the GPU, several times faster than on the CPU. Add `--gpus all`:
+The standard `amd64` images (`:latest`, `:slim`, `:bge`, `:bge-slim`) all
+include CUDA 12 GPU support out of the box (`GPU=auto` with automatic CPU
+fallback). Indexing, reranking, transcription and built-in `llama.cpp` local
+models all use the GPU automatically when you pass `--gpus all`:
 
 ```bash
-docker run -d --name clio --restart unless-stopped --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:gpu
+docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:latest
 ```
 
 The host needs NVIDIA driver 525 or newer and the NVIDIA Container Toolkit
 (Docker Desktop on Windows includes it with the WSL 2 backend). With
 Apptainer, add `--nv` to `apptainer run`. Without a GPU, the image falls back
-to the CPU. See [Running on a GPU](docs/DEPLOYMENT.md#running-on-a-gpu).
+to the CPU automatically. See [Running on a GPU](docs/DEPLOYMENT.md#running-on-a-gpu).
 
 ### Python
 
@@ -133,9 +138,9 @@ this repository.
 |---|---|
 | A passage is embedded as bare text, so "the limit is 30 days" no longer says whose limit. | Each passage is embedded under its source's name, with its section heading carried along. On the benchmark in this repository, recall@10 rose from 0.31 to 0.98. |
 | One kind of search for every query. | Semantic and keyword search together, balanced per query: a part number or quoted phrase leans on exact words, a question on meaning. A local reranker orders the best candidates. |
-| Superseded revisions compete with current ones. | Mark a document as replaced and none of its passages ranks above its replacement's. Near-identical copies fold into one result. |
-| A spreadsheet is split into text and the model totals what it sees. | CSV and XLSX become typed tables. Counts, sums and rankings run as read-only SQL. |
-| Citations are taken on trust, or a second model grades the first. | Plain code checks every figure (digits and written-out numbers), date, identifier, quotation and unambiguous negation/prohibition inversion against the passage the sentence cites. |
+| Superseded revisions compete with current ones. | Mark a document as replaced and none of its passages ranks above its replacement's. Replacement edges show on the Library Map, stale references are flagged when replacing or updating sources, and near-identical copies fold into one result. |
+| A spreadsheet is split into text and the model totals what it sees. | CSV and XLSX become typed tables. Counts, sums and rankings run as read-only SQL, with optional deterministic financial tools (`ENABLE_FINANCE`). |
+| Citations are taken on trust, or a second model grades the first. | Plain code checks every figure (digits and written-out numbers, including scale multipliers and bound inversions), date, identifier, quotation and unambiguous negation/prohibition inversion against the passage the sentence cites. |
 | A chat interface first, an API for agents later. | The browser and every MCP tool call the same search function, running on your machine. |
 
 None of these techniques is new on its own; Clio combines all six and
@@ -154,7 +159,11 @@ Gemini CLI, n8n, LangChain and the MCP SDKs.
 Agents get search, `deep_search` for multi-part questions, `ask_documents`
 (using either the deployment model or per-request BYOK headers
 `X-AI-Provider` / `X-AI-Key`), exact-string lookup, SQL over spreadsheets,
-whole-document reads and, with a write-enabled token, a place to save notes.
+whole-document reads, connection-aware metadata (`get_document_metadata`
+returns links, citations, replacements, governing tasks/skills and saved
+answers), change-impact feeds (`list_changes`), compact tool profiles
+(`?tools=core`, `?tools=notes`) and, with a write-enabled token, a place to
+save notes.
 The tool list and client instructions are in
 [the full guide](docs/GUIDE.md#connect-an-ai-client); a ready-to-install agent
 skill is in [skills/clio](skills/clio).
@@ -178,14 +187,46 @@ per-person collections and sharing ([IDENTITY.md](docs/IDENTITY.md)).
 
 | | |
 |---|---|
-| **Ask** | Answers grounded in your sources, with citations and a check for unsupported specifics. **Deep search** breaks a multi-part question into focused searches and reports the gaps. |
-| **Find** | Hybrid semantic and keyword search with a local reranker, no model required. Codes, names, numbers and quotations stay intact. |
-| **Tables** | CSV and XLSX become typed tables; counts, sums and filters run as SQL. |
-| **Sources** | PDF, Office, Markdown, HTML, more than sixty programming languages split by symbol, scanned pages (OCR), audio and video (transcribed) and images. Folders and git repositories stay in sync. |
-| **Library** | What each source is and how sources connect: document links, front matter and a map of the collection. For papers and books, screening against a question with verified quotes and citation maps. ([guide](docs/RESEARCH.md)) |
-| **Reports** | Briefings, summaries and FAQs written from a collection, with citations to review before sharing. |
-| **Governance** | Audit trail, sensitivity labels, classification markings that travel with a source, and content-policy scanning. |
-| **Publishing** | Export a collection as a static website with search that runs in the browser. ([guide](docs/STATIC_SEARCH.md)) |
+| **Ask** | Answers grounded in your sources, with citations and a deterministic check for unsupported specifics. **Deep search** breaks a multi-part question into focused searches and reports the gaps. Run cloud models, Ollama, or built-in **Local Models** (`llama.cpp`). |
+| **Find** | Hybrid semantic and keyword search with a local reranker, visual **Source-Highlight Map**, and optional AI-answer-first results — no model required. Codes, names, numbers and quotations stay intact. |
+| **Tables** | CSV and XLSX become typed tables; counts, sums and filters run as read-only SQL, plus opt-in deterministic financial analysis (`ENABLE_FINANCE`) and PRA fault/event trees (`ENABLE_PRA`). |
+| **Sources** | PDF, Office, Markdown, HTML, more than sixty programming languages split by symbol, safe UTF-8 text fallback (`INDEX_UNKNOWN_TEXT_FILES`), scanned pages (OCR), audio and video (transcribed) and images. Watched folders and git repositories stay in sync on schedule, interrupted jobs resume from checkpoints, and source updates surface downstream impact. |
+| **Library** | What each source is and how sources connect: interactive multi-lens **Map** (`Sources`, `Concepts`, `People`) with document links, citations, front matter, and replacement edges, plus **Tasks & skills** citing governing sources. For papers and books, screening against a question with verified quotes and citation checks. ([guide](docs/RESEARCH.md)) |
+| **Reports** | Briefings, summaries, timelines, study guides and FAQs written from a collection, with citations to review before sharing. |
+| **Governance** | Audit trail, sensitivity labels, hardened classification markings that travel across copies, bundles and re-indexes, disclosure exports, and content-policy scanning. |
+| **Publishing** | Export a collection as a static website with in-browser search, interactive knowledge graph, source-highlight map, approved answers and offline reader. ([guide](docs/STATIC_SEARCH.md)) |
+
+### A look around
+
+<details>
+<summary><strong>Find — Source-Highlight Map and hybrid search</strong></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/02-find-results-dark.png">
+  <img src="docs/screenshots/02-find-results.png" alt="Clio's Find view showing the Source-Highlight Map above ten matching passages, with matched terms highlighted, a replaced badge on an older note, a PDF page thumbnail and its embedded chart." width="100%">
+</picture>
+
+</details>
+
+<details>
+<summary><strong>Library Map — links, citations and replacement chains</strong></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/07-library-map-dark.png">
+  <img src="docs/screenshots/07-library-map.png" alt="Clio's Library Map showing connected sources, an amber replacement edge from an older desk note to its field-team amendment, multi-lens switching between Sources and Concepts, and the Overview panel." width="100%">
+</picture>
+
+</details>
+
+<details>
+<summary><strong>Connect — personal MCP tokens and 40+ client configs</strong></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/03-connect-agents-dark.png">
+  <img src="docs/screenshots/03-connect-agents.png" alt="Clio's Connect view showing the agent access (MCP) switch, personal access token controls with read-only default, expiry and collection scope, and connection URLs." width="100%">
+</picture>
+
+</details>
 
 ## Deployment
 

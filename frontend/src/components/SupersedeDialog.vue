@@ -18,6 +18,17 @@
           <button class="btn btn-ghost btn-xs" :disabled="busy" data-testid="clear-replacement" @click="clear">Clear replacement</button>
         </div>
 
+        <div
+          v-if="impactText"
+          class="rounded-box border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-base-content/85 mt-3 space-y-1"
+          data-testid="supersede-impact"
+        >
+          <p class="font-medium">Still referenced in this collection: {{ impactText }}</p>
+          <p v-if="impactExamples.length" class="text-base-content/70 truncate" :title="impactExamples.join(', ')">
+            {{ impactExamples.join(' · ') }}
+          </p>
+        </div>
+
         <label class="input input-bordered input-sm flex items-center gap-2 mt-3">
           <Search :size="14" aria-hidden="true" />
           <input v-model="query" type="search" class="grow" placeholder="Find the newer source" aria-label="Find the newer source" />
@@ -52,9 +63,10 @@
 // Owner-facing picker: say that another document in this collection is the
 // current version of `doc`. The server validates both documents, rejects
 // self-reference and loops, and audits the change.
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { Replace, Search } from 'lucide-vue-next'
 import http from '../utils/http'
+import { impactSummary } from '../utils/supersede'
 
 const props = defineProps({
   doc: { type: Object, default: null },
@@ -67,6 +79,7 @@ const query = ref('')
 const note = ref('')
 const picked = ref('')
 const candidates = ref([])
+const connections = ref(null)
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -74,6 +87,34 @@ let timer = null
 // Typeahead: only the newest request may write, or a slow earlier reply
 // would overwrite the list for what the user has since typed.
 let candidatesSeq = 0
+let connectionsSeq = 0
+
+const impactText = computed(() => impactSummary(connections.value?.summary))
+const impactExamples = computed(() => {
+  const c = connections.value
+  if (!c) return []
+  const names = []
+  for (const row of c.tasks || []) if (row.name) names.push(`Task: ${row.name}`)
+  for (const row of c.skills || []) if (row.name) names.push(`Skill: ${row.name}`)
+  for (const row of c.linked_from || []) if (row.title || row.filename) names.push(row.title || row.filename)
+  for (const row of c.cited_by || []) if (row.title || row.filename) names.push(row.title || row.filename)
+  for (const row of c.saved_answers || []) if (row.question) names.push(`Answer: ${row.question}`)
+  return [...new Set(names)].slice(0, 4)
+})
+
+async function loadConnections() {
+  if (!props.doc) return
+  const mine = ++connectionsSeq
+  connections.value = null
+  try {
+    const { data } = await http.get(`/documents/${props.doc.document_id}/connections`, {
+      params: { collection_id: props.collectionId },
+    })
+    if (mine === connectionsSeq) connections.value = data
+  } catch {
+    if (mine === connectionsSeq) connections.value = null
+  }
+}
 
 async function loadCandidates() {
   if (!props.doc) return
@@ -103,7 +144,10 @@ watch(() => props.doc, async (doc) => {
     await nextTick()
     dialog.value?.showModal?.()
     loadCandidates()
+    loadConnections()
   } else {
+    connectionsSeq++
+    connections.value = null
     dialog.value?.close?.()
   }
 })

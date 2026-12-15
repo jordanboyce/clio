@@ -422,18 +422,20 @@ export function placeLabels(items, bounds, pad = 4) {
 
 const byLabel = (a, b) => shortLabel(a.node, 200).localeCompare(shortLabel(b.node, 200))
 
-// What a node cites and what cites it, and what it links to and what links
-// to it, among the nodes drawn. A link says what it is ("reports to").
+// What a node cites and what cites it, what it links to and what links
+// to it, and any owner-recorded replacement edges among the nodes drawn.
 export function connections(id, shown) {
   const byId = Object.fromEntries((shown?.nodes || []).map(n => [n.id, n]))
-  const out = { cites: [], citedBy: [], linksTo: [], linkedFrom: [] }
+  const out = { cites: [], citedBy: [], linksTo: [], linkedFrom: [], replacedBy: [], replaces: [] }
   for (const e of shown?.edges || []) {
-    const link = e.kind === 'link'
+    const kind = e.kind || 'citation'
     if (e.source === id && byId[e.target]) {
-      out[link ? 'linksTo' : 'cites'].push({ node: byId[e.target], reason: e.reason || '', says: e.says || '' })
+      const bucket = kind === 'link' ? 'linksTo' : kind === 'supersede' ? 'replacedBy' : 'cites'
+      out[bucket].push({ node: byId[e.target], reason: e.reason || '', says: e.says || '' })
     }
     if (e.target === id && byId[e.source]) {
-      out[link ? 'linkedFrom' : 'citedBy'].push({ node: byId[e.source], reason: e.reason || '', says: e.says || '' })
+      const bucket = kind === 'link' ? 'linkedFrom' : kind === 'supersede' ? 'replaces' : 'citedBy'
+      out[bucket].push({ node: byId[e.source], reason: e.reason || '', says: e.says || '' })
     }
   }
   for (const key of Object.keys(out)) out[key].sort(byLabel)
@@ -452,8 +454,11 @@ export function mapInsights(shown, limit = 5) {
   const linkedTo = {}
   const linked = new Set()
   for (const e of edges) {
-    const counts = e.kind === 'link' ? linkedTo : cited
-    counts[e.target] = (counts[e.target] || 0) + 1
+    if (e.kind === 'link') {
+      linkedTo[e.target] = (linkedTo[e.target] || 0) + 1
+    } else if (e.kind !== 'supersede') {
+      cited[e.target] = (cited[e.target] || 0) + 1
+    }
     linked.add(e.source)
     linked.add(e.target)
   }
@@ -467,8 +472,9 @@ export function mapInsights(shown, limit = 5) {
   return {
     papers: papers.length,
     links: edges.length,
-    citationLinks: edges.filter(e => e.kind !== 'link').length,
+    citationLinks: edges.filter(e => e.kind !== 'link' && e.kind !== 'supersede').length,
     documentLinks: edges.filter(e => e.kind === 'link').length,
+    supersedeLinks: edges.filter(e => e.kind === 'supersede').length,
     hubs: rank(papers, cited),
     linkHubs: rank(papers, linkedTo),
     missing: rank(citedWorks, cited),
@@ -500,6 +506,8 @@ export function nodeRole(node, { links = { cites: [], citedBy: [] }, shown = nul
   const cites = links.cites?.length || 0
   const linkedFrom = links.linkedFrom?.length || 0
   const linksTo = links.linksTo?.length || 0
+  const replacedBy = links.replacedBy?.length || 0
+  const replaces = links.replaces?.length || 0
   const external = node.type === 'external' && !node.in_collection
 
   if (node.missing_file) {
@@ -542,7 +550,24 @@ export function nodeRole(node, { links = { cites: [], citedBy: [] }, shown = nul
     out.push({ key: 'bridge', text: `Bridges ${groupCount(broker)} groups that otherwise ${node.form === 'document' ? 'do not link to each other' : 'cite different work'}.`, detail: broker.sentence })
   }
 
-  if (node.type === 'paper' && !citedBy && !cites && !linkedFrom && !linksTo) {
+  if (replacedBy) {
+    const newer = shortLabel(links.replacedBy[0].node, 80)
+    const detail = (linkedFrom || citedBy)
+      ? 'Still referenced by other sources on this map.'
+      : undefined
+    out.push({ key: 'replaced-by', text: `Older version — replaced by ${newer}.`, ...(detail ? { detail } : {}) })
+  } else if (node.superseded_by) {
+    const newer = node.superseded_by_filename || node.superseded_by
+    const detail = (linkedFrom || citedBy)
+      ? 'Still referenced by other sources on this map.'
+      : undefined
+    out.push({ key: 'replaced-by', text: `Older version — replaced by ${newer}.`, ...(detail ? { detail } : {}) })
+  }
+  if (replaces) {
+    out.push({ key: 'replaces', text: `Replaces ${plural(replaces, 'older version')}.` })
+  }
+
+  if (node.type === 'paper' && !citedBy && !cites && !linkedFrom && !linksTo && !replacedBy && !replaces) {
     out.push({ key: 'alone', text: node.form === 'document'
       ? 'Links to nothing drawn here and nothing here links to it.'
       : 'Cites nothing drawn here and nothing here cites it.' })

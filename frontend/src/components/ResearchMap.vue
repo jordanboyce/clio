@@ -85,6 +85,22 @@
               <span class="tabular-nums text-xs opacity-80">{{ findMatchIds.size }}</span>
             </button>
 
+            <!-- Recent source changes + 1-hop dependents overlay pill -->
+            <button
+              v-if="lens === 'sources' && recentChangeIds.size > 0"
+              type="button"
+              class="btn btn-sm border-base-300 shadow-sm pointer-events-auto gap-1.5 font-normal"
+              :class="highlightChanges ? 'btn-warning' : 'bg-base-100/95 text-base-content/80'"
+              :aria-pressed="highlightChanges"
+              title="Highlight recently updated sources and the sources that depend on them"
+              data-testid="graph-changes-overlay"
+              @click="highlightChanges = !highlightChanges"
+            >
+              <Activity :size="13" aria-hidden="true" />
+              <span>Recent updates</span>
+              <span class="tabular-nums text-xs opacity-80">{{ recentChangeIds.size }}</span>
+            </button>
+
             <!-- Timeline toggle (when sources span multiple years) -->
             <button
               v-if="lens === 'sources' && fullYears && fullYears.max > fullYears.min"
@@ -768,7 +784,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import ForceGraph from 'force-graph'
 import { forceCollide, forceX, forceY } from 'd3-force-3d'
 import {
-  BookOpen, CheckSquare, ChevronRight, Clock, Crosshair, Download, GitFork, Maximize, Minus,
+  Activity, BookOpen, CheckSquare, ChevronRight, Clock, Crosshair, Download, GitFork, Maximize, Minus,
   PanelRightClose, PanelRightOpen, Pause, PinOff, Play, Plus, RotateCcw, Search, Settings2, X,
 } from 'lucide-vue-next'
 import {
@@ -782,6 +798,7 @@ import ResearchNetworkPanel from './ResearchNetworkPanel.vue'
 import { researchApi, authorsShort, abstractLabel, propertyLabel, VERDICTS } from '../utils/researchApi.js'
 import { useUiStore } from '../stores/uiStore'
 import { useBackgroundJobsStore } from '../stores/backgroundJobsStore'
+import { useChangesStore } from '../stores/changesStore'
 import { useSearchStore } from '../stores/searchStore'
 import { useSelectionStore } from '../stores/selectionStore'
 
@@ -801,6 +818,7 @@ const slots = useSlots()
 
 const ui = useUiStore()
 const jobsStore = useBackgroundJobsStore()
+const changesStore = useChangesStore()
 const searchStore = useSearchStore()
 const selectionStore = useSelectionStore()
 
@@ -825,9 +843,10 @@ const expanded = reactive({})
 const frame = ref(null)
 const host = ref(null)
 
-// Dynamic exploration states: legend cluster filter, Find overlay, shortest-path tracer, timeline, pinned nodes.
+// Dynamic exploration states: legend cluster filter, Find/Changes overlays, shortest-path tracer, timeline, pinned nodes.
 const activeGroupFilter = ref(null) // { group, label }
 const highlightFind = ref(false)
+const highlightChanges = ref(false)
 const pickingPathFrom = ref('')
 const activePath = shallowRef(null)
 const timelineOpen = ref(false)
@@ -1065,6 +1084,29 @@ const findMatchIds = computed(() => {
 })
 watch(findMatchIds, (ids) => {
   if (ids.size === 0) highlightFind.value = false
+})
+
+// Recently updated sources and their 1-hop dependents present on the Sources map.
+const recentChangeIds = computed(() => {
+  const events = changesStore.events || []
+  if (!events.length) return new Set()
+  const changed = new Set()
+  const impacted = new Set()
+  for (const ev of events) {
+    for (const did of ev.document_ids || []) changed.add(did)
+    for (const row of ev.affects?.linked_from || []) if (row.document_id) impacted.add(row.document_id)
+    for (const row of ev.affects?.cited_by || []) if (row.document_id) impacted.add(row.document_id)
+  }
+  if (!changed.size && !impacted.size) return new Set()
+  const present = new Set()
+  for (const n of shown.value.nodes) {
+    const did = n.document_id || n.id
+    if (changed.has(did) || impacted.has(did)) present.add(n.id)
+  }
+  return present
+})
+watch(recentChangeIds, (ids) => {
+  if (ids.size === 0) highlightChanges.value = false
 })
 
 // Interactive legend items & cluster filtering.
@@ -1318,13 +1360,20 @@ watch(() => props.detailsId, (id) => {
 })
 
 const selectedLinks = computed(() => selected.value && lens.value === 'sources'
-  ? connections(selected.value.id, shown.value) : { cites: [], citedBy: [], linksTo: [], linkedFrom: [] })
+  ? connections(selected.value.id, shown.value)
+  : { cites: [], citedBy: [], linksTo: [], linkedFrom: [], replacedBy: [], replaces: [] })
 const linkGroups = computed(() => {
   const node = selected.value
   if (!node || lens.value !== 'sources') return []
   const l = selectedLinks.value
   const document = node.form === 'document' || node.link_target
   const groups = []
+  if (l.replacedBy.length) {
+    groups.push({ key: 'replacedBy', title: 'Replaced by', items: l.replacedBy, says: false, empty: '' })
+  }
+  if (l.replaces.length) {
+    groups.push({ key: 'replaces', title: 'Replaces', items: l.replaces, says: false, empty: '' })
+  }
   if (node.type === 'paper' && (document || l.linksTo.length)) {
     groups.push({ key: 'linksTo', title: 'Links to', items: l.linksTo, says: true, empty: 'It links to nothing drawn here.' })
   }
@@ -1466,6 +1515,7 @@ function isDimmed(node) {
   const searching = Boolean(settings.search.trim())
   if (activePath.value) return !activePath.value.nodeSet.has(node.id)
   if (highlightFind.value && findMatchIds.value.size > 0 && !findMatchIds.value.has(node.id)) return true
+  if (highlightChanges.value && recentChangeIds.value.size > 0 && !recentChangeIds.value.has(node.id)) return true
   if (groupFilterIds.value && !groupFilterIds.value.has(node.id)) return true
   return (focus.value && !focus.value.has(node.id)) || (searching && !matchIds.value.has(node.id))
 }
@@ -1511,6 +1561,7 @@ function drawLabels(ctx, scale) {
     const emphasised = Boolean(focus.value?.has(node.id))
       || matchIds.value.has(node.id)
       || (highlightFind.value && findMatchIds.value.has(node.id))
+      || (highlightChanges.value && recentChangeIds.value.has(node.id))
       || Boolean(activePath.value?.nodeSet.has(node.id))
       || Boolean(groupFilterIds.value?.has(node.id))
     const alpha = emphasised ? 1 : fade
@@ -1569,8 +1620,17 @@ function linkLit(link) {
   return Boolean(anchor) && (s === anchor || t === anchor)
 }
 function linkColor(link) {
+  if (link.kind === 'supersede') {
+    if (linkLit(link)) return withAlpha(colors.warning, 0.95)
+    const faded = Boolean(activePath.value || hoveredId.value || selectedId.value || groupFilterIds.value
+      || (highlightFind.value && findMatchIds.value.size > 0)
+      || (highlightChanges.value && recentChangeIds.value.size > 0))
+    return withAlpha(colors.warning, faded ? 0.14 : 0.65)
+  }
   if (linkLit(link)) return withAlpha(colors.primary, 0.92)
-  const faded = Boolean(activePath.value || hoveredId.value || selectedId.value || groupFilterIds.value || (highlightFind.value && findMatchIds.value.size > 0))
+  const faded = Boolean(activePath.value || hoveredId.value || selectedId.value || groupFilterIds.value
+    || (highlightFind.value && findMatchIds.value.size > 0)
+    || (highlightChanges.value && recentChangeIds.value.size > 0))
   return withAlpha(colors.content, faded ? 0.06 : 0.2)
 }
 const linkWidth = (link) => {
@@ -1710,7 +1770,7 @@ watch(networks, () => {
 })
 watch(() => [hoveredId.value, selectedId.value, settings.search, settings.colorBy, settings.arrows,
   settings.textFade, settings.nodeSize, settings.sizeBy, settings.linkThickness, matchCursor.value,
-  highlightFind.value, activeGroupFilter.value, activePath.value, pickingPathFrom.value, lens.value], redraw)
+  highlightFind.value, highlightChanges.value, activeGroupFilter.value, activePath.value, pickingPathFrom.value, lens.value], redraw)
 watch(settings, () => saveSettings(settings), { deep: true })
 watch(localOf, () => nextTick(() => fit()))
 
@@ -1769,6 +1829,7 @@ function restoreDefaults() {
   Object.assign(settings, { ...DEFAULT_SETTINGS })
   activeGroupFilter.value = null
   highlightFind.value = false
+  highlightChanges.value = false
   clearPath()
   closeTimeline()
   unpinAll()

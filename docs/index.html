@@ -273,10 +273,11 @@ footer p { max-width: 52rem; }
   <div class="wrap">
     <div class="sec-head">
       <p class="eyebrow">A look around</p>
-      <h2>Ask is one room. Here are four more.</h2>
+      <h2>Ask is one room. Here are five more.</h2>
     </div>
     <div class="tabs" role="tablist" aria-label="Product tour" data-tabs>
       <button class="tab" role="tab" id="t-find" aria-controls="p-find" aria-selected="true">Find</button>
+      <button class="tab" role="tab" id="t-library" aria-controls="p-library" aria-selected="false" tabindex="-1">Library</button>
       <button class="tab" role="tab" id="t-connect" aria-controls="p-connect" aria-selected="false" tabindex="-1">Connect</button>
       <button class="tab" role="tab" id="t-reports" aria-controls="p-reports" aria-selected="false" tabindex="-1">Reports</button>
       <button class="tab" role="tab" id="t-models" aria-controls="p-models" aria-selected="false" tabindex="-1">Models</button>
@@ -285,12 +286,25 @@ footer p { max-width: 52rem; }
     <div class="panel" role="tabpanel" id="p-find" aria-labelledby="t-find">
       <div class="tour-text">
         <h3>The exact passage, with no model</h3>
-        <p>Find searches by meaning and by exact words at once, then a local reranker orders the best candidates. Codes, names, numbers and quotes stay intact, and nothing leaves the machine.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/GUIDE.md#what-people-do-with-it">[Guide]</a></p>
+        <p>Find searches by meaning and by exact words at once, shows which sources lit up in the Source-Highlight Map, and orders the best candidates with a local reranker. Codes, names, numbers and quotes stay intact, and nothing leaves the machine.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/GUIDE.md#what-people-do-with-it">[Guide]</a></p>
       </div>
       <figure class="shot">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="screenshots/02-find-results-dark.png">
-          <img src="screenshots/02-find-results.png" width="3200" height="2000" loading="lazy" alt="The Find view: ten matching passages for a query, matched words highlighted, with a page thumbnail beside the PDF result and the chart embedded in that page under its passage.">
+          <img src="screenshots/02-find-results.png" width="3200" height="2000" loading="lazy" alt="The Find view: a Source-Highlight Map above ten matching passages, matched words highlighted, a replaced badge on an older note, and a page thumbnail beside the PDF result with its embedded chart.">
+        </picture>
+      </figure>
+    </div>
+
+    <div class="panel" role="tabpanel" id="p-library" aria-labelledby="t-library" hidden>
+      <div class="tour-text">
+        <h3>How every source connects</h3>
+        <p>The Library reads front matter, document links, citations and owner-recorded replacements by fixed rules—never by a model—and draws them on an interactive multi-lens Map so stale links and superseded policies stand out immediately.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md">[RESEARCH]</a></p>
+      </div>
+      <figure class="shot">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="screenshots/07-library-map-dark.png">
+          <img src="screenshots/07-library-map.png" width="3200" height="2000" loading="lazy" alt="The Library Map view: connected sources, an amber replacement edge from an older desk note to its field-team amendment, a switcher between Sources and Concepts lenses, and the Overview panel.">
         </picture>
       </figure>
     </div>
@@ -324,12 +338,12 @@ footer p { max-width: 52rem; }
     <div class="panel" role="tabpanel" id="p-models" aria-labelledby="t-models" hidden>
       <div class="tour-text">
         <h3>Whatever model you trust</h3>
-        <p>A cloud key, a local Ollama model, or your own OpenAI-compatible endpoint. A hosted model receives only the passages it is asked about. Search and Find need no model at all, and with a model the passages still come first: a local model starts loading as you type, and the answer joins the passages when it is written.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/GUIDE.md#what-people-do-with-it">[Guide]</a></p>
+        <p>Built-in local GGUF models via <code>llama.cpp</code>, a local Ollama server, a cloud API key, or your own OpenAI-compatible endpoint. A hosted model receives only the passages it is asked about. Search and Find need no model at all, and with a model the passages still come first.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/GUIDE.md#what-people-do-with-it">[Guide]</a></p>
       </div>
       <figure class="shot">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="screenshots/06-settings-providers-dark.png">
-          <img src="screenshots/06-settings-providers.png" width="3200" height="2000" loading="lazy" alt="Settings, AI providers: a connected Ollama on your network; Anthropic, OpenAI, Google Gemini, Grok, OpenRouter and Ollama Cloud, hosted; and an option to connect your own endpoint.">
+          <img src="screenshots/06-settings-providers.png" width="3200" height="2000" loading="lazy" alt="Settings, AI providers: hardware status bar showing detected GPU, connected Ollama, built-in Local Models (llama.cpp), and hosted providers Anthropic, OpenAI, Google Gemini, Grok, OpenRouter and Ollama Cloud.">
         </picture>
       </figure>
     </div>
@@ -395,9 +409,9 @@ footer p { max-width: 52rem; }
     <div class="shapes">
       <div class="shape"><h3>A passage keeps its source's name</h3><p><b>Each passage is embedded under the name of its source,</b> with its section heading carried across page breaks. Alone, “the limit is 30 days” no longer says whose limit.</p><p>On the benchmark in the repository, recall of the right passage in the top ten went from 0.31 to 0.98.</p></div>
       <div class="shape"><h3>Exact words count as much as meaning</h3><p><b>Keyword and vector search run together, balanced per query.</b> A part number or a quoted phrase leans on exact words; a question leans on meaning.</p><p>A local reranker then orders the best candidates, and the result says how the query was read.</p></div>
-      <div class="shape"><h3>The current revision wins</h3><p><b>Mark a document as replaced</b> and none of its passages ranks above its replacement's best one. Near-identical copies fold into one result.</p><p>The old text is demoted, never hidden. It still answers when it is the only match, labelled with what replaced it.</p></div>
+      <div class="shape"><h3>The current revision wins</h3><p><b>Mark a document as replaced</b> and none of its passages ranks above its replacement's best one. Near-identical copies fold into one result.</p><p>Replacement edges show on the Library Map, and replacing or updating a source reports which links, citations, tasks and saved answers still depend on it.</p></div>
       <div class="shape"><h3>Spreadsheets are computed</h3><p><b>CSV and XLSX become typed tables,</b> never passages. A model adding up fragments of a sheet will be wrong with confidence.</p><p>Counts, sums and rankings run as SQL: one read-only statement, stopped after five seconds.</p></div>
-      <div class="shape"><h3>The answer is checked by code</h3><p><b>No model grades the model.</b> Plain code checks every figure (digits and written-out numbers), date, identifier, quote and unambiguous negation or prohibition inversion against the passage the sentence cites, and marks what does not match.</p><p>It checks specifics and polarity deterministically, never general meaning, and says so.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md">[CHALLENGE]</a></p></div>
+      <div class="shape"><h3>The answer is checked by code</h3><p><b>No model grades the model.</b> Plain code checks every figure (digits and written-out numbers, including scale multipliers and bound inversions), date, identifier, quote and unambiguous negation or prohibition inversion against the passage the sentence cites, and marks what does not match.</p><p>It checks specifics and polarity deterministically, never general meaning, and says so.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/CHALLENGE.md">[CHALLENGE]</a></p></div>
       <div class="shape"><h3>One path for people and agents</h3><p><b>The browser and every MCP tool call the same search function.</b> An agent gets the ranking, the revision labels and the table tools a person gets.</p><p>The search model, the keyword index and the reranker run on your machine and ship in the image.</p></div>
     </div>
     <p class="fine">None of these techniques is new on its own; Clio does all six and shows its working. The figures compare configurations on generated test collections that ship with the source. They are not a comparison with any other product, and each piece's limits are written beside it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RETRIEVAL.md">[RETRIEVAL]</a></p>
@@ -419,29 +433,29 @@ footer p { max-width: 52rem; }
           <dt>Search without a model</dt><dd>Meaning and keywords balanced per query, reranked locally. Exact strings, numbers and negation survive.</dd>
           <dt>Spreadsheets as tables</dt><dd>CSV and XLSX become typed tables. Counts, sums, filters and rankings run as SQL, never as guessed passage search — with optional deterministic financial tools (portfolio rollups, IPS drift, wash-sale TLH, statement ratios and variance bridges) via <code>ENABLE_FINANCE</code>.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/FINANCE.md">[FINANCE]</a></dd>
           <dt>Reports</dt><dd>Summaries, FAQs, timelines, briefings and study guides, grounded in the collection and cited.</dd>
-          <dt>The Library</dt><dd>What each source is and how sources connect: document links, front matter and a map of the collection. For papers and books, screening against your question with verified quotes, and metadata from catalogues, never a model.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md">[RESEARCH]</a></dd>
-          <dt>Tasks & skills</dt><dd>Name the work the collection supports and the skills it teaches; each cites the sources that govern or teach it, and travels with the collection.</dd>
+          <dt>The Library</dt><dd>What each source is and how sources connect: document links, front matter, replacement edges and a multi-lens Map of the collection, with downstream impact notices when a source changes or is replaced. For papers and books, screening against your question with verified quotes, and metadata from catalogues, never a model.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/RESEARCH.md">[RESEARCH]</a></dd>
+          <dt>Tasks &amp; skills</dt><dd>Name the work the collection supports and the skills it teaches; each cites the sources that govern or teach it, surfaces in impact notices when those sources change, and travels with the collection.</dd>
         </dl>
       </div>
       <div>
         <h3>For agents</h3>
         <dl>
-          <dt>One endpoint, every client</dt><dd>Claude Desktop, claude.ai, ChatGPT, Grok, Claude Code, Codex, VS Code, Cursor, Windsurf and any MCP SDK.</dd>
+          <dt>One endpoint, every client</dt><dd>Claude Desktop, claude.ai, ChatGPT, Grok, Claude Code, Codex, VS Code, Cursor, Windsurf and any MCP SDK, with compact tool profiles (<code>?tools=core</code>, <code>?tools=notes</code>).</dd>
           <dt>Scoped tokens</dt><dd>Each token sees only the collections it was given. Reading is the default; writing is a separate permission.</dd>
           <dt>Deep search &amp; cited answers</dt><dd>Agents run focused subqueries across collections, or call <code>ask_documents</code> using either the deployment model or per-request BYOK headers.</dd>
-          <dt>Notes that write back</dt><dd>Agents can save notes and summaries beside the sources. Every write is attributed and audited.</dd>
-          <dt>Tables over MCP</dt><dd>List tables, read a schema, query rows. An agent can audit a register row by row and cite the rule it applied.</dd>
+          <dt>Connections &amp; change impact</dt><dd><code>get_document_metadata</code> returns a source's links, citations, replacements, governing tasks/skills and saved answers; <code>list_changes</code> reports what downstream items are affected by recent syncs.</dd>
+          <dt>Notes &amp; tables over MCP</dt><dd>Save attributed, audited notes beside the sources, or query typed spreadsheet tables row by row and cite the rule applied.</dd>
         </dl>
       </div>
       <div>
         <h3>For whoever runs it</h3>
         <dl>
-          <dt>Almost any source</dt><dd>PDFs, Office files, scanned pages by OCR, photos, audio by Whisper, and code in more than sixty languages, split by function and class.</dd>
-          <dt>Resumable syncs and jobs</dt><dd>Point it at a folder, git repository or link list. Later syncs re-index only what changed, and interrupted batches checkpoint completed items so reruns pick up where they left off.</dd>
-          <dt>An accountable corpus</dt><dd>Attribution on every source, an append-only audit trail, sensitivity labels and content-policy scanning, with pinned dependency constraints including optional Docling and PII extras.</dd>
-          <dt>Your agency's vocabulary</dt><dd>Deployments can say superintelligence where the interface says artificial intelligence — per deployment or per person, for the federal executive-order spelling.</dd>
-          <dt>Collections that travel</dt><dd>Export one file another Clio can import, with nothing scanned or OCR'd again.</dd>
-          <dt>Search for a static website</dt><dd>Publish a public collection as files a site searches in the visitor's browser, with no server behind it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/STATIC_SEARCH.md">[STATIC_SEARCH]</a></dd>
+          <dt>Almost any source</dt><dd>PDFs, Office files, scanned pages by OCR, photos, audio by Whisper, code in more than sixty languages split by function and class, and optional safe UTF-8 text fallback (<code>INDEX_UNKNOWN_TEXT_FILES</code>).</dd>
+          <dt>Built-in local models &amp; GPU</dt><dd>Standard <code>amd64</code> images auto-detect NVIDIA GPUs (CUDA 12, automatic CPU fallback), and built-in <code>llama.cpp</code> local models pick GGUF quantizations that fit your VRAM.</dd>
+          <dt>Resumable syncs and jobs</dt><dd>Point it at a folder, git repository (with scheduled auto-pull) or link list. Later syncs re-index only what changed, and interrupted batches checkpoint completed items so reruns pick up where they left off.</dd>
+          <dt>An accountable corpus</dt><dd>Attribution on every source, an append-only audit trail, hardened classification markings, disclosure exports, sensitivity labels and content-policy scanning.</dd>
+          <dt>Your agency's vocabulary</dt><dd>Deployments can say superintelligence where the interface says artificial intelligence — per deployment or per person — alongside custom color schemes.</dd>
+          <dt>Search for a static website</dt><dd>Publish a public collection as a standalone showcase with in-browser search, interactive knowledge graph, source-highlight map, approved answers and offline reader.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/STATIC_SEARCH.md">[STATIC_SEARCH]</a></dd>
         </dl>
       </div>
     </div>
@@ -538,7 +552,7 @@ footer p { max-width: 52rem; }
     </div>
     <div class="shapes">
       <div class="shape"><h3>Just you</h3><p><b>One Docker command</b> or a Python install.</p><p>Reachable from your machine only. No sign-in, nothing to configure.</p></div>
-      <div class="shape"><h3>A server with an NVIDIA GPU</h3><p><b>The <a href="#get">:gpu image</a> with <code>--gpus all</code>.</b></p><p>Indexing, reranking and transcription run on the GPU, several times faster, and fall back to the CPU by themselves.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p></div>
+      <div class="shape"><h3>A server with an NVIDIA GPU</h3><p><b>The standard <a href="#get">:latest or :slim image</a> with <code>--gpus all</code>.</b></p><p>CUDA 12 GPU support is built in (<code>GPU=auto</code>): indexing, reranking, transcription and built-in <code>llama.cpp</code> models use the GPU automatically and fall back to CPU when none is attached.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p></div>
       <div class="shape"><h3>A few people on a LAN</h3><p><b>Docker with a shared password.</b></p><p>Everyone who knows the password works on one shared corpus.</p></div>
       <div class="shape"><h3>A team over HTTPS</h3><p><b>Behind a TLS reverse proxy,</b> or on a Tailscale or WireGuard network.</p><p>The password, plus the proxy or private network as the only route in.</p></div>
       <div class="shape"><h3>Agents, lots of them</h3><p><b>The same image,</b> with a personal token for each agent.</p><p>Each token sees the collections it was given and nothing else.</p></div>
@@ -586,19 +600,19 @@ footer p { max-width: 52rem; }
       <h3>Pick an image</h3>
       <p>Every image is the same Clio, public at <code>ghcr.io/jordanboyce/clio</code> with no sign-in. Swap the tag at the end of the command above for the one you want.</p>
       <table class="images">
-        <thead><tr><th scope="col">Tag</th><th scope="col">Download</th><th scope="col">What it is</th></tr></thead>
+        <thead><tr><th scope="col">Tag</th><th scope="col">What it is</th></tr></thead>
         <tbody>
-          <tr><td><code>:slim</code></td><td>0.44 GB</td><td>Search, reranking, chat, the Library and every MCP tool. No OCR or transcription.</td></tr>
-          <tr><td><code>:latest</code></td><td>1.25 GB</td><td>Adds OCR for scanned PDFs and transcription of audio and video.</td></tr>
-          <tr class="gpu"><td><code>:gpu</code></td><td>5.5 GB</td><td><code>:latest</code> built for an NVIDIA GPU: indexing, reranking and transcription run on it. Without a GPU it runs on the CPU.</td></tr>
-          <tr><td><code>:bge-slim</code>, <code>:bge</code>, <code>:bge-gpu</code></td><td>about the same</td><td>The same three, built around <code>BAAI/bge-small-en-v1.5</code> instead of <code>all-MiniLM-L6-v2</code>.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/AIRGAP.md#changing-the-embedding-model">[AIRGAP]</a></td></tr>
+          <tr><td><code>:slim</code></td><td>Search, reranking, chat, the Library, built-in local models (<code>llama.cpp</code>) and every MCP tool, with CUDA 12 GPU auto-detection on <code>amd64</code>. No OCR or transcription.</td></tr>
+          <tr class="gpu"><td><code>:latest</code></td><td>Adds OCR for scanned PDFs and transcription of audio and video, with CUDA 12 GPU auto-detection on <code>amd64</code> and automatic CPU fallback.</td></tr>
+          <tr><td><code>:bge-slim</code>, <code>:bge</code></td><td>The same two, built around <code>BAAI/bge-small-en-v1.5</code> instead of <code>all-MiniLM-L6-v2</code>.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/AIRGAP.md#changing-the-embedding-model">[AIRGAP]</a></td></tr>
+          <tr><td><code>:gpu</code>, <code>:bge-gpu</code></td><td>Alias tags pointing to <code>:latest</code> and <code>:bge</code> for existing scripts.</td></tr>
         </tbody>
       </table>
       <div class="cmd">
-        <div class="cmd-head"><span>On an NVIDIA GPU: add <code>--gpus all</code>. For the bge model, end with <code>:bge-gpu</code>.</span><button class="copy" type="button" id="copy-gpu" data-copy="cmd-text-gpu">Copy</button></div>
-        <pre id="cmd-text-gpu">docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:gpu</pre>
+        <div class="cmd-head"><span>On an NVIDIA GPU: add <code>--gpus all</code> to the standard image. For the bge model, end with <code>:bge</code>.</span><button class="copy" type="button" id="copy-gpu" data-copy="cmd-text-gpu">Copy</button></div>
+        <pre id="cmd-text-gpu">docker run -d --name clio --gpus all -p 127.0.0.1:8473:8473 -e BIND_ADDRESS=127.0.0.1 -v clio-data:/app/data ghcr.io/jordanboyce/clio:latest</pre>
       </div>
-      <p class="note">The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container Toolkit; Docker Desktop on Windows has it with WSL 2. With Apptainer, pull <code>docker://ghcr.io/jordanboyce/clio:gpu</code> and add <code>--nv</code> to <code>apptainer run</code>. Each release is also tagged by version (<code>:1.19.0</code>, <code>:1.19.0-gpu</code>, <code>:1.19.0-bge-gpu</code>); name one to stay on it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p>
+      <p class="note">The host needs the NVIDIA driver, 525 or newer, and the NVIDIA Container Toolkit; Docker Desktop on Windows has it with WSL 2. With Apptainer, pull <code>docker://ghcr.io/jordanboyce/clio:latest</code> and add <code>--nv</code> to <code>apptainer run</code>. Each release is also tagged by version (<code>:1.28.0</code>, <code>:1.28.0-slim</code>, <code>:1.28.0-bge</code>); name one to stay on it.<a class="cite" href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md#running-on-a-gpu">[DEPLOYMENT]</a></p>
     </div>
     <p class="hero-links"><a href="https://github.com/jordanboyce/clio">github.com/jordanboyce/clio</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/DEPLOYMENT.md">Deployment guide</a><a href="https://github.com/jordanboyce/clio/blob/master/docs/ROADMAP.md">Roadmap</a></p>
   </div>

@@ -6,7 +6,7 @@ import http from '../../utils/http'
 import SupersedeNote from '../SupersedeNote.vue'
 import SupersedeSuggestions from '../SupersedeSuggestions.vue'
 import SupersedeDialog from '../SupersedeDialog.vue'
-import { replacedBadge, supersedeNotes, suggestionKey } from '../../utils/supersede'
+import { replacedBadge, supersedeNotes, suggestionKey, impactSummary } from '../../utils/supersede'
 
 const suggestion = (over = {}) => ({
   document_id: 'old1', filename: 'Policy v2.pdf', replaced_by: 'new1',
@@ -35,6 +35,15 @@ describe('supersede presentation helpers', () => {
     const none = supersedeNotes({})
     expect(none.older).toBeNull()
     expect(none.also).toBeNull()
+  })
+
+  it('formats dependency impact summaries from connection or change payloads', () => {
+    expect(impactSummary(null)).toBe('')
+    expect(impactSummary({ total_dependents: 0 })).toBe('')
+    expect(impactSummary({ linked_from: 2, cited_by: 1, tasks: 1, saved_answers: 2 }))
+      .toBe('2 linked sources · 1 citing source · 1 task · 2 saved answers')
+    expect(impactSummary({ linked_from_count: 1, skills_count: 2, coverage_questions_count: 1 }))
+      .toBe('1 linked source · 2 skills · 1 coverage question')
   })
 })
 
@@ -126,8 +135,13 @@ describe('SupersedeDialog', () => {
 
   const doc = { document_id: 'old1', filename: 'Policy v2.pdf' }
 
-  async function open(over = {}) {
-    http.get.mockResolvedValue({ data: { documents: [doc, { document_id: 'new1', filename: 'Policy v3.pdf' }] } })
+  async function open(over = {}, connectionsPayload = null) {
+    http.get.mockImplementation((url) => {
+      if (String(url).endsWith('/connections')) {
+        return Promise.resolve({ data: connectionsPayload || { summary: { total_dependents: 0 } } })
+      }
+      return Promise.resolve({ data: { documents: [doc, { document_id: 'new1', filename: 'Policy v3.pdf' }] } })
+    })
     const w = mount(SupersedeDialog, { props: { doc: null, collectionId: 'docs' } })
     await w.setProps({ doc: { ...doc, ...over } })
     await flushPromises()
@@ -174,5 +188,25 @@ describe('SupersedeDialog', () => {
     await flushPromises()
     expect(w.get('[role="alert"]').text()).toContain('cannot replace itself')
     expect(w.emitted('changed')).toBeUndefined()
+  })
+
+  it('shows an impact notice when other sources or tasks still reference the replaced source', async () => {
+    const w = await open({}, {
+      tasks: [{ id: 1, name: 'Equipment audit' }],
+      linked_from: [{ document_id: 's1', filename: 'sop.md', title: 'Checkout SOP' }],
+      cited_by: [],
+      skills: [],
+      saved_answers: [],
+      summary: { linked_from: 1, cited_by: 0, tasks: 1, skills: 0, saved_answers: 0, coverage_questions: 0, total_dependents: 2 },
+    })
+    const banner = w.get('[data-testid="supersede-impact"]')
+    expect(banner.text()).toContain('1 linked source · 1 task')
+    expect(banner.text()).toContain('Task: Equipment audit')
+    expect(banner.text()).toContain('Checkout SOP')
+  })
+
+  it('omits the impact notice when nothing depends on the source', async () => {
+    const w = await open()
+    expect(w.find('[data-testid="supersede-impact"]').exists()).toBe(false)
   })
 })
