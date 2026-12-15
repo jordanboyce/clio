@@ -81,7 +81,7 @@ export async function loadManifest(
     }
   } else {
     throw new Error(
-      `That folder is not a Clio static search or record export (found format "${manifest.format ?? 'unknown'}").`)
+      `That folder is not a Clio static search export (expected ${FORMAT} or ${RECORD_FORMAT}, found "${manifest.format ?? 'unknown'}").`)
   }
   Object.defineProperty(manifest, 'baseUrl', { value: baseUrl, enumerable: false, configurable: true, writable: true })
   return manifest
