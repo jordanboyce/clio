@@ -73,11 +73,12 @@ def _survey(collection_id: str) -> Dict[str, Any]:
     local_hold = data_controls.holds_a_local_hold(collection_id) or (indexes_dir / "reindex-local-only").exists()
 
     sensitivity = governance.collection_sensitivity(collection)
+    not_public_blocker = None
     if sensitivity != "public":
-        blockers.append({"code": "not_public", "message": (
+        not_public_blocker = {"code": "not_public", "message": (
             f"This collection is labelled {sensitivity.capitalize()}. Only a collection labelled Public can be "
             "exported for a website: once it is cleared for release, set its sensitivity to Public in the "
-            "collection's settings.")})
+            "collection's settings.")}
 
     notice = disclosure_mod.load(collection_id)
     notice_approved = disclosure_mod.is_approved_and_current(notice)
@@ -125,18 +126,22 @@ def _survey(collection_id: str) -> Dict[str, Any]:
                 })
                 names = ", ".join(labels) or "local only"
                 if col_local_only:
-                    lead = f"This collection is marked {names}, which keeps its sources on this server."
+                    lead = f"This collection is marked {names}, which keeps it on this server, so it cannot be exported for a website"
                 else:
                     n = len(controlled_notice)
                     lead = (f"This collection holds {n} source{'' if n == 1 else 's'} marked {names}, "
-                            f"which keeps {'it' if n == 1 else 'them'} on this server.")
+                            f"which keeps {'it' if n == 1 else 'them'} on this server, so the collection cannot be exported for a website")
                 blockers.append({
                     "code": "local_only",
                     "message": (
-                        f"{lead} Write and approve a collection-level disclosure notice to export cleared "
-                        "material with a high-level summary, or move cleared sources to a collection of their own."
+                        f"{lead} without an approved collection-level disclosure notice. Write and approve one "
+                        "below to share a cleared high-level summary while withholding controlled sources, or "
+                        "move cleared sources to a collection of their own."
                     ),
                 })
+
+        if not_public_blocker:
+            blockers.append(not_public_blocker)
 
         # Spill-check any authored disclosure notice against withheld filenames and deny terms.
         withheld_filenames = [d.get("filename") or "" for d in controlled_docs]
