@@ -210,6 +210,10 @@ def _strip_documents(db_path: Path, document_ids: Iterable[str]) -> List[int]:
                 pass  # no structured tables in this collection
         prune_orphan_rows(conn)
         prune_orphan_jobs(conn)
+        try:
+            conn.execute("DELETE FROM static_export_clearances")
+        except sqlite3.OperationalError:
+            pass
         _sweep_derived(conn, stripped=bool(ids))
         conn.commit()
         return rowids

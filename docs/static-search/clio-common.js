@@ -14,6 +14,9 @@
 export const FORMAT = 'clio-static-search'
 // v1: searched by meaning. v2: no vectors, searched by keyword.
 export const VERSION = 2
+// Sibling sharded program-record format (docs/STATIC_SEARCH_V2_DESIGN.md).
+export const RECORD_FORMAT = 'clio-static-record'
+export const RECORD_VERSION = 1
 
 export const join = (base, file) => (base.endsWith('/') ? base : base + '/') + file
 
@@ -62,11 +65,23 @@ export async function getListed(fetchFn, baseUrl, entry, kind, verify = true) {
  * manifest restored with an older date. Refuses a format it cannot read.
  * The folder is kept on the manifest as `baseUrl`.
  */
-export async function loadManifest(baseUrl, { fetch: fetchFn = globalThis.fetch, maxVersion = VERSION } = {}) {
+export async function loadManifest(
+  baseUrl,
+  { fetch: fetchFn = globalThis.fetch, maxVersion = VERSION, maxRecordVersion = RECORD_VERSION } = {},
+) {
   const manifest = await get(fetchFn, join(baseUrl, 'manifest.json'), 'json', { cache: 'no-store' })
-  if (manifest.format !== FORMAT) throw new Error('That folder is not a Clio static search export.')
-  if (manifest.version > maxVersion) {
-    throw new Error(`This export is format v${manifest.version}; this page reads up to v${maxVersion}.`)
+  if (manifest.format === FORMAT) {
+    if (!Number.isInteger(manifest.version) || manifest.version < 1 || manifest.version > maxVersion) {
+      throw new Error(`This export is format v${manifest.version}; this page reads up to v${maxVersion}.`)
+    }
+  } else if (manifest.format === RECORD_FORMAT) {
+    if (!Number.isInteger(manifest.version) || manifest.version < 1 || manifest.version > maxRecordVersion) {
+      throw new Error(
+        `This record export is format v${manifest.version}; this page reads up to v${maxRecordVersion}.`)
+    }
+  } else {
+    throw new Error(
+      `That folder is not a Clio static search or record export (found format "${manifest.format ?? 'unknown'}").`)
   }
   Object.defineProperty(manifest, 'baseUrl', { value: baseUrl, enumerable: false, configurable: true, writable: true })
   return manifest
@@ -78,7 +93,8 @@ export const addition = (manifest, id) => manifest?.additions?.[id] || null
 /** One file of an addition, by its name in the export folder, checked against the manifest. */
 export async function loadListed(manifest, file, kind = 'json', { fetch: fetchFn = globalThis.fetch, verify = true } = {}) {
   const entry = Object.values(manifest.additions || {}).flatMap((a) => a.files || []).find((f) => f.file === file) ||
-    (manifest.passages?.files || []).find((f) => f.file === file)
+    (manifest.passages?.files || []).find((f) => f.file === file) ||
+    Object.values(manifest.files || {}).find((f) => f && f.file === file)
   if (!entry) throw new Error(`The export does not list ${file}.`)
   return getListed(fetchFn, manifest.baseUrl, entry, kind, verify)
 }
@@ -128,7 +144,8 @@ export function passageLink(hit) {
   if (link.lines && passage.lines) {
     return url + fill(link.lines, { start: passage.lines[0], end: passage.lines[1] })
   }
-  if (link.page && passage.page) return url + fill(link.page, { page: passage.page })
+  const page = passage.page ?? passage.page_start
+  if (link.page && page) return url + fill(link.page, { page })
   if (link.time) {
     // A recording: open it at the passage's first timed line, [mm:ss], as a media fragment.
     const at = /\[(\d{1,4}):([0-5]\d)\]/.exec(passage.text || '')

@@ -71,6 +71,20 @@ def main(argv=None) -> int:
                         help="for the references page: apa (default), chicago, mla, ieee or harvard")
     parser.add_argument("--include", default=None, metavar="NAMES",
                         help="what else to carry, separated by commas (or 'all'); --check lists them")
+    parser.add_argument("--format", choices=["search", "record"], default="search",
+                        help="export format: 'search' (v1/v2 clio-static-search) or 'record' (sharded clio-static-record/1)")
+    parser.add_argument("--profile", default=None, metavar="NAME",
+                        help="named Export Profile saved with the collection (for --format record)")
+    parser.add_argument("--taxonomy", type=Path, default=None, metavar="FILE",
+                        help="JSON taxonomy file (areas -> topics -> queries) to score with Clio (--format record)")
+    parser.add_argument("--pii-policy", choices=["block", "redact", "off"], default=None,
+                        help="override personal-data policy for this check/export (block, redact, off)")
+    parser.add_argument("--clear-finding", default=None, metavar="FINDING_ID",
+                        help="adjudicate and clear a single content-addressed spill/PII finding (requires --reviewer and --reason)")
+    parser.add_argument("--reviewer", default=None, metavar="NAME",
+                        help="named reviewer recording a finding clearance or release approval")
+    parser.add_argument("--reason", default=None, metavar="TEXT",
+                        help="justification for clearing a spill/PII finding")
     parser.add_argument("--dossier", type=Path, default=None, metavar="FILE",
                         help="write the internal Air-Gap Release Review Dossier (Markdown) to FILE (outside --out)")
     args = parser.parse_args(argv)
@@ -79,6 +93,45 @@ def main(argv=None) -> int:
 
     collection_id = _resolve(args.collection)
     per_file = args.passages_per_file or static_export.DEFAULT_PASSAGES_PER_FILE
+
+    # Adjudicate a single finding via CLI and exit cleanly.
+    if args.clear_finding:
+        if not args.reviewer or not args.reason:
+            print("error: --clear-finding requires both --reviewer NAME and --reason TEXT", file=sys.stderr)
+            return 2
+        check_fn = (
+            lambda: static_export.preview_record(
+                collection_id, profile_name=args.profile, pii_policy_override=args.pii_policy
+            )
+            if args.format == "record"
+            else static_export.preview(collection_id, per_file, check_pii=(args.pii_policy == "block"))
+        )
+        try:
+            summary = check_fn()
+        except static_export.StaticExportError as e:
+            print(f"Cannot inspect findings: {e}", file=sys.stderr)
+            return 1
+        matches = [f for f in (summary.get("spill_findings") or []) if f.get("finding_id") == args.clear_finding]
+        if not matches:
+            print(f"No active finding with id '{args.clear_finding}' in collection '{collection_id}'.", file=sys.stderr)
+            return 1
+        hit = matches[0]
+        try:
+            saved = static_export.adjudication.clear_finding(
+                collection_id,
+                finding_id=hit["finding_id"],
+                rule_id=hit["rule_id"],
+                document_id=hit.get("document_id") or "",
+                page=hit.get("page"),
+                text_sha256=hit["text_sha256"],
+                reviewer=args.reviewer,
+                reason=args.reason,
+            )
+        except static_export.StaticExportError as e:
+            print(f"Cannot clear finding: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps(saved, indent=2))
+        return 0
 
     if args.dossier is not None:
         if args.out is not None:
@@ -100,7 +153,17 @@ def main(argv=None) -> int:
 
     if args.check or not args.out:
         try:
-            summary = static_export.preview(collection_id, per_file)
+            if args.format == "record":
+                summary = static_export.preview_record(
+                    collection_id,
+                    profile_name=args.profile,
+                    pii_policy_override=args.pii_policy,
+                    files_base_url=args.files_url if args.files_url is not None else ...,
+                )
+            else:
+                summary = static_export.preview(
+                    collection_id, per_file, check_pii=(args.pii_policy == "block")
+                )
         except static_export.StaticExportError as e:
             print(f"Cannot export: {e}", file=sys.stderr)
             return 1
@@ -108,6 +171,48 @@ def main(argv=None) -> int:
         if not args.check:
             print("\nNothing written: pass --out FOLDER and --confirm-public to export.", file=sys.stderr)
         return 0 if summary["ready"] else 1
+
+    if args.format == "record":
+        taxonomy_data = None
+        if args.taxonomy is not None:
+            taxonomy_data = json.loads(args.taxonomy.read_text(encoding="utf-8"))
+        staging = args.out / ".clio-static-record-export"
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            manifest, detail = static_export.write_record_export(
+                collection_id,
+                staging,
+                confirm_public=args.confirm_public,
+                profile_name=args.profile,
+                pii_policy_override=args.pii_policy,
+                taxonomy=taxonomy_data,
+                files_base_url=args.files_url if args.files_url is not None else ...,
+                previous_dir=args.out if args.out.is_dir() else None,
+                approved_by=[args.reviewer] if args.reviewer else None,
+                dossier_path=args.dossier,
+            )
+        except static_export.StaticExportError as e:
+            shutil.rmtree(staging, ignore_errors=True)
+            print(f"Cannot export: {e}", file=sys.stderr)
+            return 1
+        args.out.mkdir(parents=True, exist_ok=True)
+        # Replace exported directories/files atomically while preserving unrelated files in --out.
+        for child in list(staging.iterdir()):
+            target = args.out / child.name
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
+            shutil.move(str(child), str(target))
+        shutil.rmtree(staging, ignore_errors=True)
+        audit.record("collection.static_export", actor=args.reviewer or "cli", collection_id=collection_id,
+                     detail={**detail, "out": str(args.out)})
+        c = manifest["counts"]
+        print(
+            f"Wrote clio-static-record/1 to {args.out}: {c['works']} works, {c['renditions']} renditions, "
+            f"{c['passages']} passages ({c['searchable_passages']} searchable) across {c['shards']} shards."
+        )
+        return 0
 
     # The export being replaced, so the changes since can be told.
     previous = None

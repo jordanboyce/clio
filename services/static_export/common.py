@@ -15,6 +15,13 @@ VERSION = 1
 # such a client refuses with a message instead.
 KEYWORD_VERSION = 2
 
+# Sibling program-record export format (sharded works/renditions/intelligence).
+# Named distinctly from clio-static-search so v1/v2 readers never collide.
+RECORD_FORMAT = "clio-static-record"
+RECORD_VERSION = 1
+BROWSER_DTYPES = ("fp16", "fp32", "q8")
+PROBE_TOLERANCES = {"fp32": 0.9999, "fp16": 0.999, "q8": 0.990}
+
 MANIFEST_FILE = "manifest.json"
 VECTORS_FILE = "vectors.bin"
 PASSAGES_FILE = "passages.json"

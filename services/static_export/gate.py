@@ -216,12 +216,74 @@ def _survey(collection_id: str) -> Dict[str, Any]:
     }
 
 
-def preview(collection_id: str, passages_per_file: int = DEFAULT_PASSAGES_PER_FILE) -> Dict[str, Any]:
+def _scan_survey_passages(
+    collection_id: str,
+    survey: Dict[str, Any],
+    *,
+    check_pii: bool = False,
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Run the exact passage + title + disclosure spill/PII scan used at export
+    time, and partition findings through recorded clearances."""
+    from services.static_export import adjudication
+    from services.static_export.spill_check import scan_export_content
+
+    kept = survey["documents"]
+    titles = _pkg()._library_titles(collection_id, [d["document_id"] for d in kept]) if kept else {}
+    withheld_names = [d.get("filename") or "" for d in (survey.get("controlled_documents") or [])]
+    approved_notice = survey["disclosure"] if survey.get("disclosure_ready") else None
+
+    passages: List[Dict[str, Any]] = []
+    if kept:
+        marks = ",".join("?" * len(kept))
+        rows = survey["conn"].execute(
+            f"SELECT c.chunk_id, c.document_id, c.page_number, c.text FROM chunks c "
+            f"JOIN documents d ON d.document_id = c.document_id WHERE c.document_id IN ({marks}) "
+            f"ORDER BY d.filename, c.document_id, c.page_number, c.chunk_index, c.chunk_id",
+            [d["document_id"] for d in kept],
+        ).fetchall()
+        passages = [
+            {"id": r["chunk_id"], "document_id": r["document_id"], "page": r["page_number"], "text": r["text"]}
+            for r in rows
+        ]
+
+    raw_findings = scan_export_content(
+        passages,
+        [{"document_id": d["document_id"], "filename": d["filename"],
+          "title": titles.get(d["document_id"]) or ""} for d in kept],
+        disclosure=approved_notice,
+        withheld_filenames=withheld_names,
+        check_pii=check_pii,
+    )
+    return adjudication.filter_cleared(collection_id, raw_findings)
+
+
+def preview(
+    collection_id: str,
+    passages_per_file: int = DEFAULT_PASSAGES_PER_FILE,
+    *,
+    check_pii: bool = False,
+) -> Dict[str, Any]:
     """What a static export would hold, and what stands in its way."""
     from services.static_export import additions
 
     survey = _survey(collection_id)
+    active_spill: List[Dict[str, Any]] = []
+    cleared_spill: List[Dict[str, Any]] = []
     try:
+        # Run the full passage + disclosure spill/PII check in preview so
+        # --check reports every finding the real export would raise.
+        active_spill, cleared_spill = _scan_survey_passages(collection_id, survey, check_pii=check_pii)
+        if active_spill and not any(b["code"] == "spill_check" for b in survey["blockers"]):
+            first = active_spill[0]
+            survey["blockers"].append({
+                "code": "spill_check",
+                "message": (
+                    f"Export blocked by spill scanner ({len(active_spill)} uncleared finding"
+                    f"{'' if len(active_spill) == 1 else 's'}): {first['message']} "
+                    f"[{first['finding_id']}, context: {first.get('context_hint', 'unknown')}]"
+                ),
+            })
+
         # Preview uses the same readiness gate as the download: a recorded
         # browser model alone does not mean all passages have vectors.
         if survey["browser"] and not survey["blockers"]:
@@ -282,6 +344,9 @@ def preview(collection_id: str, passages_per_file: int = DEFAULT_PASSAGES_PER_FI
             "review_mode": disclosure_mod.review_mode(),
             "two_person_enforced": disclosure_mod.two_person_review_enforced(),
         },
+        "spill_findings": active_spill,
+        "cleared_findings": cleared_spill,
+        "cleared_findings_count": len(cleared_spill),
         "embedding": survey["model"],
         "browser_model": (survey["browser"] or {}).get("model"),
         # "meaning", or "keywords" when the model has no browser build (why in keywords_reason).

@@ -403,13 +403,26 @@ def build_review_dossier(collection_id: str) -> str:
             lines += ["", f"**Reviewer Note:** {notice.get('review_note')}"]
 
     lines += ["", "## 3. Automated Spill-Scanner Report", ""]
-    if not findings:
-        lines.append("PASS — No formal control markings, blocked export terms, or withheld filenames detected.")
+    from services.static_export import adjudication
+    active_findings, cleared_findings = adjudication.filter_cleared(collection_id, findings)
+    if not active_findings:
+        lines.append("PASS — No uncleared formal control markings, blocked export terms, or withheld filenames detected.")
     else:
-        lines.append(f"FAIL — {len(findings)} finding(s) must be resolved before export:")
+        lines.append(f"FAIL — {len(active_findings)} uncleared finding(s) must be resolved before export:")
         lines.append("")
-        for f in findings:
-            lines.append(f"- **[{f['kind']}]** {f['message']}")
+        for f in active_findings:
+            lines.append(
+                f"- **[{f['kind']} · {f.get('context_hint', 'unknown')} · `{f.get('finding_id', '')}`]** {f['message']}"
+            )
+    if cleared_findings:
+        lines += ["", "### Adjudicated Clearances (Internal Record Only)", ""]
+        for cf in cleared_findings:
+            cl = cf.get("clearance") or {}
+            co = f" / co-signed by {cl['reviewer_2']} at {cl['reviewed_2_at']}" if cl.get("reviewer_2") else ""
+            lines.append(
+                f"- `{cf['finding_id']}` ({cf['rule_id']} · {cf['where']}): cleared by "
+                f"**{cl.get('reviewer_1')}** at {cl.get('reviewed_1_at')}{co} — _{cl.get('reason')}_"
+            )
 
     lines += ["", "## 4. Public Sources Included in Export", ""]
     if not kept_docs:

@@ -403,6 +403,36 @@ Three traps, all found the hard way with 4.3.2. Without `allowLocalModels` the l
 
 These settings are transformers.js's own and have changed between its major versions, so check them against the version you ship. The probe tells you whether the result is right: `search.semantic` is true only when the page's model reproduces Clio's vector.
 
+## Program-record exports (`clio-static-record/1`)
+
+For larger research programs (10,000–200,000+ passages) or static portals that need bibliographic metadata, canonical work/rendition grouping, structured zero-overlap passages, citations, entities, taxonomy scores, quantitative facts, dated events, and sharded browser search without downloading the whole index up front, export with `--format record`:
+
+```bash
+# 1. Run full pre-flight check (100% gate parity with the real export)
+python scripts/export_static.py "Program Record" --format record --profile portal --check
+
+# 2. Adjudicate a reviewed false-positive spill finding (fail-closed; lapses if passage text changes)
+python scripts/export_static.py "Program Record" --format record \
+  --clear-finding fnd_7a9c12e4567890ab \
+  --reviewer "alice.reviewer" \
+  --reason "Inline prose discussion of export-control regulations, not a document marking."
+
+# 3. Export work-sharded clio-static-record/1 + internal review dossier outside --out
+python scripts/export_static.py "Program Record" --format record --profile portal \
+  --taxonomy areas.json \
+  --dossier ../internal-reviews/record-dossier.md \
+  --out ../site/public/clio-record --confirm-public
+```
+
+Key guarantees:
+
+- **Adjudicable fail-closed gate & personal-data scan:** Every spill and personal-data finding (`pii.email`, `pii.phone`, `pii.ssn`, `pii.address`) carries a content-addressed `finding_id` (`fnd_…`) and a `context_hint` (`header_footer_banner`, `repeated_banner`, `inline_prose`, `personal_data`). A named reviewer (or two distinct reviewers when `EXPORT_REQUIRE_TWO_PERSON_REVIEW=true`) can clear a specific finding with a written reason; any edit to that passage's text changes its hash and automatically lapses the clearance. Clearances are stripped on `.clio` bundle export.
+- **Works, renditions, roles, and Export Profiles:** Multiple copies (`(variant 2)`, `(source docx)`, revisions) group under one stable `work_id` with one canonical rendition. Named profiles saved per collection define role policies (`publish_full`, `facts_only`, `exclude`), PII policy (`block`, `redact`, `off`), required CSL-JSON/custom fields, and an optional `expected_works` anchor list checked by `--check`. Fact-only roles (such as milestone completion emails) emit privacy-stripped dates into `events.json` with zero email text, names, addresses, phones, or filenames anywhere in `--out`.
+- **Work-grouped shards & determinism:** `manifest.json` carries zero wall-clock timestamps (timestamps live only in `release.json`), so unchanged collections produce a zero-byte diff and adding one report updates only its `shards/w-<work_id>/` folder, `routing.*`, `manifest.json`, `changes.json`, and `release.json`. Every file ships with Draft 2020-12 JSON Schemas under `schemas/`.
+- **Browser client & scale:** `clio-common.js` and `clio-static-search.js` support both `clio-static-search` v1/v2 and sharded `clio-static-record/1` seamlessly, booting from `manifest.json` + `works.json` + `routing.*` + `bm25-vocab.json` (measured at 60,000 passages / 200 works: **0.51 MB** raw / **0.10 MB** gz) and lazily fetching only the shards needed per query (**6.63 MB** raw / **1.90 MB** gz total to first meaning result, **2.89 s** raw / **1.00 s** gz at 20 Mbit/s — well within the 10 MB / 5 s budget).
+
+See [STATIC_SEARCH_V2_DESIGN.md](STATIC_SEARCH_V2_DESIGN.md) for the complete architecture, JSON Schema reference, migration guide, and scale budgets.
+
 ## Limits
 
 - Search is by meaning only, with a simple keyword fallback. Clio's hybrid ranking, reranker, entity boosts and table search stay in Clio.

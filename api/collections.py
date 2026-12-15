@@ -1613,6 +1613,175 @@ def download_static_review_dossier(collection_id: str, user_id: str = Depends(ge
     )
 
 
+class StaticFindingClearanceRequest(BaseModel):
+    finding_id: str = Field(..., min_length=6, max_length=64)
+    rule_id: str = Field(..., min_length=2, max_length=120)
+    document_id: str = Field("", max_length=256)
+    page: Optional[int] = Field(None, ge=0, le=100000)
+    text_sha256: str = Field(..., min_length=16, max_length=128)
+    reason: str = Field(..., min_length=8, max_length=500)
+
+
+class StaticProfileSaveRequest(BaseModel):
+    version: str = Field("1.0.0", min_length=1, max_length=40)
+    role_policy: Optional[Dict[str, str]] = None
+    pii_policy: Optional[str] = None
+    rendition_policy: Optional[str] = None
+    custom_schema: Optional[Dict[str, Any]] = None
+    required_fields: Optional[List[str]] = None
+    expected_works: Optional[List[str]] = None
+    site_url: Optional[str] = None
+    files_base_url: Optional[str] = None
+    browser_dtype: Optional[str] = None
+
+
+class StaticWorkSaveRequest(BaseModel):
+    role: str = Field("report", min_length=1, max_length=40)
+    record: Dict[str, Any] = Field(default_factory=dict)
+    field_status: Optional[Dict[str, str]] = None
+    rendition_assignments: Optional[List[Dict[str, Any]]] = None
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/static/clearances",
+    summary="List adjudicated release-gate finding clearances",
+    tags=["collections"],
+)
+def get_static_clearances(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import adjudication
+
+    require_collection_access(collection_id, user_id, owner=True)
+    return {"clearances": adjudication.list_clearances(collection_id)}
+
+
+@router.post(
+    "/api/collections/{collection_id}/export/static/clearances",
+    summary="Clear one content-addressed release-gate finding with justification",
+    tags=["collections"],
+)
+def post_static_clearance(
+    collection_id: str,
+    request: StaticFindingClearanceRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, adjudication
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        saved = adjudication.clear_finding(
+            collection_id,
+            finding_id=request.finding_id,
+            rule_id=request.rule_id,
+            document_id=request.document_id,
+            page=request.page,
+            text_sha256=request.text_sha256,
+            reviewer=user_id,
+            reason=request.reason,
+        )
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+    return saved
+
+
+@router.delete(
+    "/api/collections/{collection_id}/export/static/clearances/{finding_id}",
+    summary="Revoke a recorded release-gate finding clearance",
+    tags=["collections"],
+)
+def delete_static_clearance(collection_id: str, finding_id: str, user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import adjudication
+
+    require_collection_access(collection_id, user_id, owner=True)
+    return {"removed": adjudication.revoke_clearance(collection_id, finding_id, actor=user_id)}
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/static/profiles",
+    summary="List named static export profiles for this collection",
+    tags=["collections"],
+)
+def get_static_profiles(collection_id: str, user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import profiles
+
+    require_collection_access(collection_id, user_id, owner=True)
+    return {"profiles": profiles.list_profiles(collection_id)}
+
+
+@router.put(
+    "/api/collections/{collection_id}/export/static/profiles/{profile_name}",
+    summary="Create or update a named static export profile",
+    tags=["collections"],
+)
+def put_static_profile(
+    collection_id: str,
+    profile_name: str,
+    request: StaticProfileSaveRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, profiles
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        return profiles.save_profile(collection_id, profile_name, request.model_dump(exclude_none=True), actor=user_id)
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+
+
+@router.put(
+    "/api/collections/{collection_id}/export/static/works/{work_id}",
+    summary="Confirm or update a curated work record, role, and rendition assignments",
+    tags=["collections"],
+)
+def put_static_work(
+    collection_id: str,
+    work_id: str,
+    request: StaticWorkSaveRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, profiles
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        return profiles.save_work_record(
+            collection_id,
+            work_id,
+            role=request.role,
+            record=request.record,
+            field_status=request.field_status,
+            rendition_assignments=request.rendition_assignments,
+            actor=user_id,
+        )
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/static/record/preview",
+    summary="Preview a clio-static-record/1 program export (--check parity)",
+    tags=["collections"],
+)
+def preview_static_record(
+    collection_id: str,
+    profile: Optional[str] = None,
+    pii_policy: Optional[str] = None,
+    user_id: str = Depends(get_current_user_id),
+):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError, preview_record
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        return preview_record(collection_id, profile_name=profile, pii_policy_override=pii_policy)
+    except StaticExportError as e:
+        raise _disclosure_refusal(e)
+
+
 @router.post(
     "/api/collections/import/preview",
     summary="Look inside a bundle before importing it",

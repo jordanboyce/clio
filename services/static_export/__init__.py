@@ -62,8 +62,9 @@ from __future__ import annotations
 # (site_runtime_dirs, site_model, _repositories) are looked up through this
 # package by the parts that call them, so replacing them here takes effect.
 from services.static_export.common import (  # noqa: F401
-    BROWSER_MODELS, DEFAULT_PASSAGES_PER_FILE, DESTINATION, FORMAT, KEYWORD_VERSION, MANIFEST_FILE,
-    PASSAGES_FILE, PROBE_TEXT, QUANTIZATIONS, SITE_DATA_DIR, SITE_HOSTING_DIR, SITE_HOSTING_FILES,
+    BROWSER_DTYPES, BROWSER_MODELS, DEFAULT_PASSAGES_PER_FILE, DESTINATION, FORMAT, KEYWORD_VERSION, MANIFEST_FILE,
+    PASSAGES_FILE, PROBE_TEXT, PROBE_TOLERANCES, QUANTIZATIONS, RECORD_FORMAT, RECORD_VERSION,
+    SITE_DATA_DIR, SITE_HOSTING_DIR, SITE_HOSTING_FILES,
     SITE_MODEL_FILES, SITE_PAGE_DIR, SITE_PAGE_FILES, SITE_RUNTIME_FILES, SITE_RUNTIME_IMAGE_DIR, VECTORS_FILE,
     VERSION, StaticExportError, _sha256_file, _supported, _title, browser_model,
 )
@@ -80,4 +81,7 @@ from services.static_export.sources import _document_entry, _library_titles  # n
 from services.static_export.writer import _manifest_text, _passage_file_name, write_export  # noqa: F401
 from services.static_export.packaging import clear_previous, export_zip  # noqa: F401
 from services.static_export.additions import ADDITIONS, parse_include  # noqa: F401
-from services.static_export import disclosure, spill_check  # noqa: F401
+from services.static_export import (  # noqa: F401
+    adjudication, disclosure, profiles, sharding, spill_check, structure,
+)
+from services.static_export.record_writer import preview_record, write_record_export  # noqa: F401

@@ -193,22 +193,26 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
                     f"{missing} passage{' has' if missing == 1 else 's have'} no vector yet. Open the collection "
                     "in Clio so it can finish embedding, then export.", "vectors")
 
-            # Export-time spill check (fail closed before writing manifest/site).
-            from services.static_export import disclosure as disclosure_mod
+            # Export-time spill check (fail closed before writing manifest/site),
+            # honoring any reviewer-adjudicated clearances whose text hash matches.
+            from services.static_export import adjudication, disclosure as disclosure_mod
             from services.static_export.spill_check import scan_export_content
 
             withheld_names = [d.get("filename") or "" for d in (survey.get("controlled_documents") or [])]
             approved_notice = survey["disclosure"] if survey.get("disclosure_ready") else None
-            spill_findings = scan_export_content(
+            raw_spill_findings = scan_export_content(
                 scanned_passages,
                 [{"document_id": d["document_id"], "filename": d["filename"],
                   "title": titles.get(d["document_id"]) or ""} for d in documents],
                 disclosure=approved_notice,
                 withheld_filenames=withheld_names,
             )
+            spill_findings, cleared_spill = adjudication.filter_cleared(collection_id, raw_spill_findings)
             if spill_findings:
+                first = spill_findings[0]
                 raise StaticExportError(
-                    f"Export blocked by spill scanner: {spill_findings[0]['message']}",
+                    f"Export blocked by spill scanner: {first['message']} "
+                    f"[{first['finding_id']}, context: {first.get('context_hint', 'unknown')}]",
                     "spill_check",
                 )
 
@@ -276,6 +280,7 @@ def write_export(collection_id: str, out_dir: Path, *, confirm_public: bool = Fa
             "held_excluded": survey["held"], "not_public_excluded": survey["not_public"],
             "controlled_excluded": survey.get("controlled_excluded", 0),
             "has_disclosure": bool(approved_notice),
+            "cleared_findings_count": len(cleared_spill),
             "notice_only": bool(survey.get("notice_only")),
             "confirmed_public": True, "site": site, "include": chosen,
         }
