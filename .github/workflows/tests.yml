@@ -164,7 +164,7 @@ jobs:
   # Optional live-LLM citation-accuracy gate (runs when CLIO_EVAL_MODEL and
   # CLIO_EVAL_API_KEY are configured in repository vars/secrets).
   gold-llm-gate:
-    if: ${{ vars.CLIO_EVAL_MODEL != '' && secrets.CLIO_EVAL_API_KEY != '' }}
+    if: ${{ vars.CLIO_EVAL_MODEL != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -188,6 +188,7 @@ jobs:
           path: .e2e-models
           key: e2e-models-all-MiniLM-L6-v2-v1
       - name: Live-LLM gold citation-accuracy gate
+        if: ${{ env.AI_API_KEY != '' }}
         run: >-
           python scripts/answer_eval.py
           --fixture ${{ vars.CLIO_EVAL_FIXTURE || 'tests/fixtures/retrieval_bench' }}
