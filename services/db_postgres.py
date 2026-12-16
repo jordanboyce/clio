@@ -1649,6 +1649,19 @@ class PostgresBackend(DatabaseBackend):
             r["sources"] = json.loads(r["sources"] or "[]")
         return out
 
+    def delete_old_answer_feedback(self, days: int) -> int:
+        """Delete answer_feedback rows older than ``days`` days."""
+        cutoff = (utcnow() - timedelta(days=int(days))).isoformat()
+        conn = self._conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM answer_feedback WHERE created_at < %s", (cutoff,))
+                removed = cur.rowcount
+            conn.commit()
+            return removed
+        finally:
+            self._put(conn)
+
     # ── Hash blocklist ───────────────────────────────────────
 
     def add_blocked_hash(

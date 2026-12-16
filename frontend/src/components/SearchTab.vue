@@ -142,7 +142,7 @@
         <header class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-base-300/70">
           <div class="min-w-0">
             <div class="flex items-center gap-2">
-              <Sparkles :size="16" class="text-primary shrink-0" aria-hidden="true" />
+              <Feather :size="15" class="text-primary shrink-0" aria-hidden="true" />
               <h3 class="clio-display text-xl font-semibold leading-tight">Answer</h3>
             </div>
             <p class="text-xs text-base-content/70 mt-1">
@@ -189,24 +189,23 @@
     <!-- Quiet inline prompt when results are shown without an AI answer -->
     <div
       v-else-if="searchStore.results.length && !loading && !providerWarnings && !configuredProviderIds.length"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/45 px-3.5 py-2 text-xs text-base-content/75"
+      class="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/65 px-1"
       data-testid="find-connect-ai-hint"
     >
       <span>{{ aiText('Connect an AI model to synthesize a cited answer above these passages.') }}</span>
-      <button type="button" class="btn btn-xs btn-primary btn-soft gap-1" @click="ui.openSettings('providers')">
-        <Sparkles :size="12" aria-hidden="true" />
+      <button type="button" class="btn btn-xs btn-ghost text-primary gap-1" @click="ui.openSettings('providers')">
+        <Feather :size="12" aria-hidden="true" />
         <span>Connect a model</span>
       </button>
     </div>
     <div
       v-else-if="searchStore.results.length && !loading && !providerWarnings && !localSynthesize && selectedProviders.length"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/45 px-3.5 py-2 text-xs text-base-content/75"
+      class="flex flex-wrap items-center justify-end gap-2 text-xs text-base-content/60 -mt-1"
       data-testid="find-generate-answer-hint"
     >
-      <span>{{ aiText('AI answer is turned off for this search.') }}</span>
-      <button type="button" class="btn btn-xs btn-primary btn-soft gap-1" @click="enableAndGenerateAnswer">
-        <Sparkles :size="12" aria-hidden="true" />
-        <span>{{ aiText('Generate AI answer') }}</span>
+      <button type="button" class="btn btn-xs btn-ghost text-primary hover:bg-primary/10 gap-1.5 font-medium" @click="enableAndGenerateAnswer">
+        <Feather :size="12" aria-hidden="true" />
+        <span>{{ aiText('Synthesize cited answer from these passages') }}</span>
       </button>
     </div>
 
@@ -342,7 +341,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { aiText } from '../utils/terminology'
 import http from '../utils/http'
-import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon, MessageSquare, Sparkles } from 'lucide-vue-next'
+import { Plus, History, SlidersHorizontal, Copy, X, Search as SearchIcon, MessageSquare, Feather } from 'lucide-vue-next'
 import { countOf, formatAgo } from '../utils/format'
 import PageHeader from './PageHeader.vue'
 import { answerWithReferences } from '../utils/answerEvidence'

@@ -70,6 +70,8 @@ def _classify(path: str) -> Optional[str]:
     # spent a visitor's six answers on two refreshes.
     if path in _CHAT_TURN_PATHS:
         return "chat"
+    if path == "/api/chat/starters" and (settings.clio_profile == "public" or settings.read_only_mode):
+        return "chat"
     return "default"
 
 

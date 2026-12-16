@@ -1,20 +1,17 @@
 <template>
-  <div class="space-y-6">
-    <header>
-      <h1 class="text-[22px] leading-tight font-semibold tracking-tight" tabindex="-1" data-main-focus>{{ aiText('Connect your AI tools') }}</h1>
-      <p class="mt-1.5 text-[13px] leading-snug text-base-content/65 max-w-3xl">
-        <template v-if="oauth.enabled">
-          Search your sources from Claude Desktop, claude.ai, ChatGPT, Claude Code, Codex, AnythingLLM, or VS Code using MCP.
-        </template>
-        <template v-else>
-          Search your sources from Claude Code, Codex, Cursor, VS Code, Gemini CLI, the agent SDKs and forty other MCP clients. Pick yours under Connect a client below.
-        </template>
-        Your client receives retrieved passages, so choose a client you trust with this data.
-      </p>
-    </header>
+  <div class="max-w-4xl mx-auto space-y-5">
+    <PageHeader :title="aiText('Connect your AI tools')" divider>
+      <template v-if="oauth.enabled">
+        Search your sources from Claude Desktop, claude.ai, ChatGPT, Claude Code, Codex, AnythingLLM, or VS Code using MCP.
+      </template>
+      <template v-else>
+        Search your sources from Claude Code, Codex, Cursor, VS Code, Gemini CLI, the agent SDKs and forty other MCP clients. Pick yours under Connect a client below.
+      </template>
+      Your client receives retrieved passages, so choose a client you trust with this data.
+    </PageHeader>
 
     <!-- Enable toggle + live endpoint self-check -->
-    <div class="card bg-base-200">
+    <div class="card bg-base-100 border border-base-300/80">
       <div class="card-body py-4 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
@@ -73,7 +70,7 @@
       <!-- Sign in from the client (OAuth). Shown when the deployment names an
            authorization server for /mcp; the app is only the resource server,
            so there is nothing to mint here — just the URL to paste. -->
-      <div v-if="oauth.enabled" class="card bg-base-200" data-testid="mcp-oauth">
+      <div v-if="oauth.enabled" class="card bg-base-100 border border-base-300/80" data-testid="mcp-oauth">
         <div class="card-body space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="card-title text-base">Sign in from your client</h2>
@@ -111,7 +108,7 @@
       </div>
 
       <!-- Personal access tokens -->
-      <div class="card bg-base-200">
+      <div class="card bg-base-100 border border-base-300/80">
         <div class="card-body space-y-4">
           <div>
             <h2 class="card-title text-base">Personal access tokens</h2>
@@ -291,7 +288,7 @@
       </div>
 
       <!-- Connect a client -->
-      <div class="card bg-base-200">
+      <div class="card bg-base-100 border border-base-300/80">
         <div class="card-body space-y-4">
           <div>
             <h2 class="card-title text-base">Connect a client</h2>
@@ -499,7 +496,7 @@
       <!-- Try it: a first task to hand the agent, and a live view of the calls
            it makes, so a person can see the connection work and what it is
            for without leaving this page. -->
-      <div class="card bg-base-200" data-testid="mcp-try-it">
+      <div class="card bg-base-100 border border-base-300/80" data-testid="mcp-try-it">
         <div class="card-body space-y-4">
           <div>
             <h2 class="card-title text-base">Try it</h2>
@@ -555,7 +552,7 @@
       </div>
 
       <!-- Advanced / Global server defaults -->
-      <div v-if="userStore.adminConsole" class="card bg-base-200">
+      <div v-if="userStore.adminConsole" class="card bg-base-100 border border-base-300/80">
         <div class="card-body p-0">
           <details class="group">
             <summary class="cursor-pointer px-5 py-4 text-sm font-medium text-base-content/60 hover:text-base-content select-none list-none flex items-center justify-between">
@@ -618,7 +615,7 @@
            tools to an agent built into the browser: no URL, no token, the
            person's own session. Decided by feature detection; the browser's
            name and version only word the hint when the API is missing. -->
-      <div class="card bg-base-200" data-testid="mcp-browser-agents">
+      <div class="card bg-base-100 border border-base-300/80" data-testid="mcp-browser-agents">
         <div class="card-body space-y-3">
           <div class="flex items-start justify-between gap-3">
             <div>
@@ -729,6 +726,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { aiText } from '../utils/terminology'
 import { ShieldAlert, Plug, Wrench, MessageSquareText, FileText } from 'lucide-vue-next'
+import PageHeader from './PageHeader.vue'
 import http from '../utils/http'
 import { formatDateTime } from '../utils/format'
 import { useUserStore } from '../stores/userStore'

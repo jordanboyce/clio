@@ -1,5 +1,14 @@
 <template>
   <div>
+    <!-- Required AI disclaimer label (CLIO_PROFILE=public or REQUIRE_AI_DISCLAIMER=true) -->
+    <div
+      v-if="disclaimerLabel"
+      class="mb-2 inline-flex items-center gap-1.5 rounded-md border border-base-300 bg-base-200/70 px-2.5 py-1 text-xs font-medium text-base-content/80"
+      role="note"
+      data-testid="ai-disclaimer"
+    >
+      {{ disclaimerLabel }}
+    </div>
     <!-- eslint-disable-next-line vue/no-v-html -- renderEvidenceMarkdown sanitizes with DOMPurify, then adds controls from text nodes only -->
     <div class="chat-markdown" :class="{ 'is-answer': answer }" @click="reviewCitation" v-html="html"></div>
     <!-- Specifics the answer states that no evidence holds: sentences that
@@ -45,22 +54,34 @@
         @click.stop="openAll"
       >+{{ sources.length - MAX_CHIPS }} more</button>
     </div>
-    <details v-if="sources.length" ref="evidencePanel" class="mt-4 border-t border-base-300 pt-3">
-      <summary class="cursor-pointer text-sm font-medium py-1">
-        Review evidence <span class="font-normal text-base-content/70">· {{ sources.length }} passages</span>
+    <details v-if="sources.length" ref="evidencePanel" class="group mt-4 border-t border-base-300 pt-3">
+      <summary class="cursor-pointer list-none [&::-webkit-details-marker]:hidden text-sm font-medium py-1 flex items-center flex-wrap gap-x-2 gap-y-1">
+        <ChevronRight :size="14" class="text-base-content/50 transition-transform group-open:rotate-90 shrink-0" aria-hidden="true" />
+        <span>Review evidence <span class="font-normal text-base-content/65">· {{ sources.length }} {{ sources.length === 1 ? 'passage' : 'passages' }}</span></span>
+        <span
+          v-if="verificationStatus"
+          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+          :class="verificationStatus.ok ? 'bg-success/12 text-success' : 'bg-warning/15 text-warning'"
+          :title="verificationStatus.title"
+          data-testid="answer-check-badge"
+        >
+          <ShieldCheck v-if="verificationStatus.ok" :size="12" aria-hidden="true" />
+          <AlertTriangle v-else :size="12" aria-hidden="true" />
+          <span>{{ verificationStatus.label }}</span>
+        </span>
       </summary>
-      <p class="text-xs text-base-content/70 mt-2 mb-3 leading-relaxed">
-        Retrieved passages, not a verification of every claim. Check wording, dates, and exceptions in the original.
+      <p class="text-xs text-base-content/60 mt-2 mb-3 leading-relaxed">
+        Cited figures, dates, identifiers, quotes and polarity are checked in code. Verify wording and exceptions in the original.
       </p>
       <ol class="divide-y divide-base-300">
         <li v-for="(source, index) in sources" :key="index" :id="`${id}-source-${index + 1}`"
-          tabindex="-1" class="py-3 scroll-mt-4 rounded-sm"
-          :class="{ 'bg-primary/5': selected === index + 1 }">
+          tabindex="-1" class="py-3 px-2.5 -mx-2.5 scroll-mt-4 rounded-lg transition-colors"
+          :class="{ 'bg-primary/[0.06]': selected === index + 1 }">
           <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-            <span class="text-base-content/70">[Source {{ index + 1 }}]</span>
+            <span class="font-mono text-xs text-primary/85 font-medium">[Source {{ index + 1 }}]</span>
             <span class="font-semibold break-all">{{ source.filename }}</span>
-            <span v-if="source.page_number" class="text-xs text-base-content/70">Page / section {{ source.page_number }}</span>
-            <span v-if="source.sensitivity && source.sensitivity !== 'public'" class="badge badge-outline badge-sm">{{ source.sensitivity }}</span>
+            <span v-if="source.page_number" class="text-xs text-base-content/65 font-mono">{{ locationLabel(source.filename, source.page_number) }}</span>
+            <span v-if="showLabel(source.sensitivity)" class="badge badge-sm" :class="labelBadgeClass(source.sensitivity)">{{ source.sensitivity }}</span>
           </div>
           <SupersedeNote :source="source" />
           <InstructionTextNote :source="source" />
@@ -70,13 +91,16 @@
               <p class="text-sm leading-relaxed whitespace-pre-wrap break-words max-w-prose" :class="{ 'quoted-passage': source.instruction_text }">{{ source.text_snippet || 'No passage preview available.' }}</p>
               <FigureStrip :source="source" />
               <a v-if="praTargetFor(source)" :href="praHref(praTargetFor(source))"
-                class="link link-primary inline-flex items-center min-h-9 text-sm mt-1"
+                class="inline-flex items-center gap-1.5 min-h-9 text-sm font-medium text-primary hover:underline mt-1"
                 data-testid="open-pra-model"
                 :aria-label="`Open the model ${source.filename}`"
                 @click="openModel($event, source)">Open the model</a>
               <a v-else-if="sourceHref(source)" :href="sourceHref(source)" target="_blank" rel="noopener noreferrer"
-                class="link link-primary inline-flex items-center min-h-9 text-sm mt-1"
-                :aria-label="`Open ${source.filename}, page or section ${source.page_number || 1}, in a new tab`">Open original ↗</a>
+                class="inline-flex items-center gap-1.5 min-h-9 text-sm font-medium text-primary hover:underline mt-1"
+                :aria-label="`Open ${source.filename}, page or section ${source.page_number || 1}, in a new tab`">
+                <span>{{ source.source_format === 'pdf' && source.page_number ? `Open page ${source.page_number}` : 'Open original' }}</span>
+                <ExternalLink :size="13" aria-hidden="true" />
+              </a>
             </div>
           </div>
         </li>
@@ -89,11 +113,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { AlertTriangle, ChevronRight, ExternalLink, ShieldCheck } from 'lucide-vue-next'
 import { citesASource, closestFiles, renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
 import { locationLabel } from '../utils/fileTypes'
+import { labelBadgeClass, showLabel } from '../utils/governance'
 import { isPlainClick, praHref, praTargetFor } from '../utils/praFormat'
 import { useUiStore } from '../stores/uiStore'
+import { useUserStore } from '../stores/userStore'
 import SupersedeNote from './SupersedeNote.vue'
 import InstructionTextNote from './InstructionTextNote.vue'
 import PagePreview from './PagePreview.vue'
@@ -112,6 +139,32 @@ const props = defineProps({
   // Long-form answer on the page: gets the reading measure. Off for
   // compact places (search synthesis) that set their own width.
   answer: Boolean,
+  // Optional server-provided AI disclaimer override.
+  disclaimer: { type: String, default: '' },
+})
+const activePinia = getCurrentInstance()?.appContext?.config?.globalProperties?.$pinia || null
+const userStore = activePinia ? useUserStore(activePinia) : null
+const disclaimerLabel = computed(() => {
+  if (props.disclaimer) return props.disclaimer
+  if (userStore?.requireAiDisclaimer && userStore?.aiDisclaimerText) return userStore.aiDisclaimerText
+  return ''
+})
+const verificationStatus = computed(() => {
+  if (!props.answer || props.streaming || !props.sources.length || !props.content) return null
+  if (!citesASource(props.content)) return null
+  const flagged = (props.checks?.length || 0) + (props.uncited?.length || 0)
+  if (flagged > 0) {
+    return {
+      ok: false,
+      label: `${flagged} ${flagged === 1 ? 'check' : 'checks'} to review`,
+      title: 'Deterministic code check flagged specifics that did not match the cited passages.',
+    }
+  }
+  return {
+    ok: true,
+    label: 'Specifics checked',
+    title: 'Deterministic code check: cited figures, dates, identifiers, quotes and polarity matched the cited passages.',
+  }
 })
 const id = useId()
 const selected = ref(null)

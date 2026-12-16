@@ -52,6 +52,15 @@ def _sweep() -> None:
         except Exception as e:
             logger.warning(f"Retention sweep of audit_events failed: {e}")
 
+    if settings.answer_feedback_retention_days and settings.answer_feedback_retention_days > 0:
+        try:
+            removed = app_db.delete_old_answer_feedback(settings.answer_feedback_retention_days)
+            if removed:
+                logger.info(f"Retention: removed {removed} answer_feedback rows older than "
+                            f"{settings.answer_feedback_retention_days}d")
+        except Exception as e:
+            logger.warning(f"Retention sweep of answer_feedback failed: {e}")
+
     from services.upload_service import upload_service
 
     try:

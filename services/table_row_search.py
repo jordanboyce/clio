@@ -37,10 +37,18 @@ def _allowed_documents(metadata_store, document_ids, filters: Optional[dict]) ->
     names = {n.lower() for n in (filters.get("filenames") or [])} or None
     formats = {f.lower().lstrip(".") for f in (filters.get("source_formats") or [])} or None
     date_from, date_to = filters.get("date_from"), filters.get("date_to")
+    custom_meta = filters.get("metadata")
+    meta_allowed: Optional[set] = None
+    if custom_meta:
+        meta_allowed = metadata_store.get_filtered_document_ids(metadata=custom_meta)
+        if meta_allowed is not None and not meta_allowed:
+            return set()
 
     allowed = set()
     for document_id in document_ids:
         if document_id in hidden or (wanted_ids is not None and document_id not in wanted_ids):
+            continue
+        if meta_allowed is not None and document_id not in meta_allowed:
             continue
         if names or formats or date_from or date_to:
             info = metadata_store.get_document_info(document_id) or {}

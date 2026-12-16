@@ -539,8 +539,9 @@ class VectorStore:
         # same chunk_id replaces its rows via INSERT OR REPLACE.
         try:
             from services.entity_graph import extract_entities
+            registry = self.metadata_store.load_entity_registry() or None
             chunk_entities = {
-                chunk.chunk_id: extract_entities(chunk.text)
+                chunk.chunk_id: extract_entities(chunk.text, registry=registry)
                 for chunk in chunks
             }
             chunk_entities = {cid: ents for cid, ents in chunk_entities.items() if ents}

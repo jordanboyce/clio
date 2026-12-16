@@ -93,6 +93,12 @@ def require_admin(action: str = "change deployment settings") -> str | None:
     """
     from config import settings
 
+    if not settings.admin_ui_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Administration is disabled on this deployment.",
+        )
+
     from services.admins import admin_gate_active, admins_named, is_admin
 
     if not settings.private_collections and not admin_gate_active():
@@ -136,6 +142,13 @@ def require_collection_access(
     index under them, so that authority stays with the owner alone.
     """
     from services.sharing_service import sharing_service
+    from config import settings
+
+    if (write or owner) and settings.read_only_mode:
+        raise HTTPException(
+            status_code=403,
+            detail="This Clio deployment is in read-only mode.",
+        )
 
     access = sharing_service.check_collection_access(collection_id, user_id)
     if access is None:

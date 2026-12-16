@@ -217,6 +217,50 @@ def flags_report(rows: Sequence[dict]) -> str:
     return "\n".join(out) + "\n"
 
 
+def evaluate_gate(
+    summary: Dict[str, Any],
+    *,
+    min_citation_precision: Optional[float] = None,
+    min_supported_rate: Optional[float] = None,
+    min_answered_rate: Optional[float] = None,
+    min_declined_rate: Optional[float] = None,
+    max_errors: Optional[int] = None,
+    baseline: Optional[dict] = None,
+    max_drop: float = 0.02,
+) -> List[str]:
+    """Check answer_eval summary metrics against floors and/or a saved baseline results.json."""
+    floors = {
+        "citation_precision": min_citation_precision,
+        "supported_sentence_rate": min_supported_rate,
+        "answered_when_answerable": min_answered_rate,
+        "declined_when_unanswerable": min_declined_rate,
+    }
+    failures: List[str] = []
+    for key, floor in floors.items():
+        if floor is None:
+            continue
+        actual = summary.get(key)
+        if actual is None:
+            failures.append(f"{key} is unavailable (required >= {floor:.3f})")
+        elif actual < floor:
+            failures.append(f"{key} = {actual:.3f} < floor {floor:.3f}")
+
+    if max_errors is not None and int(summary.get("errors") or 0) > max_errors:
+        failures.append(f"errors = {summary.get('errors')} > max_errors {max_errors}")
+
+    if baseline:
+        base_summary = baseline.get("summary") if isinstance(baseline.get("summary"), dict) else baseline
+        for key in ("citation_precision", "supported_sentence_rate", "answered_when_answerable", "declined_when_unanswerable"):
+            prev = base_summary.get(key)
+            actual = summary.get(key)
+            if prev is not None and actual is not None and (prev - actual) > max_drop + 1e-9:
+                failures.append(
+                    f"{key} dropped from {prev:.3f} to {actual:.3f} "
+                    f"(drop {prev - actual:.3f} > max_drop {max_drop:.3f})"
+                )
+    return failures
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
@@ -227,6 +271,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--recipe", type=int, default=None)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--seed", type=int, default=1)
+    # CI gate options: exit 1 when citation accuracy drops below floors or regresses vs baseline.
+    parser.add_argument("--min-citation-precision", type=float, default=None,
+                        help="fail (exit 1) if citation_precision falls below this floor (e.g. 0.90)")
+    parser.add_argument("--min-supported-rate", type=float, default=None,
+                        help="fail (exit 1) if supported_sentence_rate falls below this floor (e.g. 0.90)")
+    parser.add_argument("--min-answered-rate", type=float, default=None,
+                        help="fail (exit 1) if answered_when_answerable falls below this floor")
+    parser.add_argument("--min-declined-rate", type=float, default=None,
+                        help="fail (exit 1) if declined_when_unanswerable falls below this floor")
+    parser.add_argument("--max-errors", type=int, default=None,
+                        help="fail (exit 1) if errors exceed this count")
+    parser.add_argument("--baseline", type=Path, default=None,
+                        help="saved results.json to check for citation-accuracy regressions against")
+    parser.add_argument("--max-drop", type=float, default=0.02,
+                        help="maximum allowed drop vs --baseline before failing (default 0.02)")
     args = parser.parse_args(argv)
 
     cache = bench.prepare_environment()
@@ -272,6 +331,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                                           indent=1), encoding="utf-8")
         (args.out / "summary.md").write_text(text, encoding="utf-8")
         (args.out / "flags.md").write_text(flags_report(rows), encoding="utf-8")
+
+    baseline_data = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
+    gate_failures = evaluate_gate(
+        summary,
+        min_citation_precision=args.min_citation_precision,
+        min_supported_rate=args.min_supported_rate,
+        min_answered_rate=args.min_answered_rate,
+        min_declined_rate=args.min_declined_rate,
+        max_errors=args.max_errors,
+        baseline=baseline_data,
+        max_drop=args.max_drop,
+    )
+    if gate_failures:
+        print("CI gate FAILED:\n  - " + "\n  - ".join(gate_failures), file=sys.stderr)
+        return 1
     return 0
 
 

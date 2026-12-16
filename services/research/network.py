@@ -342,37 +342,82 @@ def author_graph(papers: Iterable[dict], max_nodes: int = MAX_AUTHOR_NODES) -> T
 def entity_graph(doc_entities: Mapping[str, Iterable[str]], titles: Optional[Mapping[str, str]] = None,
                  max_nodes: int = MAX_ENTITY_NODES,
                  max_doc_frequency: float = CORPUS_MAX_DOC_FREQUENCY,
-                 exclude: Iterable[str] = ()) -> nx.Graph:
+                 exclude: Iterable[str] = (),
+                 registry=None,
+                 entity_types: Optional[Iterable[str]] = None,
+                 registry_only: bool = False) -> nx.Graph:
     """Entities co-mentioned across documents, projected from ``document ->
     entities``.
 
-    ``corpus_filter`` drops entities in one document (they can bridge nothing)
-    and those in more than ``max_doc_frequency`` of them (they link everything
-    to everything), counted here per document, not per chunk. The rest are
-    capped to the ``max_nodes`` most frequent; ``graph`` says what was dropped.
-    Headings, venues and anything in ``exclude`` are not concepts and go first.
+    When ``registry`` (an ``EntityRegistry``) is provided, curated entities
+    receive their canonical label, ``entity_type`` (plant, utility, person,
+    project, ...), aliases, and metadata, are exempt from the heuristic
+    ``corpus_filter`` frequency bounds, and take priority under ``max_nodes``.
     """
     excluded = set(exclude)
+    want_types = {str(t).strip().lower() for t in (entity_types or []) if str(t).strip()} or None
+
+    def is_curated(entity: str) -> bool:
+        return bool(registry and registry.get(entity) is not None)
+
+    def matches_type(entity: str) -> bool:
+        if registry_only and not is_curated(entity):
+            return False
+        if not want_types:
+            return True
+        reg = registry.get(entity) if registry else None
+        etype = (reg["entity_type"] if reg else "entity").lower()
+        return etype in want_types
 
     def is_concept(entity: str) -> bool:
+        if is_curated(entity):
+            return matches_type(entity)
+        if not matches_type(entity):
+            return False
         return not (entity in _BIBLIOGRAPHIC_ENTITIES or entity in excluded or _NUMBERED_OR_CITATION.match(entity))
 
     sets = {doc: {e for e in entities if is_concept(e)} for doc, entities in doc_entities.items()}
     df: Counter = Counter(e for entities in sets.values() for e in entities)
-    kept = corpus_filter(df, len(sets), max_doc_frequency)
-    ranked = sorted(kept, key=lambda e: (-df[e], e))[:max_nodes]
+    heuristic_df = Counter({e: c for e, c in df.items() if not is_curated(e)})
+    curated_present = {e for e in df if is_curated(e)}
+    kept = corpus_filter(heuristic_df, len(sets), max_doc_frequency) | curated_present
+    # Prioritize curated registry entities ahead of heuristic ones under max_nodes
+    ranked = sorted(kept, key=lambda e: (0 if is_curated(e) else 1, -df[e], e))[:max_nodes]
     chosen = set(ranked)
     _, G = project_memberships({doc: entities & chosen for doc, entities in sets.items()})
     for node in G:
-        G.nodes[node].update(label=node, type="entity",
-                             sources=sorted(d for d, entities in sets.items() if node in entities))
+        reg = registry.get(node) if registry else None
+        if reg:
+            G.nodes[node].update(
+                label=reg["canonical_name"],
+                type=reg["entity_type"],
+                entity_type=reg["entity_type"],
+                source="registry",
+                aliases=reg.get("aliases") or [],
+                metadata=reg.get("metadata") or {},
+                sources=sorted(d for d, entities in sets.items() if node in entities),
+            )
+        else:
+            G.nodes[node].update(
+                label=node,
+                type="entity",
+                entity_type="entity",
+                source="heuristic",
+                sources=sorted(d for d, entities in sets.items() if node in entities),
+            )
+    entity_filter_info: Dict[str, Any] = {
+        "total": len(df),
+        "in_one_document": sum(1 for c in df.values() if c < 2),
+        "too_common": sum(1 for e, c in df.items() if c >= 2 and e not in kept),
+        "max_doc_frequency": max_doc_frequency,
+    }
+    if registry:
+        entity_filter_info["curated_count"] = sum(1 for n in chosen if is_curated(n))
     G.graph.update(
         source_labels=dict(titles or {}), source_count=len(sets),
         cap={"limit": max_nodes, "kept": len(chosen), "dropped": len(kept) - len(chosen)}
         if len(kept) > len(chosen) else None,
-        entity_filter={"total": len(df), "in_one_document": sum(1 for c in df.values() if c < 2),
-                       "too_common": sum(1 for e, c in df.items() if c >= 2 and e not in kept),
-                       "max_doc_frequency": max_doc_frequency},
+        entity_filter=entity_filter_info,
     )
     return G
 
@@ -864,6 +909,14 @@ def analyze(G: nx.Graph, kind: str = "membership", seed: int = SEED,
         elif G.nodes[node].get("sources"):
             row["sources"] = _source_refs(G.nodes[node]["sources"][:MAX_EVIDENCE_SOURCES], source_labels)
             row["source_count"] = len(G.nodes[node]["sources"])
+        if G.nodes[node].get("entity_type"):
+            row["entity_type"] = G.nodes[node]["entity_type"]
+        if G.nodes[node].get("source"):
+            row["source"] = G.nodes[node]["source"]
+        if G.nodes[node].get("aliases"):
+            row["aliases"] = G.nodes[node]["aliases"]
+        if G.nodes[node].get("metadata"):
+            row["metadata"] = G.nodes[node]["metadata"]
         rows.append(row)
 
     ranked = sorted(U.nodes, key=lambda x: (-between[x], -U.degree(x, weight="weight"), str(labels.get(x, x))))
@@ -1035,6 +1088,210 @@ def load_document_entities(metadata_store, papers: Sequence[dict]) -> Dict[str, 
 
 
 def entity_network(doc_entities: Mapping[str, Iterable[str]], titles: Mapping[str, str], seed: int = SEED,
-                   exclude: Iterable[str] = ()) -> dict:
-    G = entity_graph(doc_entities, titles, exclude=exclude)
+                   exclude: Iterable[str] = (), registry=None,
+                   entity_types: Optional[Iterable[str]] = None,
+                   registry_only: bool = False) -> dict:
+    G = entity_graph(
+        doc_entities, titles, exclude=exclude,
+        registry=registry, entity_types=entity_types, registry_only=registry_only,
+    )
     return analyze(G, "entities", seed=seed, sources=len(doc_entities))
+
+
+def entity_ego_graph(
+    doc_entities: Mapping[str, Iterable[str]],
+    titles: Optional[Mapping[str, str]] = None,
+    *,
+    center: Optional[str] = None,
+    depth: int = 1,
+    registry=None,
+    entity_types: Optional[Iterable[str]] = None,
+    registry_only: bool = False,
+    max_neighbors: int = 40,
+    exclude: Iterable[str] = (),
+) -> Dict[str, Any]:
+    """Build a clean, bounded per-entity or per-topic connection graph directly
+    from ``doc_entities`` without the global 200-node truncation.
+
+    - When ``center`` is provided (entity ID, canonical name, or alias), returns
+      the 1-hop or 2-hop neighborhood around that entity.
+    - When ``center`` is None (e.g. scoped to a topic or plant zone via custom
+      metadata filters), returns the top ``max_neighbors`` typed entities and
+      their co-mention edges within those documents.
+    - Also returns a flat ``table`` list of connections for accessible UI views.
+    """
+    excluded = set(exclude)
+    want_types = {str(t).strip().lower() for t in (entity_types or []) if str(t).strip()} or None
+    source_labels = dict(titles or {})
+    depth = max(1, min(int(depth), 2))
+    max_neighbors = max(1, min(int(max_neighbors), 200))
+
+    resolved_center: Optional[str] = None
+    if center:
+        resolved_center = (
+            (registry.resolve_alias(center) if registry else None)
+            or normalize_entity(center)
+            or center.strip().lower()
+        )
+
+    def _is_curated(eid: str) -> bool:
+        return bool(registry and registry.get(eid) is not None)
+
+    def _etype(eid: str) -> str:
+        reg = registry.get(eid) if registry else None
+        return (reg["entity_type"] if reg else "entity").lower()
+
+    def _keep_entity(eid: str) -> bool:
+        if resolved_center and eid == resolved_center:
+            return True
+        if registry_only and not _is_curated(eid):
+            return False
+        if want_types and _etype(eid) not in want_types:
+            return False
+        if _is_curated(eid):
+            return True
+        return not (eid in _BIBLIOGRAPHIC_ENTITIES or eid in excluded or _NUMBERED_OR_CITATION.match(eid))
+
+    # Build entity -> set of docs
+    entity_docs: Dict[str, Set[str]] = defaultdict(set)
+    doc_clean: Dict[str, Set[str]] = {}
+    for doc_id, ents in doc_entities.items():
+        clean = {e for e in ents if _keep_entity(e)}
+        if clean:
+            doc_clean[doc_id] = clean
+            for e in clean:
+                entity_docs[e].add(doc_id)
+
+    def _node_info(eid: str, hop: int) -> Dict[str, Any]:
+        reg = registry.get(eid) if registry else None
+        docs_list = sorted(entity_docs.get(eid, ()))
+        return {
+            "id": eid,
+            "label": reg["canonical_name"] if reg else eid,
+            "entity_type": reg["entity_type"] if reg else "entity",
+            "source": "registry" if reg else "heuristic",
+            "aliases": list(reg["aliases"]) if reg else [],
+            "metadata": dict(reg["metadata"]) if reg else {},
+            "hop": hop,
+            "document_count": len(docs_list),
+            "documents": _source_refs(docs_list[:MAX_EVIDENCE_SOURCES], source_labels),
+        }
+
+    if resolved_center:
+        if resolved_center not in entity_docs and not _is_curated(resolved_center):
+            return {
+                "center": resolved_center,
+                "found": False,
+                "nodes": [],
+                "edges": [],
+                "table": [],
+                "stats": {"nodes": 0, "edges": 0, "documents_considered": len(doc_entities)},
+            }
+
+        # Hop 1 co-occurrences with center
+        hop1_weights: Dict[str, Set[str]] = defaultdict(set)
+        for doc_id in entity_docs.get(resolved_center, ()):
+            for other in doc_clean.get(doc_id, ()):
+                if other != resolved_center:
+                    hop1_weights[other].add(doc_id)
+
+        ranked_hop1 = sorted(
+            hop1_weights.keys(),
+            key=lambda e: (0 if _is_curated(e) else 1, -len(hop1_weights[e]), -len(entity_docs[e]), e),
+        )[:max_neighbors]
+
+        hops: Dict[str, int] = {resolved_center: 0}
+        for e in ranked_hop1:
+            hops[e] = 1
+
+        if depth >= 2 and ranked_hop1:
+            remaining_slots = max(0, max_neighbors - len(ranked_hop1))
+            if remaining_slots > 0:
+                hop2_weights: Dict[str, Set[str]] = defaultdict(set)
+                for h1 in ranked_hop1:
+                    for doc_id in entity_docs.get(h1, ()):
+                        for other in doc_clean.get(doc_id, ()):
+                            if other not in hops:
+                                hop2_weights[other].add(doc_id)
+                ranked_hop2 = sorted(
+                    hop2_weights.keys(),
+                    key=lambda e: (0 if _is_curated(e) else 1, -len(hop2_weights[e]), e),
+                )[:remaining_slots]
+                for e in ranked_hop2:
+                    hops[e] = 2
+
+        selected_ids = list(hops.keys())
+    else:
+        # Per-topic connection graph over the filtered documents
+        ranked = sorted(
+            entity_docs.keys(),
+            key=lambda e: (0 if _is_curated(e) else 1, -len(entity_docs[e]), e),
+        )[:max_neighbors]
+        hops = {e: 0 for e in ranked}
+        selected_ids = ranked
+
+    selected_set = set(selected_ids)
+    # Build pairwise co-mention edges among selected nodes
+    edge_docs: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+    for doc_id, ents in doc_clean.items():
+        present = sorted(ents & selected_set)
+        for i in range(len(present)):
+            u = present[i]
+            for j in range(i + 1, len(present)):
+                v = present[j]
+                edge_docs[(u, v)].add(doc_id)
+
+    nodes = [_node_info(eid, hops[eid]) for eid in selected_ids]
+    node_label = {n["id"]: n["label"] for n in nodes}
+    node_type = {n["id"]: n["entity_type"] for n in nodes}
+
+    edges = []
+    for (u, v), shared in sorted(edge_docs.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        shared_sorted = sorted(shared)
+        edges.append({
+            "source": u,
+            "target": v,
+            "weight": len(shared_sorted),
+            "shared_documents": _source_refs(shared_sorted[:MAX_EVIDENCE_SOURCES], source_labels),
+            "shared_document_count": len(shared_sorted),
+        })
+
+    # Accessible flat table rows (synchronized table toggle for WCAG/Section 508)
+    table = []
+    if resolved_center:
+        for e in edges:
+            if e["source"] == resolved_center or e["target"] == resolved_center:
+                other = e["target"] if e["source"] == resolved_center else e["source"]
+                table.append({
+                    "entity_id": other,
+                    "label": node_label.get(other, other),
+                    "entity_type": node_type.get(other, "entity"),
+                    "shared_document_count": e["shared_document_count"],
+                    "shared_documents": e["shared_documents"],
+                })
+    else:
+        for e in edges:
+            table.append({
+                "source_id": e["source"],
+                "source_label": node_label.get(e["source"], e["source"]),
+                "source_type": node_type.get(e["source"], "entity"),
+                "target_id": e["target"],
+                "target_label": node_label.get(e["target"], e["target"]),
+                "target_type": node_type.get(e["target"], "entity"),
+                "shared_document_count": e["shared_document_count"],
+                "shared_documents": e["shared_documents"],
+            })
+
+    return {
+        "center": resolved_center,
+        "found": True if (not resolved_center or resolved_center in entity_docs or _is_curated(resolved_center)) else False,
+        "nodes": nodes,
+        "edges": edges,
+        "table": table,
+        "stats": {
+            "nodes": len(nodes),
+            "edges": len(edges),
+            "documents_considered": len(doc_entities),
+            "curated_nodes": sum(1 for n in nodes if n["source"] == "registry"),
+        },
+    }

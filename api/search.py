@@ -120,12 +120,21 @@ async def search_documents(
         # without them.
         if ai_service is not None:
             from services import data_controls
+            from services.usage_service import check_daily_budget
+            from middleware.user_context import get_request_user
 
             if data_controls.provider_is_external(ai_service.provider) and data_controls.holds_local_only(collection_id):
                 logger.info(f"Search of {collection_id}: AI steps skipped, the collection holds local-only data")
                 ai_service = None
                 ai_provider_used = None
                 ai_error = "This collection holds local-only data — choose a local model to generate an AI answer."
+            else:
+                over_budget = check_daily_budget(get_request_user())
+                if over_budget:
+                    logger.info(f"Search of {collection_id}: AI steps skipped, daily token budget reached")
+                    ai_service = None
+                    ai_provider_used = None
+                    ai_error = str(over_budget.get("detail") or "Daily token budget reached.")
 
         # Build collection overview so AI synthesis can answer meta-questions
         # like "how many sources are in this collection?"
@@ -235,14 +244,46 @@ async def search_documents(
         except Exception as e:
             logger.warning(f"Failed to save search history: {e}")
 
+        # Record token usage from AI search steps against the daily budget
+        ai_usage_obj = search_result.get("ai_usage")
+        if ai_usage_obj and (ai_usage_obj.total_input_tokens or ai_usage_obj.total_output_tokens):
+            try:
+                from services.usage_service import record_chat_usage
+                from middleware.user_context import get_request_user
+                used_model = (
+                    (ai_usage_obj.synthesis.model if ai_usage_obj.synthesis else None)
+                    or (ai_usage_obj.rerank.model if ai_usage_obj.rerank else None)
+                    or ""
+                )
+                record_chat_usage(
+                    get_request_user(),
+                    collection_id,
+                    ai_provider_used or "",
+                    used_model,
+                    input_tokens=ai_usage_obj.total_input_tokens,
+                    output_tokens=ai_usage_obj.total_output_tokens,
+                    duration_ms=execution_time_ms,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to record search AI usage: {e}")
+
+        from config import settings as _settings
+        synthesis_text = search_result.get("synthesis")
+        ai_disclaimer = (
+            _settings.ai_disclaimer_text
+            if (_settings.require_ai_disclaimer and synthesis_text)
+            else None
+        )
+
         return SearchResponse(
             query=search_request.query,
             results=results,
             total_results=len(results),
-            synthesis=search_result.get("synthesis"),
-            ai_usage=search_result.get("ai_usage"),
+            synthesis=synthesis_text,
+            ai_usage=ai_usage_obj,
             retrieval=search_result.get("retrieval"),
             ai_error=ai_error or search_result.get("ai_error"),
+            ai_disclaimer=ai_disclaimer,
         )
 
     except EmbeddingUnavailable:

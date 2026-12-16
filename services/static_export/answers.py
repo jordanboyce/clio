@@ -125,13 +125,75 @@ def add_answer(collection_id: str, question: str, answer: str, citations: List[s
     return row
 
 
-def approve_answer(collection_id: str, answer_id: str, *, actor: str, approved: bool = True) -> Dict[str, Any]:
+def approve_answer(
+    collection_id: str,
+    answer_id: str,
+    *,
+    actor: str,
+    approved: bool = True,
+    review_note: Optional[str] = None,
+) -> Dict[str, Any]:
     rows = _load(collection_id)
     for row in rows:
         if row["id"] == answer_id:
             row["approved_by"], row["approved_at"] = (actor, _now()) if approved else (None, None)
+            if review_note is not None:
+                note = " ".join(str(review_note).split())[:500]
+                if note:
+                    row["review_note"] = note
+                else:
+                    row.pop("review_note", None)
             _save(collection_id, rows)
             return row
+    raise StaticExportError("There is no such answer.", "not_found")
+
+
+def update_answer(
+    collection_id: str,
+    answer_id: str,
+    *,
+    actor: str,
+    question: Optional[str] = None,
+    answer: Optional[str] = None,
+    citations: Optional[List[str]] = None,
+    followups: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    review_note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Edit a saved answer before approving. Editing resets approval so the
+    pathway lead must explicitly approve the edited version."""
+    rows = _load(collection_id)
+    for idx, row in enumerate(rows):
+        if row["id"] != answer_id:
+            continue
+        cleaned = _clean(
+            row["question"] if question is None else question,
+            row["answer"] if answer is None else answer,
+            row["citations"] if citations is None else citations,
+            row.get("followups") if followups is None else followups,
+            row.get("tags") if tags is None else tags,
+        )
+        updated = {
+            **row,
+            **cleaned,
+            "updated_by": actor,
+            "updated_at": _now(),
+            "approved_by": None,
+            "approved_at": None,
+        }
+        if "followups" not in cleaned:
+            updated.pop("followups", None)
+        if "tags" not in cleaned:
+            updated.pop("tags", None)
+        if review_note is not None:
+            note = " ".join(str(review_note).split())[:500]
+            if note:
+                updated["review_note"] = note
+            else:
+                updated.pop("review_note", None)
+        rows[idx] = updated
+        _save(collection_id, rows)
+        return updated
     raise StaticExportError("There is no such answer.", "not_found")
 
 
@@ -180,10 +242,20 @@ def _passages(conn: sqlite3.Connection, chunk_ids: List[str]) -> Dict[str, Dict[
     if not chunk_ids:
         return {}
     marks = ",".join("?" * len(chunk_ids))
-    rows = conn.execute(f"SELECT chunk_id, document_id, page_number, text FROM chunks WHERE chunk_id IN ({marks})",
-                        chunk_ids).fetchall()
-    return {r["chunk_id"]: {"id": r["chunk_id"], "document_id": r["document_id"], "page": r["page_number"],
-                            "text": r["text"]} for r in rows}
+    rows = conn.execute(
+        f"SELECT chunk_id, document_id, filename, page_number, text FROM chunks WHERE chunk_id IN ({marks})",
+        chunk_ids,
+    ).fetchall()
+    return {
+        r["chunk_id"]: {
+            "id": r["chunk_id"],
+            "document_id": r["document_id"],
+            "filename": r["filename"],
+            "page": r["page_number"],
+            "text": r["text"],
+        }
+        for r in rows
+    }
 
 
 def judge(row: Dict[str, Any], passages: Dict[str, Dict[str, Any]], exported: set) -> Dict[str, Any]:
@@ -229,7 +301,27 @@ def review(collection_id: str) -> Dict[str, Any]:
     out = []
     for row in rows:
         verdict = judge(row, passages, exported)
-        out.append({**row, **verdict, "status_text": STATUS_WORDS[verdict["status"]]})
+        cited_passages = []
+        for n, cid in enumerate(row["citations"], start=1):
+            p = passages.get(cid)
+            if p:
+                txt = " ".join((p["text"] or "").split())
+                cited_passages.append({
+                    "n": n,
+                    "id": cid,
+                    "document_id": p["document_id"],
+                    "filename": p.get("filename") or "",
+                    "page": p["page"],
+                    "text": txt[:EXCERPT] + ("…" if len(txt) > EXCERPT else ""),
+                })
+            else:
+                cited_passages.append({"n": n, "id": cid, "missing": True})
+        out.append({
+            **row,
+            **verdict,
+            "status_text": STATUS_WORDS[verdict["status"]],
+            "cited_passages": cited_passages,
+        })
     return {"answers": out, "ready": sum(1 for r in out if r["status"] == "ready"),
             "threshold": THRESHOLDS.get(_model(survey))}
 
@@ -311,12 +403,91 @@ def collect_ready(ctx: ExportContext, *, embed: bool = True) -> Dict[str, Any]:
             "threshold": THRESHOLDS.get(model) if vectors else None, "answers": published}
 
 
+def build_answers_json(
+    collection_id: str,
+    *,
+    embed: bool = True,
+    q: Optional[str] = None,
+    tag: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build the standalone ``answers.json`` payload directly from approved,
+    check-passing answers without running a full static-site export."""
+    from services.static_export import _survey
+
+    survey = _survey(collection_id)
+    try:
+        rows = _load(collection_id)
+        passages = _passages(survey["conn"], sorted({c for r in rows for c in r["citations"]}))
+    finally:
+        survey["conn"].close()
+
+    exported_docs = {d["document_id"] for d in survey["documents"]}
+    titles = {
+        d["document_id"]: d.get("filename") or d["document_id"]
+        for d in survey["documents"]
+    }
+    ready = [r for r in rows if judge(r, passages, exported_docs)["status"] == "ready"]
+    ready.sort(key=lambda r: (r["approved_at"], r["id"]))
+
+    if tag:
+        want_tag = tag.strip().lower()
+        ready = [r for r in ready if any(t.lower() == want_tag for t in (r.get("tags") or []))]
+    if q:
+        q_low = q.strip().lower()
+        ready = [
+            r for r in ready
+            if q_low in r["question"].lower() or q_low in r["answer"].lower()
+        ]
+
+    model = _model(survey) if embed else None
+    vectors = _embed(model, [r["question"] for r in ready]) if (model in THRESHOLDS and ready) else None
+    published = []
+    for i, r in enumerate(ready):
+        cites = []
+        for n, c in enumerate(r["citations"], start=1):
+            p = passages[c]
+            text = " ".join((p["text"] or "").split())
+            cites.append({
+                "n": n,
+                "id": c,
+                "document_id": p["document_id"],
+                "page": p["page"],
+                "text": text[:EXCERPT] + ("…" if len(text) > EXCERPT else ""),
+            })
+        item: Dict[str, Any] = {
+            "id": r["id"],
+            "question": r["question"],
+            "answer": r["answer"],
+            "written": (r["approved_at"] or "")[:10],
+            "sources": sorted({titles.get(c["document_id"], c["document_id"]) for c in cites}),
+            "citations": cites,
+            "vector": vectors[i] if vectors else None,
+        }
+        if r.get("followups"):
+            item["followups"] = list(r["followups"])
+        if r.get("tags"):
+            item["tags"] = list(r["tags"])
+        published.append(item)
+    return {
+        "label": LABEL,
+        "model": model if vectors else None,
+        "threshold": THRESHOLDS.get(model) if vectors else None,
+        "answers": published,
+    }
+
+
+def render_answers_json_text(data: Dict[str, Any]) -> str:
+    """Serialize ``answers.json`` in the same line-oriented format static export uses."""
+    published = data.get("answers") or []
+    lines = json.dumps({k: v for k, v in data.items() if k != "answers"}, ensure_ascii=False)[:-1]
+    body = ",\n".join(json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in published)
+    return f'{lines}, "answers": [\n{body}\n]}}\n'
+
+
 def _write(ctx: ExportContext) -> Dict[str, Any]:
     data = collect_ready(ctx, embed=True)
     published = data["answers"]
-    lines = json.dumps({k: v for k, v in data.items() if k != "answers"}, ensure_ascii=False)[:-1]
-    body = ",\n".join(json.dumps(a, ensure_ascii=False, separators=(",", ":")) for a in published)
-    ctx.put(FILE, f'{lines}, "answers": [\n{body}\n]}}\n')
+    ctx.put(FILE, render_answers_json_text(data))
     return {"file": FILE, "count": len(published), "threshold": data["threshold"]}
 
 

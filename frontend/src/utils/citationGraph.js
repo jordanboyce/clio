@@ -623,6 +623,10 @@ export function projectNetworkGraph(network, lens = 'concepts') {
     return {
       id: n.id,
       type: lens,
+      entity_type: n.entity_type || n.type || 'entity',
+      source: n.source || 'heuristic',
+      aliases: n.aliases || [],
+      metadata: n.metadata || {},
       label: n.label || String(n.id),
       title: n.label || String(n.id),
       community: n.community,

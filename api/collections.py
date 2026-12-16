@@ -1351,6 +1351,17 @@ class StaticAnswerRequest(BaseModel):
 
 class StaticAnswerApproval(BaseModel):
     approved: bool = True
+    review_note: Optional[str] = Field(default=None, max_length=500)
+
+
+class StaticAnswerUpdate(BaseModel):
+    """Edit a saved answer before approving. Any field omitted stays unchanged."""
+    question: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    answer: Optional[str] = Field(default=None, min_length=1, max_length=4000)
+    citations: Optional[List[str]] = Field(default=None, min_length=1, max_length=12)
+    followups: Optional[List[str]] = Field(default=None, max_length=4)
+    tags: Optional[List[str]] = Field(default=None, max_length=6)
+    review_note: Optional[str] = Field(default=None, max_length=500)
 
 
 def _answer_refusal(e) -> HTTPException:
@@ -1366,13 +1377,13 @@ def _answer_refusal(e) -> HTTPException:
 )
 def static_export_answers(collection_id: str, user_id: str = Depends(get_current_user_id)):
     """Each answer with `status` (`ready`, `waiting`, `missing_passage`,
-    `left_out_source`, `no_citation`, `check_failed`) and why, and the
-    `threshold` a visitor's query must reach to be shown it."""
+    `left_out_source`, `no_citation`, `check_failed`), `cited_passages`,
+    `failures`, and the `threshold` a visitor's query must reach."""
     from api.deps import require_collection_access
     from services.static_export import StaticExportError
     from services.static_export import answers
 
-    require_collection_access(collection_id, user_id, owner=True)
+    require_collection_access(collection_id, user_id, write=True)
     try:
         return answers.review(collection_id)
     except StaticExportError as e:
@@ -1381,18 +1392,19 @@ def static_export_answers(collection_id: str, user_id: str = Depends(get_current
 
 @router.post(
     "/api/collections/{collection_id}/export/static/answers",
-    summary="Write an answer to publish with a static export",
+    summary="Write or submit a live answer for pathway-lead review",
     tags=["collections"],
     status_code=status.HTTP_201_CREATED,
 )
 def add_static_export_answer(collection_id: str, request: StaticAnswerRequest,
                              user_id: str = Depends(get_current_user_id)):
-    """Owner only. The answer waits for approval before it can be published."""
+    """Contributors and owners may submit a draft answer; it waits for owner/lead
+    approval before it can be published into answers.json."""
     from api.deps import require_collection_access
     from services.static_export import StaticExportError
     from services.static_export import answers
 
-    require_collection_access(collection_id, user_id, owner=True)
+    require_collection_access(collection_id, user_id, write=True)
     try:
         row = answers.add_answer(
             collection_id, request.question, request.answer, request.citations,
@@ -1402,6 +1414,37 @@ def add_static_export_answer(collection_id: str, request: StaticAnswerRequest,
         raise _answer_refusal(e)
     audit.record("collection.static_answers", actor=user_id, collection_id=collection_id,
                  detail={"action": "added", "answer": row["id"], "citations": len(row["citations"])})
+    return row
+
+
+@router.patch(
+    "/api/collections/{collection_id}/export/static/answers/{answer_id}",
+    summary="Edit a saved answer before approving (resets approval)",
+    tags=["collections"],
+)
+def update_static_export_answer(collection_id: str, answer_id: str, request: StaticAnswerUpdate,
+                                user_id: str = Depends(get_current_user_id)):
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError
+    from services.static_export import answers
+
+    require_collection_access(collection_id, user_id, owner=True)
+    try:
+        row = answers.update_answer(
+            collection_id,
+            answer_id,
+            actor=user_id,
+            question=request.question,
+            answer=request.answer,
+            citations=request.citations,
+            followups=request.followups,
+            tags=request.tags,
+            review_note=request.review_note,
+        )
+    except StaticExportError as e:
+        raise _answer_refusal(e)
+    audit.record("collection.static_answers", actor=user_id, collection_id=collection_id,
+                 detail={"action": "updated", "answer": answer_id})
     return row
 
 
@@ -1418,7 +1461,10 @@ def approve_static_export_answer(collection_id: str, answer_id: str, request: St
 
     require_collection_access(collection_id, user_id, owner=True)
     try:
-        row = answers.approve_answer(collection_id, answer_id, actor=user_id, approved=request.approved)
+        row = answers.approve_answer(
+            collection_id, answer_id, actor=user_id, approved=request.approved,
+            review_note=request.review_note,
+        )
     except StaticExportError as e:
         raise _answer_refusal(e)
     audit.record("collection.static_answers", actor=user_id, collection_id=collection_id,
@@ -1444,6 +1490,60 @@ def remove_static_export_answer(collection_id: str, answer_id: str, user_id: str
     audit.record("collection.static_answers", actor=user_id, collection_id=collection_id,
                  detail={"action": "removed", "answer": answer_id})
     return {"removed": answer_id}
+
+
+@router.get(
+    "/api/collections/{collection_id}/export/static/answers.json",
+    summary="Export standalone answers.json of approved, check-passing answers",
+    tags=["collections"],
+)
+def export_static_answers_json(
+    collection_id: str,
+    embed: bool = True,
+    download: bool = False,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Build and return ``answers.json`` directly without running a full static export."""
+    from fastapi.responses import Response as FastAPIResponse
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError
+    from services.static_export import answers
+
+    require_collection_access(collection_id, user_id, write=True)
+    try:
+        data = answers.build_answers_json(collection_id, embed=embed)
+    except StaticExportError as e:
+        raise _answer_refusal(e)
+    body = answers.render_answers_json_text(data)
+    headers = {}
+    if download:
+        headers["Content-Disposition"] = 'attachment; filename="answers.json"'
+    return FastAPIResponse(content=body, media_type="application/json; charset=utf-8", headers=headers)
+
+
+@router.get(
+    "/api/collections/{collection_id}/verified-answers",
+    summary="Live read-only endpoint serving approved verified answers (answers.json schema)",
+    tags=["collections"],
+)
+def get_verified_answers(
+    collection_id: str,
+    embed: bool = False,
+    q: Optional[str] = None,
+    tag: Optional[str] = None,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Read-only endpoint for <clio-chat> or public portals to consume approved,
+    citation-verified answers without running a live model."""
+    from api.deps import require_collection_access
+    from services.static_export import StaticExportError
+    from services.static_export import answers
+
+    require_collection_access(collection_id, user_id, write=False)
+    try:
+        return answers.build_answers_json(collection_id, embed=embed, q=q, tag=tag)
+    except StaticExportError as e:
+        raise _answer_refusal(e)
 
 
 class StaticDisclosureRequest(BaseModel):

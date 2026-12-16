@@ -208,15 +208,29 @@ export class ClioChat extends HTMLElement {
       if (!this.getAttribute('label') && manifest.collection?.name) {
         this.$title.textContent = `Ask ${manifest.collection.name}`
       }
-      // Load insights.json and/or answers.json when present.
+      // Load insights.json and/or answers.json (or live answers-url endpoint) when present.
       const showEntry = addition(manifest, 'showcase')
       if (showEntry?.file) {
         try { this.insights = await loadListed(manifest, showEntry.file) } catch { this.insights = null }
       }
-      if (addition(manifest, 'answers')) {
-        try { this.answerSet = await loadAnswers(manifest) } catch { this.answerSet = null }
-      } else if (this.insights?.chat?.answers?.length) {
-        this.answerSet = { ...this.insights.chat, manifest }
+      const liveAnswersUrl = this.getAttribute('answers-url')
+      if (liveAnswersUrl) {
+        try {
+          const resp = await fetch(liveAnswersUrl, { headers: { Accept: 'application/json' } })
+          if (resp.ok) {
+            const payload = await resp.json()
+            if (payload && Array.isArray(payload.answers)) {
+              this.answerSet = { ...payload, manifest }
+            }
+          }
+        } catch { /* fall back to static answers.json below */ }
+      }
+      if (!this.answerSet) {
+        if (addition(manifest, 'answers')) {
+          try { this.answerSet = await loadAnswers(manifest) } catch { this.answerSet = null }
+        } else if (this.insights?.chat?.answers?.length) {
+          this.answerSet = { ...this.insights.chat, manifest }
+        }
       }
 
       // Build starter prompt chips.

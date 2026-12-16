@@ -196,9 +196,18 @@ def make_sources(out: Path) -> None:
 # ── capture ───────────────────────────────────────────────────────────
 
 
+# Map the two CLI theme modes onto Clio's own signature archival themes
+# (Clio Parchment for light, Clio Nocturne for dark).
+THEME_MAP = {
+    "light": ("clio", "light"),
+    "dark": ("clio-dark", "dark"),
+}
+
+
 def _preset(theme: str, tab: str, collection: str, model: str, ollama_url: str) -> str:
+    theme_id, _ = THEME_MAP.get(theme, (theme, "dark" if "dark" in theme else "light"))
     state = {
-        "theme": theme,
+        "theme": theme_id,
         "onboarding_dismissed": "true",
         "active_tab": tab,
         "clio_current_collection": collection,
@@ -250,6 +259,16 @@ def capture(base: str, collection: str, out: Path, themes: list[str], only: set[
         page.wait_for_selector("li img", timeout=20_000)
         page.wait_for_timeout(1200)
         shoot(page, "01-ask-cited-answer", theme)
+        # Also refresh the 2180x1510 answer-pane crop used by docs/research.html.
+        try:
+            from PIL import Image
+            suffix = "" if theme == "light" else "-dark"
+            src_img = out / f"01-ask-cited-answer{suffix}.png"
+            dst_img = out / f"research-cited-answer{suffix}.png"
+            Image.open(src_img).crop((1020, 210, 3200, 1720)).save(dst_img)
+            print("wrote", dst_img)
+        except Exception as e:
+            print(f"note: could not crop research-cited-answer ({theme}): {e}", file=sys.stderr)
         page.close()
 
     def find(context, theme):

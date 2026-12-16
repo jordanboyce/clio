@@ -238,6 +238,11 @@ class _SourceSelection:
 
     def merge_search_filters(self, filters: Any) -> Dict[str, Any]:
         merged = dict(filters) if isinstance(filters, dict) else {}
+        if not self.ids:
+            # Explicit empty selection (e.g. metadata filter matched zero documents):
+            # keep searches confined so nothing outside the filter can leak in.
+            merged["document_ids"] = ["__clio_empty_selection__"]
+            return merged
         requested = merged.get("document_ids")
         if isinstance(requested, list) and requested:
             allowed = [d for d in requested if d in self.ids]
@@ -313,7 +318,7 @@ def execute_tool_calls(
     ctx = agent_context or {}
     default_collection_id = ctx.get("collection_id")
     selection: Optional[_SourceSelection] = None
-    if ctx.get("document_ids"):
+    if ctx.get("document_ids") is not None:
         selection = _SourceSelection(list(ctx["document_ids"]), default_collection_id, mcp)
 
     results: List[Dict[str, Any]] = []

@@ -126,6 +126,13 @@ def _check_security_posture() -> None:
             "\nFix these, or run with CLIO_PROFILE=standard. See docs/SECURE_PROFILE.md."
         )
 
+    public_problems = readiness.public_profile_errors()
+    if public_problems:
+        raise RuntimeError(
+            "CLIO_PROFILE=public refuses to start:\n  - " + "\n  - ".join(public_problems) +
+            "\nFix these, or run with CLIO_PROFILE=standard."
+        )
+
     # Deployment default LLM (on-prem private endpoints). A typo here would
     # otherwise surface as a failed chat hours later, on someone else's
     # screen, so it fails at startup like the other deployment-shape flags.
@@ -160,16 +167,25 @@ def _check_security_posture() -> None:
     # published interface (BIND_ADDRESS) so a loopback-only container does
     # not warn about a network it is not on.
     if readiness.reachable_beyond_host(settings) and not readiness.auth_gate(settings):
-        logger.warning(
-            "SECURITY: bound to %s (reachable from the network) with no "
-            "authentication requirement set. Anyone who can reach this port can read, "
-            "modify and delete every document, and spend your AI provider "
-            "credits. Set AUTH_PASSWORD (python scripts/setup.py --password), set "
-            "IDENTITY_PROVIDER with AUTH_REQUIRE_IDENTITY=true (IDENTITY_PROVIDER alone "
-            "turns nobody away), or set HOST=127.0.0.1 to bind loopback only. See "
-            "docs/DEPLOYMENT.md.",
-            settings.host,
-        )
+        if settings.read_only_mode and not settings.admin_ui_enabled:
+            logger.info(
+                "Public read-only posture active on %s (CLIO_PROFILE=%s): anonymous visitors "
+                "may search and ask within per-IP rate limits and daily token budget; writes "
+                "and admin UI are disabled.",
+                settings.host,
+                settings.clio_profile,
+            )
+        else:
+            logger.warning(
+                "SECURITY: bound to %s (reachable from the network) with no "
+                "authentication requirement set. Anyone who can reach this port can read, "
+                "modify and delete every document, and spend your AI provider "
+                "credits. Set AUTH_PASSWORD (python scripts/setup.py --password), set "
+                "IDENTITY_PROVIDER with AUTH_REQUIRE_IDENTITY=true (IDENTITY_PROVIDER alone "
+                "turns nobody away), or set HOST=127.0.0.1 to bind loopback only. See "
+                "docs/DEPLOYMENT.md.",
+                settings.host,
+            )
 
     from config import MIN_AUTH_PASSWORD_LENGTH
 
@@ -552,8 +568,10 @@ app.add_middleware(_UploadSizeLimit)
 # request.state.auth_identity before the limiter reads it. Deliberately
 # always-on (including on a local/open deployment) — an open deployment still deserves limits.
 from middleware.rate_limit import enforce_rate_limit as _enforce_rate_limit
+from middleware.read_only import enforce_public_posture as _enforce_public_posture
 from middleware.auth_failures import failed_auth_limiter, too_many_failures
 
+app.middleware("http")(_enforce_public_posture)
 app.middleware("http")(_enforce_rate_limit)
 
 

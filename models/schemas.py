@@ -110,6 +110,11 @@ class DocumentMetadata(BaseModel):
     superseded_at: Optional[str] = Field(None, description="ISO timestamp the replacement was recorded")
     superseded_note: Optional[str] = Field(None, description="Owner's note on why")
 
+    # Custom key/value metadata (area, plant_zone, partners, report_number, publication_date, ...)
+    metadata: Optional[Dict[str, Any]] = Field(
+        None, description="Custom key/value metadata attached to this document"
+    )
+
 
 class FigureRef(BaseModel):
     """A picture extracted from the cited page (chart, diagram, photograph)."""
@@ -192,6 +197,11 @@ class SearchResult(BaseModel):
     # agent's token name for a note, the uploader otherwise (D2).
     written_at: Optional[str] = Field(None, description="When the source was last written or indexed (ISO time)")
     written_by: Optional[str] = Field(None, description="Who wrote it: an agent's token name, or the uploader")
+
+    # Custom key/value metadata attached to the source document, when present.
+    metadata: Optional[Dict[str, Any]] = Field(
+        None, description="Custom key/value metadata on the source document"
+    )
 
     # The cross-encoder's judgement (0-1, after any superseded demotion) when
     # it ordered these results. Unlike similarity_score it means the same in
@@ -300,6 +310,12 @@ class SearchFilters(BaseModel):
                     "version, for questions about what an older version said. Older "
                     "passages are always returned and labelled either way.",
     )
+    metadata: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Custom key/value metadata filter (AND-combined across keys). Each value may be "
+                    "a scalar (case-insensitive exact match), a list (matches any), or an operator "
+                    "object ({eq, neq, in, not_in, all, contains, gte, gt, lte, lt, exists}).",
+    )
 
     def to_dict(self) -> Optional[dict]:
         """Return a plain dict of set filters, or None if nothing is set."""
@@ -363,6 +379,10 @@ class SearchResponse(BaseModel):
     ai_error: Optional[str] = Field(
         None,
         description="Concise reason an AI answer could not be generated when requested",
+    )
+    ai_disclaimer: Optional[str] = Field(
+        None,
+        description="Required AI-generated disclaimer label when enabled (e.g. CLIO_PROFILE=public)",
     )
 
 
@@ -446,6 +466,8 @@ class ChatSource(BaseModel):
     text_snippet: str = Field(..., description="Relevant text excerpt")
     similarity_score: float = Field(..., description="Similarity score (0-1)")
     document_id: str = Field(..., description="Document identifier")
+    chunk_id: Optional[str] = Field(None, description="Chunk identifier")
+    metadata: Optional[Dict[str, Any]] = Field(None, description="Custom key/value metadata on the source document")
     pdf_url: str = Field(..., description="URL to download the document")
     page_url: str = Field(..., description="URL to view the specific page")
     preview_url: Optional[str] = Field(
@@ -501,6 +523,12 @@ class ChatRequest(BaseModel):
                     "collection). Retrieval, tool calls, table queries, the overview and "
                     "citations all stay inside the selection. Omitted = every source in scope.",
     )
+    filters: Optional[SearchFilters] = Field(
+        None,
+        description="Optional metadata pre-filter (including custom key/value metadata such as "
+                    "plant_zone, area, partners, report_number, publication_date). Restricts "
+                    "retrieval, tables, overview, and tool calls to matching documents.",
+    )
     depth: AnswerDepth = Field(
         "deep",
         description="'quick' answers in one pass from the retrieved context (large tables "
@@ -549,6 +577,9 @@ class ChatResponse(BaseModel):
     searched: Optional[str] = Field(
         None, description="Where the turn looked, in words: a collection's name, "
                           "'N selected sources in <name>' or 'all collections'",
+    )
+    ai_disclaimer: Optional[str] = Field(
+        None, description="Required AI-generated disclaimer label when enabled (e.g. CLIO_PROFILE=public)",
     )
 
 

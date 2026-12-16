@@ -605,35 +605,98 @@
 
                 <div v-if="answersLoading" class="py-2 text-center"><span class="loading loading-spinner loading-xs"></span></div>
                 <p v-else-if="answerList && !answerList.answers.length" class="text-xs text-base-content/60">None written yet.</p>
-                <ul v-else-if="answerList" class="max-h-56 overflow-y-auto space-y-2" aria-label="Answers to publish">
-                  <li v-for="row in answerList.answers" :key="row.id" class="text-xs border-b border-base-200 pb-2">
-                    <span class="block font-medium">{{ row.question }}</span>
-                    <span class="block text-base-content/70">{{ row.status_text }}</span>
-                    <span v-if="row.followups?.length" class="block text-base-content/55 mt-0.5">
-                      Follow-ups: {{ row.followups.join(' · ') }}
-                    </span>
-                    <span class="flex gap-2 mt-1">
-                      <button
-                        type="button"
-                        class="btn btn-xs"
-                        :disabled="answerBusy === row.id"
-                        :aria-label="`${row.approved_at ? 'Take back approval of' : 'Approve'} ${row.question}`"
-                        @click="approveAnswer(row, !row.approved_at)"
-                      >
-                        {{ row.approved_at ? 'Take back approval' : 'Approve' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-xs btn-ghost"
-                        :disabled="answerBusy === row.id"
-                        :aria-label="`Remove ${row.question}`"
-                        @click="removeAnswer(row)"
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  </li>
-                </ul>
+                <div v-else-if="answerList" class="space-y-2">
+                  <div v-if="answerList.ready > 0" class="flex items-center justify-between text-xs pb-1">
+                    <span class="text-base-content/70">{{ answerList.ready }} approved &amp; ready for <code>answers.json</code></span>
+                    <a
+                      :href="`${answersUrl()}.json?download=true`"
+                      download="answers.json"
+                      class="btn btn-xs btn-outline"
+                      data-testid="download-answers-json"
+                    >
+                      Download answers.json
+                    </a>
+                  </div>
+                  <ul class="max-h-72 overflow-y-auto space-y-2" aria-label="Answers to publish">
+                    <li v-for="row in answerList.answers" :key="row.id" class="text-xs border-b border-base-200 pb-2">
+                      <template v-if="editingAnswerId === row.id">
+                        <div class="space-y-1.5 bg-base-200/40 rounded p-2">
+                          <label class="block">
+                            <span class="font-medium">Question</span>
+                            <input v-model="editQuestion" type="text" class="input input-xs w-full mt-0.5" data-testid="edit-question" />
+                          </label>
+                          <label class="block">
+                            <span class="font-medium">Answer (keep [Source N] markers)</span>
+                            <textarea v-model="editAnswerText" rows="3" class="textarea textarea-xs w-full mt-0.5" data-testid="edit-answer" />
+                          </label>
+                          <label class="block">
+                            <span class="font-medium">Follow-ups (one per line)</span>
+                            <textarea v-model="editFollowups" rows="2" class="textarea textarea-xs w-full mt-0.5" />
+                          </label>
+                          <label class="block">
+                            <span class="font-medium">Tags (comma-separated)</span>
+                            <input v-model="editTags" type="text" class="input input-xs w-full mt-0.5" />
+                          </label>
+                          <div class="flex gap-2">
+                            <button type="button" class="btn btn-xs btn-primary" :disabled="answerBusy === row.id" data-testid="edit-save" @click="saveEditedAnswer(row)">
+                              Save edits
+                            </button>
+                            <button type="button" class="btn btn-xs btn-ghost" @click="cancelEditAnswer">Cancel</button>
+                          </div>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <span class="block font-medium">{{ row.question }}</span>
+                        <p class="text-base-content/85 whitespace-pre-wrap mt-1 leading-relaxed">{{ row.answer }}</p>
+                        <div v-if="row.cited_passages?.length" class="mt-1 space-y-0.5 text-base-content/65">
+                          <div v-for="p in row.cited_passages" :key="p.id" class="truncate">
+                            <span class="font-mono">[Source {{ p.n }}]</span>
+                            <span v-if="p.missing" class="text-error"> Missing passage ({{ p.id }})</span>
+                            <span v-else> {{ p.filename }}<template v-if="p.page"> p.{{ p.page }}</template>: {{ p.text }}</span>
+                          </div>
+                        </div>
+                        <div v-if="row.failures?.length" class="mt-1 text-error space-y-0.5">
+                          <div v-for="(f, idx) in row.failures" :key="idx">
+                            Check failed ({{ f.reason }}): {{ (f.missing || []).join(', ') }}
+                          </div>
+                        </div>
+                        <span class="block text-base-content/70 mt-1">{{ row.status_text }}</span>
+                        <span v-if="row.followups?.length" class="block text-base-content/55 mt-0.5">
+                          Follow-ups: {{ row.followups.join(' · ') }}
+                        </span>
+                        <span class="flex gap-2 mt-1">
+                          <button
+                            type="button"
+                            class="btn btn-xs"
+                            :disabled="answerBusy === row.id"
+                            :aria-label="`${row.approved_at ? 'Take back approval of' : 'Approve'} ${row.question}`"
+                            @click="approveAnswer(row, !row.approved_at)"
+                          >
+                            {{ row.approved_at ? 'Take back approval' : 'Approve' }}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-xs btn-ghost"
+                            :disabled="answerBusy === row.id"
+                            :aria-label="`Edit ${row.question}`"
+                            @click="startEditAnswer(row)"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-xs btn-ghost"
+                            :disabled="answerBusy === row.id"
+                            :aria-label="`Remove ${row.question}`"
+                            @click="removeAnswer(row)"
+                          >
+                            Remove
+                          </button>
+                        </span>
+                      </template>
+                    </li>
+                  </ul>
+                </div>
                 <p v-if="answerError" class="text-xs text-error" role="alert">{{ answerError }}</p>
               </div>
             </details>
@@ -1431,6 +1494,37 @@ async function changeAnswer(row, request) {
 const approveAnswer = (row, approved) => changeAnswer(row, () =>
   http.post(`${answersUrl()}/${encodeURIComponent(row.id)}/approval`, { approved }))
 const removeAnswer = (row) => changeAnswer(row, () => http.delete(`${answersUrl()}/${encodeURIComponent(row.id)}`))
+
+const editingAnswerId = ref('')
+const editQuestion = ref('')
+const editAnswerText = ref('')
+const editFollowups = ref('')
+const editTags = ref('')
+
+function startEditAnswer(row) {
+  editingAnswerId.value = row.id
+  editQuestion.value = row.question || ''
+  editAnswerText.value = row.answer || ''
+  editFollowups.value = (row.followups || []).join('\n')
+  editTags.value = (row.tags || []).join(', ')
+}
+
+function cancelEditAnswer() {
+  editingAnswerId.value = ''
+}
+
+async function saveEditedAnswer(row) {
+  const followups = editFollowups.value.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 4)
+  const tags = editTags.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 6)
+  await changeAnswer(row, () =>
+    http.patch(`${answersUrl()}/${encodeURIComponent(row.id)}`, {
+      question: editQuestion.value.trim(),
+      answer: editAnswerText.value.trim(),
+      followups,
+      tags,
+    }))
+  editingAnswerId.value = ''
+}
 
 // Inline Q&A & simulated chat turn composer inside "Answers written in advance".
 const answerComposerOpen = ref(false)

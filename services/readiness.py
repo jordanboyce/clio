@@ -44,9 +44,18 @@ def is_secure_profile() -> bool:
     return settings.clio_profile == "secure"
 
 
+def is_public_profile() -> bool:
+    return settings.clio_profile == "public"
+
+
 def _secure_or(secure_status: str, other: str = WARN) -> str:
     """A posture gap is a failure under the secure profile and a warning otherwise."""
     return secure_status if is_secure_profile() else other
+
+
+def _strict_or(strict_status: str, other: str = WARN) -> str:
+    """A posture gap is a failure under secure or public profiles."""
+    return strict_status if (is_secure_profile() or is_public_profile()) else other
 
 
 def reachable_beyond_host(cfg=None) -> bool:
@@ -111,11 +120,13 @@ def _no_gate_problem() -> tuple[str, str]:
 
 def _posture_checks() -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    out.append(_check(
-        "profile", "posture", "Deployment profile", PASS,
-        "secure: offline, fail-closed on unsafe exposure" if is_secure_profile()
-        else "standard (set CLIO_PROFILE=secure for the hardened defaults)",
-    ))
+    if is_secure_profile():
+        profile_detail = "secure: offline, fail-closed on unsafe exposure"
+    elif is_public_profile():
+        profile_detail = "public: read-only anonymous Ask, per-IP rate limits, daily budget, AI label, admin UI off"
+    else:
+        profile_detail = "standard (set CLIO_PROFILE=secure or CLIO_PROFILE=public for hardened defaults)"
+    out.append(_check("profile", "posture", "Deployment profile", PASS, profile_detail))
 
     if settings.offline_mode:
         out.append(_check("offline", "posture", "Offline mode", PASS,
@@ -132,6 +143,9 @@ def _posture_checks() -> List[Dict[str, Any]]:
             out.append(_check("password", "posture", "Password strength", _secure_or(FAIL),
                               f"AUTH_PASSWORD is shorter than {MIN_AUTH_PASSWORD_LENGTH} characters.",
                               "Set a longer one: python scripts/setup.py --password generates one."))
+    elif settings.read_only_mode and not settings.admin_ui_enabled:
+        out.append(_check("auth", "posture", "Access control", PASS,
+                          "Public read-only mode: anonymous visitors may search and ask; mutations and admin UI are disabled."))
     elif _reachable_beyond_host():
         problem, fix = _no_gate_problem()
         out.append(_check("auth", "posture", "Access control", _secure_or(FAIL), problem, fix))
@@ -140,12 +154,65 @@ def _posture_checks() -> List[Dict[str, Any]]:
                           "Bound to loopback only; the machine's own users are the audience."))
 
     if settings.cors_allow_origins.strip() == "*":
-        out.append(_check("cors", "posture", "Cross-origin access", _secure_or(FAIL),
+        out.append(_check("cors", "posture", "Cross-origin access", _strict_or(FAIL),
                           "CORS_ALLOW_ORIGINS=* lets any web page the user visits read this API.",
                           "List the origins that need access, or leave it empty."))
     else:
         out.append(_check("cors", "posture", "Cross-origin access", PASS,
                           "Only listed origins" if settings.cors_allow_origins.strip() else "No cross-origin access."))
+
+    if is_public_profile():
+        out.append(_check(
+            "public_read_only", "posture", "Read-only mode",
+            PASS if settings.read_only_mode else FAIL,
+            "Mutations and uploads are disabled for anonymous visitors." if settings.read_only_mode
+            else "READ_ONLY_MODE is off under CLIO_PROFILE=public.",
+            "" if settings.read_only_mode else "Set READ_ONLY_MODE=true.",
+        ))
+        out.append(_check(
+            "public_admin_off", "posture", "Admin UI disabled",
+            PASS if not settings.admin_ui_enabled else FAIL,
+            "Admin UI and /api/admin/* endpoints are disabled." if not settings.admin_ui_enabled
+            else "ADMIN_UI_ENABLED is on under CLIO_PROFILE=public.",
+            "" if not settings.admin_ui_enabled else "Set ADMIN_UI_ENABLED=false.",
+        ))
+        rl_ok = settings.rate_limit_enabled and settings.rate_limit_chat_per_minute > 0
+        out.append(_check(
+            "public_rate_limits", "posture", "Per-IP rate limits",
+            PASS if rl_ok else FAIL,
+            f"Enabled (Ask {settings.rate_limit_chat_per_minute}/min, Search {settings.rate_limit_search_per_minute}/min)."
+            if rl_ok else "Per-IP rate limiting for Ask is disabled under CLIO_PROFILE=public.",
+            "" if rl_ok else "Set RATE_LIMIT_ENABLED=true and RATE_LIMIT_CHAT_PER_MINUTE > 0.",
+        ))
+        budget_ok = settings.chat_daily_token_budget > 0
+        out.append(_check(
+            "public_token_budget", "posture", "Daily token budget",
+            PASS if budget_ok else FAIL,
+            f"Daily token cap set to {settings.chat_daily_token_budget:,} tokens."
+            if budget_ok else "CHAT_DAILY_TOKEN_BUDGET is unlimited (0) under CLIO_PROFILE=public.",
+            "" if budget_ok else "Set CHAT_DAILY_TOKEN_BUDGET to a positive daily cap.",
+        ))
+        label_ok = settings.require_ai_disclaimer and bool((settings.ai_disclaimer_text or "").strip())
+        out.append(_check(
+            "public_ai_disclaimer", "posture", "AI disclaimer label",
+            PASS if label_ok else FAIL,
+            f"Required label active: {settings.ai_disclaimer_text!r}."
+            if label_ok else "REQUIRE_AI_DISCLAIMER is off or AI_DISCLAIMER_TEXT is empty under CLIO_PROFILE=public.",
+            "" if label_ok else "Set REQUIRE_AI_DISCLAIMER=true and a non-empty AI_DISCLAIMER_TEXT.",
+        ))
+        retention_ok = (
+            settings.audit_retention_days > 0
+            and settings.search_history_retention_days <= 30
+            and settings.usage_retention_days <= 180
+        )
+        out.append(_check(
+            "public_retention", "posture", "Log retention policy",
+            PASS if retention_ok else FAIL,
+            f"Search {settings.search_history_retention_days}d, usage {settings.usage_retention_days}d, "
+            f"feedback {settings.answer_feedback_retention_days}d, audit {settings.audit_retention_days}d."
+            if retention_ok else "Unbounded or excessive log retention under CLIO_PROFILE=public.",
+            "" if retention_ok else "Set AUDIT_RETENTION_DAYS > 0, SEARCH_HISTORY_RETENTION_DAYS <= 30, USAGE_RETENTION_DAYS <= 180.",
+        ))
 
     if _reachable_beyond_host() and not (settings.ssl_certfile and settings.ssl_keyfile):
         if settings.auth_password:
@@ -196,17 +263,34 @@ def _proxy_address_check() -> List[Dict[str, Any]]:
     from middleware.request_context import single_private_source
 
     source = single_private_source()
-    if not source or not reachable_beyond_host() or not auth_gate():
+    if not source or not reachable_beyond_host():
+        return []
+    if not auth_gate() and not (is_public_profile() or settings.read_only_mode):
         return []
     trusted = os.environ.get("FORWARDED_ALLOW_IPS", "")
+    impact = (
+        "Per-IP rate limits are counted per address, so every public visitor shares one bucket"
+        if (is_public_profile() or settings.read_only_mode) and not auth_gate()
+        else "Failed sign-ins are counted per address, so one person guessing a password locks everyone out"
+    )
     return [_check(
         "proxy_address", "posture", "Client addresses", WARN,
-        f"Every request so far came from {source}, which looks like a reverse proxy. Failed sign-ins "
-        "are counted per address, so one person guessing a password locks everyone out"
+        f"Every request so far came from {source}, which looks like a reverse proxy. {impact}"
         + (f" (FORWARDED_ALLOW_IPS is {trusted!r}, which does not cover it)." if trusted else "."),
         f"Set FORWARDED_ALLOW_IPS={source} (the proxy's address) so the client's own address from "
         "X-Forwarded-For is used, and have the proxy set that header. docker-compose.proxy.yml does both.",
     )]
+
+
+def public_profile_errors() -> List[str]:
+    """Fatal problems under ``CLIO_PROFILE=public`` (empty for any other profile)."""
+    if not is_public_profile():
+        return []
+    return [
+        c["detail"] + (f" {c['fix']}" if c["fix"] else "")
+        for c in _posture_checks()
+        if c["status"] == FAIL
+    ]
 
 
 def secure_profile_errors() -> List[str]:

@@ -1,3 +1,5 @@
+import http from './http'
+
 /**
  * Shared AI provider utilities.
  * Used by every AI surface (App top bar, SettingsTab, ChatTab, SearchTab,
@@ -119,7 +121,6 @@ let _serverProviderIds = []
 export async function fetchServerProviderIds() {
   try {
     // Through the app's client, so the startup bootstrap can answer it (utils/bootstrap.js).
-    const { default: http } = await import('./http')
     const resp = await http.get('/api/agent/config', { quiet: true })
     _serverProviderIds = Object.entries(resp.data?.providers || {})
       .filter(([, v]) => v?.configured)
@@ -147,7 +148,6 @@ let _deploymentDefault = { configured: false }
 export async function fetchDeploymentDefault() {
   try {
     // Through the app's client, so the startup bootstrap can answer it (utils/bootstrap.js).
-    const { default: http } = await import('./http')
     const resp = await http.get('/api/ai/deployment', { quiet: true })
     _deploymentDefault = resp.data?.configured ? resp.data : { configured: false }
   } catch {

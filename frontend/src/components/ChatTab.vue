@@ -140,7 +140,7 @@
           <template v-else>{{ collectionStore.currentCollection?.name || 'Current collection' }}<template v-if="statsStore.loaded"> · All {{ documentCount.toLocaleString() }} {{ documentCount === 1 ? 'source' : 'sources' }}</template></template>
         </span>
         <button v-if="scope === 'all' && selectionActive" class="btn btn-ghost btn-xs h-auto py-2" @click="scope = 'current'">Use selection</button>
-        <button class="btn btn-ghost btn-xs" @click="$emit('show-sources')" title="Change the selection in the Sources panel">Sources</button>
+        <button v-if="!sourcesOpen" class="btn btn-ghost btn-xs" @click="$emit('show-sources')" title="Change the selection in the Sources panel">Sources</button>
         <button v-if="selectionActive" class="btn btn-ghost btn-xs" @click="selectionStore.clear()" title="Use every source again" aria-label="Clear source selection">Clear</button>
       </div>
 
@@ -731,7 +731,7 @@
       <div class="flex-shrink-0 pt-3 no-print">
 
         <div
-          class="relative rounded-2xl border border-base-300 bg-base-200/60 focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/20 transition-all"
+          class="clio-composer relative rounded-2xl"
         >
           <!-- Slash command picker (floats above the input) -->
           <SlashCommandPicker
@@ -810,7 +810,6 @@
                   Deep search
                 </button>
               </div>
-              <span v-if="selectedProvider" class="badge badge-xs hidden sm:inline-flex" :class="providerBadgeClass(selectedProvider)">{{ providerDisplayName(selectedProvider) }}</span>
               <span v-if="rerank" class="badge badge-xs badge-outline badge-primary hidden sm:inline-flex">Rerank</span>
             </div>
 
@@ -902,6 +901,9 @@ import {
 } from '../utils/aiProviders.js'
 import { warmAnswerModel } from '../utils/warmModel'
 
+defineProps({
+  sourcesOpen: { type: Boolean, default: false },
+})
 const emit = defineEmits(['switch-tab', 'show-sources', 'add-sources'])
 
 const chatStore = useChatStore()
@@ -1314,16 +1316,6 @@ const formatCell = (v) => {
 }
 
 const providerDisplayName = getProviderDisplayName
-
-const providerBadgeClass = (provider) => ({
-  'badge-primary': provider === 'anthropic',
-  'badge-success': provider === 'openai',
-  'badge-info': provider === 'ollama',
-  'badge-secondary': provider === 'ollama_cloud',
-  'badge-warning': provider === 'grok',
-  'badge-accent': provider === 'google',
-  'badge-neutral': !['anthropic','openai','ollama','ollama_cloud','grok','google'].includes(provider),
-})
 
 const scrollToBottom = async () => {
   await nextTick()

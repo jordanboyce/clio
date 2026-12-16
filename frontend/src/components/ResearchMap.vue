@@ -628,7 +628,20 @@
               <p v-else-if="effectiveColorBy === 'community'" class="mt-1 text-xs text-base-content/60">Groups are not available for this map.</p>
               <p v-if="effectiveColorBy === 'community' && activeNetwork?.definitions?.community" class="mt-1.5 text-xs text-base-content/60">{{ activeNetwork.definitions.community }}</p>
               <p v-if="effectiveColorBy === 'relevance' && relevanceQuestion" class="mt-1.5 text-xs text-base-content/60">Screened for “{{ relevanceQuestion }}”</p>
-              <p class="mt-1.5 text-xs text-base-content/60">{{ sizeCaption }} Click any legend group to isolate it.</p>
+              <div
+                v-if="lens === 'sources' && insights.supersedeLinks > 0"
+                class="mt-2 flex items-center gap-2 text-xs text-base-content/75"
+                data-testid="supersede-edge-legend"
+              >
+                <span class="inline-flex items-center gap-0.5 text-warning shrink-0" aria-hidden="true">
+                  <span class="block w-4 h-0.5 rounded-full bg-warning"></span>
+                  <span class="text-[10px] leading-none">▸</span>
+                </span>
+                <span>Replaces older version ({{ insights.supersedeLinks }})</span>
+              </div>
+              <p class="mt-1.5 text-xs text-base-content/60">
+                {{ sizeCaption }}<template v-if="activeLegendItems.length > 1"> Click any legend group to isolate it.</template>
+              </p>
             </section>
 
             <template v-if="lens === 'sources'">
@@ -1302,7 +1315,8 @@ const overviewLine = computed(() => {
   return [
     plural(i.papers, 'source', 'sources'),
     i.documentLinks ? plural(i.documentLinks, 'link', 'links') : '',
-    i.citationLinks || !i.documentLinks ? plural(i.citationLinks, 'citation', 'citations') : '',
+    i.supersedeLinks ? plural(i.supersedeLinks, 'replacement', 'replacements') : '',
+    i.citationLinks || (!i.documentLinks && !i.supersedeLinks) ? plural(i.citationLinks, 'citation', 'citations') : '',
     i.missingFilesTotal ? plural(i.missingFilesTotal, 'missing file', 'missing files') : '',
     settings.showCited && i.missingTotal ? `${plural(i.missingTotal, 'cited work', 'cited works')} you don't have` : '',
   ].filter(Boolean).join(' · ')
@@ -1621,21 +1635,27 @@ function linkLit(link) {
 }
 function linkColor(link) {
   if (link.kind === 'supersede') {
-    if (linkLit(link)) return withAlpha(colors.warning, 0.95)
+    if (linkLit(link)) return withAlpha(colors.warning, 0.98)
     const faded = Boolean(activePath.value || hoveredId.value || selectedId.value || groupFilterIds.value
       || (highlightFind.value && findMatchIds.value.size > 0)
       || (highlightChanges.value && recentChangeIds.value.size > 0))
-    return withAlpha(colors.warning, faded ? 0.14 : 0.65)
+    return withAlpha(colors.warning, faded ? 0.16 : 0.85)
   }
   if (linkLit(link)) return withAlpha(colors.primary, 0.92)
   const faded = Boolean(activePath.value || hoveredId.value || selectedId.value || groupFilterIds.value
     || (highlightFind.value && findMatchIds.value.size > 0)
     || (highlightChanges.value && recentChangeIds.value.size > 0))
-  return withAlpha(colors.content, faded ? 0.06 : 0.2)
+  return withAlpha(colors.content, faded ? 0.06 : 0.24)
 }
 const linkWidth = (link) => {
   const weightBoost = link.weight > 1 ? Math.min(2.2, 1 + Math.log2(link.weight) * 0.45) : 1
-  return settings.linkThickness * weightBoost * (linkLit(link) ? 1.9 : 0.9)
+  const kindBoost = link.kind === 'supersede' ? 1.5 : 1
+  return settings.linkThickness * weightBoost * kindBoost * (linkLit(link) ? 1.9 : 0.9)
+}
+const linkArrowLength = (link) => {
+  if (lens.value !== 'sources') return 0
+  if (link.kind === 'supersede') return 4.2 * settings.linkThickness + 1.5
+  return settings.arrows ? 3.5 * settings.linkThickness + 1 : 0
 }
 const linkParticles = (link) => (edgeOnPath(link) ? 3 : 0)
 
@@ -1652,10 +1672,9 @@ function applyForces() {
 
 function redraw() {
   if (!fg) return
-  const showArrows = lens.value === 'sources' && settings.arrows
   fg.nodeCanvasObject(drawNode)
   fg.linkColor(linkColor).linkWidth(linkWidth)
-    .linkDirectionalArrowLength(showArrows ? 3.5 * settings.linkThickness + 1 : 0)
+    .linkDirectionalArrowLength(linkArrowLength)
     .linkDirectionalArrowColor(linkColor)
     .linkDirectionalParticles(linkParticles)
     .linkDirectionalParticleWidth(3.2)
@@ -1720,7 +1739,7 @@ function init() {
     .linkWidth(linkWidth)
     .linkLineDash(link => (link.external ? [2, 2] : null))
     .linkDirectionalArrowRelPos(1)
-    .linkDirectionalArrowLength(lens.value === 'sources' && settings.arrows ? 4 : 0)
+    .linkDirectionalArrowLength(linkArrowLength)
     .linkDirectionalArrowColor(linkColor)
     .linkDirectionalParticles(linkParticles)
     .linkDirectionalParticleWidth(3.2)

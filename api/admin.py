@@ -354,6 +354,7 @@ async def export_answer_feedback():
         if r["verdict"] != "wrong":
             continue
         cited = list(dict.fromkeys(s.get("filename") for s in r.get("sources") or [] if s.get("filename")))
+        cited_ids = list(dict.fromkeys(s.get("document_id") for s in r.get("sources") or [] if s.get("document_id")))
         cases.append({
             "id": f"reported-{r['id']}",
             "kind": r.get("problem") or "reported",
@@ -362,7 +363,8 @@ async def export_answer_feedback():
             "must_mention": [],
             "flag_values": [],
             "expected_sources": [] if r.get("problem") == "wrong_citation" else cited,
-            "reported": {"problem": r.get("problem"), "cited": cited, "collection_id": r.get("collection_id"),
+            "reported": {"problem": r.get("problem"), "cited": cited,
+                         "cited_document_ids": cited_ids, "collection_id": r.get("collection_id"),
                          "provider": r.get("provider"), "model": r.get("model"), "at": r.get("created_at")},
             **({"note": "Add what a right answer says (expect, must_mention) before running."}
                if r.get("question") else

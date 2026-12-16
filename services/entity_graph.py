@@ -162,19 +162,44 @@ def _is_sentence_start(text: str, pos: int) -> bool:
 
 
 def extract_entities(text: str,
-                     max_per_chunk: int = 20) -> List[str]:
+                     max_per_chunk: int = 20,
+                     registry=None) -> List[str]:
     """Extract normalized entities from one chunk's text.
+
+    When a curated ``registry`` (``EntityRegistry``) is provided, known
+    canonical names and aliases are matched first and emitted under their
+    canonical ``entity_id``; any heuristic candidate matching a registry alias
+    is merged into that same ``entity_id`` instead of creating a duplicate
+    untyped node.
 
     ``max_per_chunk`` caps per-chunk output; the doc-frequency filtering
     (which entities are common enough to link, rare enough to be meaningful)
     is the caller's job — corpus_filter, with counts from the store.
 
-    Returns a deduped, stable-ordered list of normalized entities.
+    Returns a deduped, stable-ordered list of normalized entities / entity IDs.
     """
-    candidates = _find_acronyms(text) + _find_capitalized_phrases(text)
     seen: Set[str] = set()
     out: List[str] = []
+
+    if registry:
+        for eid in registry.match_text(text):
+            if eid not in seen:
+                seen.add(eid)
+                out.append(eid)
+                if len(out) >= max_per_chunk:
+                    return out
+
+    candidates = _find_acronyms(text) + _find_capitalized_phrases(text)
     for cand in candidates:
+        if registry:
+            resolved = registry.resolve_alias(cand)
+            if resolved:
+                if resolved not in seen:
+                    seen.add(resolved)
+                    out.append(resolved)
+                    if len(out) >= max_per_chunk:
+                        break
+                continue
         ent = normalize_entity(cand)
         if len(ent) < 2 or ent in _STOPWORDS or ent in seen:
             continue

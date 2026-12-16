@@ -1338,6 +1338,7 @@ class DocumentIndexer:
                 date_from=filters.get("date_from"),
                 date_to=filters.get("date_to"),
                 source_types=filters.get("source_types"),
+                metadata=filters.get("metadata"),
             )
             if allowed_chunk_ids is not None and len(allowed_chunk_ids) == 0:
                 logger.info("Search filters matched no documents; returning no results")
@@ -1571,6 +1572,21 @@ class DocumentIndexer:
         from services import pii_detector
         pii_detector.redact_results(results)
 
+        # Attach custom key/value document metadata when present so Search, Ask,
+        # and MCP callers see tags like area/plant_zone/report_number on hits.
+        if results:
+            try:
+                custom_meta = self.vector_store.metadata_store.get_documents_custom_metadata(
+                    [r.document_id for r in results]
+                )
+                if custom_meta:
+                    for r in results:
+                        meta = custom_meta.get(r.document_id)
+                        if meta:
+                            r.metadata = meta
+            except Exception as e:  # noqa: BLE001 - never fail a search
+                logger.warning(f"Custom metadata attachment skipped: {e}")
+
         # Step 4: Optionally synthesize an answer from results
         if ai_active and ai_options.synthesize and (
             len(results) > 0 or collection_overview or structured_context
@@ -1780,25 +1796,32 @@ class DocumentIndexer:
             )
 
             metadata_store = self.vector_store.metadata_store
-            query_entities = extract_entities(query, max_per_chunk=10)
+            registry = metadata_store.load_entity_registry() or None
+            query_entities = extract_entities(query, max_per_chunk=10, registry=registry)
             if not query_entities:
                 return results
 
             # Restrict to entities the corpus actually links (>1 chunk, not
-            # ubiquitous). Substring-aware: "alice" in the query stands for
-            # "alice johnson" in the corpus when the shorter mention is the
-            # natural way of asking about the longer one.
+            # ubiquitous). Curated registry entities are always eligible when
+            # present in the corpus so known plants/utilities/projects work
+            # even in small or focused collections.
             df = metadata_store.entity_document_frequency()
             if not df:
                 return results
             total_chunks = max(metadata_store.get_total_chunks(), 1)
             eligible = corpus_filter(Counter(df), total_chunks)
+            if registry:
+                eligible = eligible | {e for e in df if registry.get(e) is not None}
             resolved = related_entities(
                 {e: df[e] for e in eligible},
                 max_doc_frequency=0.3,
                 query_entities=query_entities,
             )
             usable = set(resolved.values())
+            if registry:
+                for qe in query_entities:
+                    if registry.get(qe) is not None and qe in df:
+                        usable.add(qe)
             if not usable:
                 return results
 

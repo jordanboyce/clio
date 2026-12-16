@@ -31,7 +31,7 @@ _TOOLS: List[Dict[str, Any]] = [
                 "max_per_document": {"type": "integer", "minimum": 1, "maximum": 10},
                 "max_context_chars": {"type": "integer", "minimum": 1000, "maximum": 40000,
                                       "description": "Total excerpt characters, excluding JSON metadata."},
-                "filters": {"type": "object", "description": "Same document_ids, filenames, source_formats and upload date filters as search_documents."},
+                "filters": {"type": "object", "description": "Same document_ids, filenames, source_formats, upload date, and custom metadata filters as search_documents."},
             },
             "required": ["query"],
         },
@@ -91,6 +91,15 @@ _TOOLS: List[Dict[str, Any]] = [
                                 "True to rank documents marked as replaced like current ones "
                                 "(for 'what did the old version say'). Default: they rank "
                                 "lower but still appear, labelled superseded_by."
+                            ),
+                        },
+                        "metadata": {
+                            "type": "object",
+                            "description": (
+                                "Custom key/value metadata filters (e.g. area, plant_zone, partners, "
+                                "report_number, publication_date). Values may be a scalar, a list "
+                                "(any-of), or an operator object ({eq, neq, in, not_in, all, "
+                                "contains, gte, gt, lte, lt, exists})."
                             ),
                         },
                     },

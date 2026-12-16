@@ -61,6 +61,7 @@ async def get_current_user(
     user = app_db.get_user(user_id) if user_id else None
     identity = getattr(request.state, "auth_identity", None)
     admin_identity = identity or user_id
+    admin_enabled = bool(settings.admin_ui_enabled)
     return {
         "user_id": user_id,
         # The groups this sign-in listed, and whether this deployment reads
@@ -69,13 +70,21 @@ async def get_current_user(
         "groups_available": group_service.source_configured(),
         "display_name": (user["display_name"] if user else user_id) or "anonymous",
         "private_collections": settings.private_collections,
+        "clio_profile": settings.clio_profile,
+        "read_only_mode": bool(settings.read_only_mode),
+        "admin_ui_enabled": admin_enabled,
+        "require_ai_disclaimer": bool(settings.require_ai_disclaimer),
+        "ai_disclaimer_text": settings.ai_disclaimer_text if settings.require_ai_disclaimer else None,
         "db_backend": settings.db_backend,
-        "is_admin": is_admin(admin_identity),
+        "is_admin": admin_enabled and is_admin(admin_identity),
         # Whether to show the Admin tab (usage, content review, audit).
         # An open appliance shows it to everyone; once an operator list and
-        # an identity provider exist it narrows to admins.
-        "admin_console": is_admin(admin_identity) or (
-            not settings.private_collections and not admin_gate_active()
+        # an identity provider exist it narrows to admins; when ADMIN_UI_ENABLED
+        # is false (e.g. CLIO_PROFILE=public), it is off for everyone.
+        "admin_console": admin_enabled and (
+            is_admin(admin_identity) or (
+                not settings.private_collections and not admin_gate_active()
+            )
         ),
         # Governance: whether the UI must show the acceptable-use modal
         # before this person adds sources, and what the scanner does.

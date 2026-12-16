@@ -122,7 +122,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   BookOpen, Command, EyeOff, FileText, FolderPlus, Gauge, HelpCircle, Info, Keyboard, Layers, LibraryBig,
   MessageSquare, MessageSquarePlus, MoreHorizontal, Network, NotebookPen, PanelLeft, PanelLeftClose, PanelRight, Plug, RotateCcw,
-  Search, Settings, SlidersHorizontal, SquareTerminal, Type, Quote, Sparkles,
+  Search, Settings, SlidersHorizontal, SquareTerminal, Type, Quote,
 } from 'lucide-vue-next'
 import { activeItemId, defaultLayout, isActive, placeBefore, toggleHidden, withDividers } from '../utils/ribbon.js'
 

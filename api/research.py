@@ -16,7 +16,7 @@ import asyncio
 import logging
 import re
 import time
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from pydantic import AfterValidator, BaseModel, Field
@@ -789,6 +789,9 @@ def citation_graph_for(body: GraphRequest, collection_id: str = "default") -> di
 class NetworkRequest(GraphRequest):
     graph: Literal["citation", "authors", "entities"] = Field("citation", description="citation | authors | entities")
     seed: int = Field(network.SEED, ge=0, description="Louvain and sampling seed, for checking how stable a result is")
+    entity_types: Optional[List[str]] = Field(None, description="Entities graph: keep only these entity types (e.g. plant, utility, person, project)")
+    registry_only: bool = Field(False, description="Entities graph: include only curated registry entities")
+    metadata: Optional[Dict[str, Any]] = Field(None, description="Optional custom key/value document metadata filter")
 
 
 @router.get("/api/research/network", tags=["research"], summary="Network analysis of the collection's sources")
@@ -808,11 +811,19 @@ def network_analysis_for(body: NetworkRequest, collection_id: str = "default") -
     indexer = _indexer(collection_id)
     store = library.research_store(indexer)
     docs = _select(indexer, body.document_ids) if body.document_ids else _papers(indexer)
+    if body.metadata:
+        try:
+            allowed_meta = indexer.vector_store.metadata_store.get_filtered_document_ids(metadata=body.metadata)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        if allowed_meta is not None:
+            docs = [d for d in docs if d["document_id"] in allowed_meta]
     hidden = _hidden_ids(indexer)
     citation = body.graph == "citation"
+    entity_types_key = tuple(sorted(t.strip().lower() for t in (body.entity_types or []) if t.strip()))
     key = (str(indexer.vector_store.metadata_db_path), indexer.vector_store.metadata_store.corpus_version(),
            store.version_token(), body.graph, body.include_external if citation else None,
-           body.min_citations if citation else None, body.seed,
+           body.min_citations if citation else None, body.seed, entity_types_key, bool(body.registry_only),
            network.documents_digest((d["document_id"] for d in docs), hidden))
 
     def compute() -> dict:
@@ -824,11 +835,169 @@ def network_analysis_for(body: NetworkRequest, collection_id: str = "default") -
             return network.author_network(built, seed=body.seed)
         papers = [n for n in built["nodes"] if n["type"] == "paper"]
         titles = {n["id"]: n["title"] or n["filename"] for n in papers}
+        registry = indexer.vector_store.metadata_store.load_entity_registry() or None
         return network.entity_network(
             network.load_document_entities(indexer.vector_store.metadata_store, papers), titles, seed=body.seed,
-            exclude=network.author_name_forms(a for n in papers for a in n["authors"]))
+            exclude=network.author_name_forms(a for n in papers for a in n["authors"]),
+            registry=registry, entity_types=body.entity_types, registry_only=body.registry_only)
 
     return network.cached(key, compute)
+
+
+# ── curated entity registry & ego-graphs ───────────────────────────────
+
+class EntityRegistryLoadRequest(BaseModel):
+    """Load curated entities either as a structured list or raw JSON/YAML/CSV text."""
+    entities: Optional[List[Dict[str, Any]]] = Field(None, description="List of {id?, canonical_name, type?, aliases?, metadata?}")
+    content: Optional[str] = Field(None, description="Raw JSON, YAML, or CSV registry text")
+    format: Literal["json", "yaml", "yml", "csv"] = Field("json", description="Format of `content` when provided")
+    replace: bool = Field(False, description="True clears existing registry entries before loading")
+    reindex: bool = Field(True, description="True re-extracts chunk_entities across the collection so aliases merge immediately")
+
+
+class EntityEgoRequest(BaseModel):
+    entity_id: Optional[str] = Field(None, description="Entity ID, canonical name, or alias to center on; omit for a per-topic graph")
+    depth: int = Field(1, ge=1, le=2)
+    entity_types: Optional[List[str]] = Field(None, description="Filter connected entities by type (e.g. plant, utility, person, project)")
+    registry_only: bool = Field(False, description="Include only curated registry entities")
+    max_neighbors: int = Field(40, ge=1, le=200)
+    document_ids: Optional[List[str]] = Field(None, max_length=5000)
+    metadata: Optional[Dict[str, Any]] = Field(None, description="Custom document metadata filter (e.g. plant_zone, area)")
+
+
+@router.get("/api/research/entities/registry", tags=["research"], summary="List curated entity registry entries")
+def list_entity_registry(
+    collection_id: str = "default",
+    entity_type: Optional[str] = None,
+    q: Optional[str] = None,
+) -> dict:
+    indexer = _indexer(collection_id)
+    entries = indexer.vector_store.metadata_store.list_entity_registry(entity_type=entity_type, q=q)
+    return {"collection_id": collection_id, "count": len(entries), "entities": entries}
+
+
+@router.post("/api/research/entities/registry", tags=["research"], summary="Load curated entity registry (JSON/YAML/CSV)")
+def load_entity_registry(body: EntityRegistryLoadRequest, collection_id: str = "default") -> dict:
+    from services.entity_registry import parse_registry_text
+
+    indexer = _indexer(collection_id)
+    _require_write(collection_id)
+    try:
+        if body.entities is not None:
+            entries = body.entities
+        elif body.content is not None:
+            entries = parse_registry_text(body.content, fmt=body.format)
+        else:
+            raise ValueError("Provide either 'entities' or 'content'")
+        result = indexer.vector_store.metadata_store.upsert_entity_registry(entries, replace=body.replace)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    chunks_reindexed = 0
+    if body.reindex:
+        chunks_reindexed = indexer.vector_store.metadata_store.rebuild_chunk_entities()
+    return {
+        "collection_id": collection_id,
+        **result,
+        "chunks_reindexed": chunks_reindexed,
+    }
+
+
+@router.delete("/api/research/entities/registry/{entity_id}", tags=["research"], summary="Delete one curated entity")
+def delete_entity_registry_entry(entity_id: str, collection_id: str = "default", reindex: bool = False) -> dict:
+    indexer = _indexer(collection_id)
+    _require_write(collection_id)
+    removed = indexer.vector_store.metadata_store.delete_entity_registry_entry(entity_id)
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Entity {entity_id!r} not in registry")
+    chunks_reindexed = indexer.vector_store.metadata_store.rebuild_chunk_entities() if reindex else 0
+    return {"collection_id": collection_id, "deleted": entity_id, "chunks_reindexed": chunks_reindexed}
+
+
+@router.delete("/api/research/entities/registry", tags=["research"], summary="Clear the curated entity registry")
+def clear_entity_registry(collection_id: str = "default", reindex: bool = False) -> dict:
+    indexer = _indexer(collection_id)
+    _require_write(collection_id)
+    removed = indexer.vector_store.metadata_store.clear_entity_registry()
+    chunks_reindexed = indexer.vector_store.metadata_store.rebuild_chunk_entities() if reindex else 0
+    return {"collection_id": collection_id, "removed": removed, "chunks_reindexed": chunks_reindexed}
+
+
+@router.get("/api/research/entities", tags=["research"], summary="Browse typed entities in a collection")
+def list_collection_entities(
+    collection_id: str = "default",
+    entity_type: Optional[str] = None,
+    registry_only: bool = False,
+    q: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+) -> dict:
+    indexer = _indexer(collection_id)
+    entities = indexer.vector_store.metadata_store.list_collection_entities(
+        entity_type=entity_type, registry_only=registry_only, q=q, limit=limit,
+    )
+    return {"collection_id": collection_id, "count": len(entities), "entities": entities}
+
+
+def _compute_entity_ego(body: EntityEgoRequest, collection_id: str) -> dict:
+    indexer = _indexer(collection_id)
+    mstore = indexer.vector_store.metadata_store
+    hidden = _hidden_ids(indexer)
+    docs = [d for d in indexer.list_documents() if d["document_id"] not in hidden]
+    if body.document_ids:
+        wanted = set(body.document_ids)
+        docs = [d for d in docs if d["document_id"] in wanted]
+    if body.metadata:
+        try:
+            allowed_meta = mstore.get_filtered_document_ids(metadata=body.metadata)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        if allowed_meta is not None:
+            docs = [d for d in docs if d["document_id"] in allowed_meta]
+
+    doc_ids = [d["document_id"] for d in docs]
+    titles = {d["document_id"]: d.get("filename") or d["document_id"] for d in docs}
+    doc_entities = mstore.entities_by_document(doc_ids) if doc_ids else {}
+    registry = mstore.load_entity_registry() or None
+    return {
+        "collection_id": collection_id,
+        **network.entity_ego_graph(
+            doc_entities,
+            titles,
+            center=body.entity_id,
+            depth=body.depth,
+            registry=registry,
+            entity_types=body.entity_types,
+            registry_only=body.registry_only,
+            max_neighbors=body.max_neighbors,
+        ),
+    }
+
+
+@router.post("/api/research/entities/ego", tags=["research"], summary="Per-entity or per-topic typed connection graph")
+def post_entity_ego_graph(body: EntityEgoRequest, collection_id: str = "default") -> dict:
+    return _compute_entity_ego(body, collection_id)
+
+
+@router.get("/api/research/entities/{entity_id}/ego", tags=["research"], summary="Ego-graph for one entity or alias")
+def get_entity_ego_graph(
+    entity_id: str,
+    collection_id: str = "default",
+    depth: int = Query(1, ge=1, le=2),
+    entity_type: Optional[str] = None,
+    registry_only: bool = False,
+    max_neighbors: int = Query(40, ge=1, le=200),
+) -> dict:
+    types = [t.strip() for t in entity_type.split(",") if t.strip()] if entity_type else None
+    return _compute_entity_ego(
+        EntityEgoRequest(
+            entity_id=entity_id,
+            depth=depth,
+            entity_types=types,
+            registry_only=registry_only,
+            max_neighbors=max_neighbors,
+        ),
+        collection_id,
+    )
 
 
 # ── screening ───────────────────────────────────────────────────────────

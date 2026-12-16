@@ -111,15 +111,27 @@ export function renderEvidenceMarkdown(text, sources = [], checks = []) {
     let end = 0
     for (const match of node.textContent.matchAll(CITATION_GROUP)) {
       group += 1
-      fragment.append(node.textContent.slice(end, match.index))
+      let before = node.textContent.slice(end, match.index)
       // One bracket can carry several citations ("[Source 2, Source 3]") or a
       // restated location ("[Source 2: file.pdf, page 56]"); each valid number
       // becomes its own compact control and the model's wording stays in the label.
       const numbers = [...match[0].matchAll(/Source\s+(\d+)/gi)].map(m => Number(m[1]))
       const valid = numbers.filter(number => number > 0 && number <= sources.length)
+      let afterIdx = match.index + match[0].length
       if (valid.length && valid.length === numbers.length) {
-        valid.forEach((number, i) => {
-          if (i) fragment.append(' ')
+        // Consume one ordinary space immediately before the citation so CSS
+        // controls the exact optical gap instead of stacking space + margin.
+        if (before.endsWith(' ')) before = before.slice(0, -1)
+        fragment.append(before)
+        // Glue immediate trailing punctuation (e.g. "." or ",") onto the last
+        // citation chip inside a nowrap span so the period never wraps onto a
+        // new line on its own, and drop any stray space before that punctuation.
+        const rest = node.textContent.slice(afterIdx)
+        const punctMatch = rest.match(/^\s*([.,;:!?])/)
+        const trailingPunct = punctMatch ? punctMatch[1] : ''
+        if (punctMatch) afterIdx += punctMatch[0].length
+
+        const makeBtn = (number) => {
           const button = document.createElement('button')
           button.type = 'button'
           button.className = 'cite-ref'
@@ -127,14 +139,27 @@ export function renderEvidenceMarkdown(text, sources = [], checks = []) {
           button.setAttribute('aria-label', `Review source ${number}: ${sources[number - 1].filename}`)
           if (numbers.length === 1 && match[0] !== `[Source ${number}]`) button.title = match[0]
           button.textContent = `[Source ${number}]`
-          fragment.append(button)
+          return button
+        }
+
+        valid.forEach((number, i) => {
+          if (i) fragment.append(' ')
+          const button = makeBtn(number)
+          if (i === valid.length - 1 && trailingPunct) {
+            const anchor = document.createElement('span')
+            anchor.className = 'cite-anchor'
+            anchor.append(button, trailingPunct)
+            fragment.append(anchor)
+          } else {
+            fragment.append(button)
+          }
         })
       } else {
-        fragment.append(match[0])
+        fragment.append(before, match[0])
       }
       const failure = failed.get(group)
       if (failure && failed.get(group + 1)?.sentence !== failure.sentence) fragment.append(' ', unsupportedNote(failure))
-      end = match.index + match[0].length
+      end = afterIdx
     }
     if (end) {
       fragment.append(node.textContent.slice(end))

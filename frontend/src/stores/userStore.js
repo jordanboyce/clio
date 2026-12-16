@@ -10,8 +10,13 @@ export const useUserStore = defineStore('user', () => {
   const dbBackend = ref('sqlite')
   const isAdmin = ref(false)
   // Whether the Admin tab is available: admins under private collections,
-  // everyone on an open (shared-appliance) deployment.
+  // everyone on an open (shared-appliance) deployment, off when ADMIN_UI_ENABLED=false.
   const adminConsole = ref(false)
+  const clioProfile = ref('standard')
+  const readOnlyMode = ref(false)
+  const adminUiEnabled = ref(true)
+  const requireAiDisclaimer = ref(false)
+  const aiDisclaimerText = ref('')
   const loaded = ref(false)
 
   // Governance state from /api/user/me: whether this person still has to
@@ -42,6 +47,11 @@ export const useUserStore = defineStore('user', () => {
       dbBackend.value = response.data.db_backend
       isAdmin.value = response.data.is_admin || false
       adminConsole.value = response.data.admin_console ?? isAdmin.value
+      clioProfile.value = response.data.clio_profile || 'standard'
+      readOnlyMode.value = !!response.data.read_only_mode
+      adminUiEnabled.value = response.data.admin_ui_enabled ?? true
+      requireAiDisclaimer.value = !!response.data.require_ai_disclaimer
+      aiDisclaimerText.value = response.data.ai_disclaimer_text || ''
       if (response.data.aup) aup.value = response.data.aup
       contentPolicyAction.value = response.data.content_policy_action || 'flag'
       if (Array.isArray(response.data.sensitivity_levels)) {
@@ -85,6 +95,11 @@ export const useUserStore = defineStore('user', () => {
     dbBackend,
     isAdmin,
     adminConsole,
+    clioProfile,
+    readOnlyMode,
+    adminUiEnabled,
+    requireAiDisclaimer,
+    aiDisclaimerText,
     loaded,
     aup,
     aupOpen,

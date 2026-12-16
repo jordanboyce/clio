@@ -1,0 +1,60 @@
+{
+  "name": "clio-gold-citation-suite",
+  "purpose": "Deterministic citation-accuracy regression suite for scripts/gold_gate.py check-suite.",
+  "cases": [
+    {
+      "id": "gold-supported-figure",
+      "question": "What workload reduction was measured in the Main Control Room study?",
+      "answer": "The Main Control Room modernization pilot measured a 42% reduction in operator alarm workload [Source 1].",
+      "sources": [
+        "Report INL/RPT-24-77891 evaluated the Main Control Room modernization pilot and measured a 42% reduction in operator alarm workload."
+      ],
+      "expect_pass": true
+    },
+    {
+      "id": "gold-supported-identifier",
+      "question": "Which report covers Limerick digital I&C upgrades?",
+      "answer": "Report INL/RPT-24-77891 documents the digital I&C upgrade lessons learned at Limerick Generating Station [Source 1].",
+      "sources": [
+        "INL/RPT-24-77891 documents digital I&C upgrade lessons learned at Limerick Generating Station with Constellation."
+      ],
+      "expect_pass": true
+    },
+    {
+      "id": "gold-catches-wrong-number",
+      "question": "What workload reduction was measured?",
+      "answer": "The pilot measured a 65% reduction in operator alarm workload [Source 1].",
+      "sources": [
+        "The pilot measured a 42% reduction in operator alarm workload."
+      ],
+      "expect_pass": false
+    },
+    {
+      "id": "gold-catches-wrong-report-id",
+      "question": "Which report documents the turbine monitoring pilot?",
+      "answer": "Report INL/EXT-99-99999 documents the turbine monitoring pilot [Source 1].",
+      "sources": [
+        "Report INL/EXT-25-80111 documents the turbine vibration monitoring pilot."
+      ],
+      "expect_pass": false
+    },
+    {
+      "id": "gold-catches-dangling-source",
+      "question": "What was the outage duration reduction?",
+      "answer": "The Outage Control Center digital twin reduced outage duration by 18 hours [Source 2].",
+      "sources": [
+        "The Outage Control Center digital twin reduced outage duration by 18 hours."
+      ],
+      "expect_pass": false
+    },
+    {
+      "id": "gold-catches-uncited-figure",
+      "question": "How long did the pilot run?",
+      "answer": "The pilot ran at Limerick Generating Station [Source 1]. It cost $4.5 million to complete.",
+      "sources": [
+        "The modernization pilot ran at Limerick Generating Station in 2024."
+      ],
+      "expect_pass": false
+    }
+  ]
+}

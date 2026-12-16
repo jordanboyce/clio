@@ -2,9 +2,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// axios is imported dynamically inside the module under test.
-const post = vi.fn()
+// axios is imported inside the module under test.
+const { post } = vi.hoisted(() => ({ post: vi.fn() }))
 vi.mock('axios', () => ({ default: { post, get: vi.fn(() => Promise.resolve({ data: {} })) } }))
+vi.mock('../http', () => ({ default: { post, get: vi.fn(() => Promise.resolve({ data: {} })) } }))
 
 import {
   buildProviderHeaders,

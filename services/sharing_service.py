@@ -333,7 +333,7 @@ class SharingService:
             return "readwrite" if app["can_write"] else "read"
 
         if not settings.private_collections:
-            return "owner"
+            return "read" if settings.read_only_mode else "owner"
 
         collection = app_db.get_collection(collection_id)
         if not collection:

@@ -290,7 +290,7 @@
         >
           <!-- Chat gets full height, no padding wrapper -->
           <div v-if="activeTab === 'chat'" class="h-full p-3 md:p-4">
-            <ChatTab @switch-tab="switchTab" @show-sources="sourcesSidebarOpen = true" @add-sources="openAddSources" />
+            <ChatTab :sources-open="sourcesSidebarOpen" @switch-tab="switchTab" @show-sources="sourcesSidebarOpen = true" @add-sources="openAddSources" />
           </div>
 
           <!-- All other tabs: padded scroll container -->
@@ -697,6 +697,7 @@
 
         <div class="h-full flex flex-col" :style="{ width: effectiveAnalysisWidth + 'px' }">
           <StudioSidebar
+            v-if="studioMounted"
             :overlay="isCompact"
             @close="analysisSidebarOpen = false"
             @send-to-chat="handleSendToChat"
@@ -812,16 +813,17 @@
 
     <!-- Command palette, shortcuts sheet and About: the three things the
          Help menu and the keyboard open from anywhere. -->
-    <CommandPalette :open="showPalette" :commands="paletteCommands" @close="showPalette = false" />
+    <CommandPalette v-if="showPalette" :open="showPalette" :commands="paletteCommands" @close="showPalette = false" />
     <RibbonCustomizeDialog
+      v-if="showRibbonCustomize"
       :open="showRibbonCustomize"
       :items="ribbonAll"
       :layout="ribbonLayout"
       @update:layout="setRibbonLayout"
       @close="showRibbonCustomize = false"
     />
-    <ShortcutsDialog :open="showShortcuts" @close="showShortcuts = false" />
-    <AboutDialog :open="showAbout" @close="showAbout = false" />
+    <ShortcutsDialog v-if="showShortcuts" :open="showShortcuts" @close="showShortcuts = false" />
+    <AboutDialog v-if="showAbout" :open="showAbout" @close="showAbout = false" />
 
     <!-- Search-model progress. One quiet bar at the top while the model
          downloads or loads, nothing otherwise: a missing or failed model is
@@ -1148,8 +1150,8 @@
 
     <!-- Export / import (portable .clio.zip bundles): both state which
          embedding model indexed the collection and what that means -->
-    <CollectionOverviewModal ref="overviewModal" />
-    <ExportCollectionModal ref="exportModal" />
+    <CollectionOverviewModal v-if="overviewModalMounted" ref="overviewModal" />
+    <ExportCollectionModal v-if="exportModalMounted" ref="exportModal" />
     <ImportCollectionModal ref="importModal" @imported="onCollectionImported" />
 
     <!-- Delete Collection Confirmation Modal -->
@@ -1252,6 +1254,7 @@
 
     <!-- Background Jobs Sidebar Drawer -->
     <BackgroundJobsDrawer
+      v-if="jobsDrawerMounted"
       :open="showJobsDrawer"
       @close="showJobsDrawer = false"
       @select-collection="selectCollectionAndNavigate"
@@ -1260,10 +1263,9 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick, defineAsyncComponent } from 'vue'
 import { aiText } from './utils/terminology'
-import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Sparkles, Quote, ListChecks } from 'lucide-vue-next'
-import CommandPalette from './components/CommandPalette.vue'
+import { ChartColumn, Settings, Plus, Check, ChevronDown, Trash2, Bell, Loader2, AlertTriangle, X, Share2, Users, LayoutGrid, List, BookOpen, RotateCcw, ShieldCheck, CircleUser, LogOut, HelpCircle, EllipsisVertical, Search, Copy, Upload, PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Command, Keyboard, Info, MessageSquare, Plug, FileText, Gauge, Layers, StickyNote, FolderPlus, SunMedium, Moon, Palette, MonitorCog, History, MessageSquarePlus, ShieldAlert, LibraryBig, Network, SlidersHorizontal, Quote, ListChecks } from 'lucide-vue-next'
 import { clearThisBrowser } from './utils/storageScope'
 import {
   CUSTOM_THEMES_KEY,
@@ -1274,9 +1276,6 @@ import {
   getToggleTargetTheme,
   refreshCustomThemesFromStorage,
 } from './utils/themes'
-import BackgroundJobsDrawer from './components/BackgroundJobsDrawer.vue'
-import ShortcutsDialog from './components/ShortcutsDialog.vue'
-import AboutDialog from './components/AboutDialog.vue'
 import { isTypingTarget, isMod, MOD } from './utils/shortcuts'
 import { useChatStore } from './stores/chatStore'
 import http from './utils/http'
@@ -1287,13 +1286,11 @@ import { tabAfterCollectionSwitch } from './utils/collectionSwitch'
 
 const chatTabEnabled = ref(true)
 
-// Core layout + default tab load eagerly; every other tab is code-split so
-// the initial bundle stays small.
+// Core layout + default tab load eagerly; every other tab and on-demand modal/drawer
+// is code-split so the initial bundle stays lean and fast.
 import SourcesSidebar from './components/SourcesSidebar.vue'
-import StudioSidebar from './components/StudioSidebar.vue'
 import WorkspaceNav from './components/WorkspaceNav.vue'
 import AppRibbon from './components/AppRibbon.vue'
-import RibbonCustomizeDialog from './components/RibbonCustomizeDialog.vue'
 import { RIBBON_ITEMS, moreItems, resolveTab, ribbonItems, visibleItems } from './utils/ribbon.js'
 import { parseRoute, routeHash } from './utils/route.js'
 import { pageTitle, titleParts } from './utils/pageTitle.js'
@@ -1306,10 +1303,18 @@ import FeatureStatus from './components/FeatureStatus.vue'
 import ChangesBell from './components/ChangesBell.vue'
 import ModelPicker from './components/ModelPicker.vue'
 import CollectionPicker from './components/CollectionPicker.vue'
-import CollectionOverviewModal from './components/CollectionOverviewModal.vue'
-import ExportCollectionModal from './components/ExportCollectionModal.vue'
 import ImportCollectionModal from './components/ImportCollectionModal.vue'
 import ChatTab from './components/ChatTab.vue'
+
+// On-demand dialogs and secondary drawers load only when opened.
+const CommandPalette = defineAsyncComponent(() => import('./components/CommandPalette.vue'))
+const BackgroundJobsDrawer = defineAsyncComponent(() => import('./components/BackgroundJobsDrawer.vue'))
+const ShortcutsDialog = defineAsyncComponent(() => import('./components/ShortcutsDialog.vue'))
+const AboutDialog = defineAsyncComponent(() => import('./components/AboutDialog.vue'))
+const StudioSidebar = defineAsyncComponent(() => import('./components/StudioSidebar.vue'))
+const RibbonCustomizeDialog = defineAsyncComponent(() => import('./components/RibbonCustomizeDialog.vue'))
+const CollectionOverviewModal = defineAsyncComponent(() => import('./components/CollectionOverviewModal.vue'))
+const ExportCollectionModal = defineAsyncComponent(() => import('./components/ExportCollectionModal.vue'))
 
 // Every tab but Ask lives in its own chunk; lazyView says which tab is
 // opening while its chunk loads, and offers Try again if the chunk fails
@@ -1509,7 +1514,9 @@ if (isNarrow.value && sourcesSidebarOpen.value && analysisSidebarOpen.value) {
   analysisSidebarOpen.value = false
 }
 
+const studioMounted = ref(analysisSidebarOpen.value)
 watch(analysisSidebarOpen, v => {
+  if (v) studioMounted.value = true
   if (!isCompact.value && !isNarrow.value) localStorage.setItem('analysis_sidebar_open', String(v))
   if (v && (isCompact.value || isNarrow.value)) sourcesSidebarOpen.value = false  // one panel at a time
 })
@@ -1698,11 +1705,43 @@ const creatingCollection = ref(false)
 
 // Export / import (portable .clio.zip bundles) live in their own dialogs.
 const exportModal = ref(null)
+const exportModalMounted = ref(false)
+const pendingExport = ref(null)
 const importModal = ref(null)
-const openExportModal = (collection) => exportModal.value?.open(collection)
+const openExportModal = (collection, opts) => {
+  if (exportModal.value) {
+    exportModal.value.open(collection, opts)
+  } else {
+    pendingExport.value = { collection, opts }
+    exportModalMounted.value = true
+  }
+}
+watch(exportModal, (inst) => {
+  if (inst && pendingExport.value) {
+    const { collection, opts } = pendingExport.value
+    pendingExport.value = null
+    inst.open(collection, opts)
+  }
+})
 
 const overviewModal = ref(null)
-const openOverviewModal = (collection) => overviewModal.value?.open(collection)
+const overviewModalMounted = ref(false)
+const pendingOverview = ref(null)
+const openOverviewModal = (collection) => {
+  if (overviewModal.value) {
+    overviewModal.value.open(collection)
+  } else {
+    pendingOverview.value = collection
+    overviewModalMounted.value = true
+  }
+}
+watch(overviewModal, (inst) => {
+  if (inst && pendingOverview.value) {
+    const col = pendingOverview.value
+    pendingOverview.value = null
+    inst.open(col)
+  }
+})
 
 const onCollectionImported = async (data) => {
   await collectionStore.loadCollections()
@@ -1760,6 +1799,8 @@ const shareInitialToken = ref('')
 
 // Background jobs drawer state
 const showJobsDrawer = ref(false)
+const jobsDrawerMounted = ref(false)
+watch(showJobsDrawer, (open) => { if (open) jobsDrawerMounted.value = true })
 // What can make the footer worth showing: a running job, or a feature that
 // is limited or unavailable (FeatureStatus counts those).
 const featureAttention = ref(0)
@@ -2033,7 +2074,7 @@ watch(() => ui.settingsRequest, (request) => { if (request?.id) openSettingsSect
 watch(() => ui.viewRequest, (request) => { if (request?.tab) switchTab(request.tab) })
 watch(() => ui.exportRequest, (request) => {
   if (request?.collection) {
-    exportModal.value?.open(request.collection, { mode: request.mode, scoped: request.scoped })
+    openExportModal(request.collection, { mode: request.mode, scoped: request.scoped })
   }
 })
 

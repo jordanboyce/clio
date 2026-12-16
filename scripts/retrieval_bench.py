@@ -863,6 +863,81 @@ def _misses(report: BenchmarkReport) -> List[str]:
     return rows
 
 
+def _pick_gate_config(report: BenchmarkReport, config_name: Optional[str] = None) -> Optional[ConfigResult]:
+    if not report.sequential:
+        return None
+    if config_name:
+        for c in report.sequential:
+            if c.name == config_name:
+                return c
+        raise ValueError(
+            f"Unknown --gate-config {config_name!r}; available: {[c.name for c in report.sequential]}"
+        )
+    # Prefer the primary reranker config when present, else baseline.
+    for c in report.sequential:
+        if c.name != "baseline":
+            return c
+    return report.sequential[0]
+
+
+def evaluate_gate(
+    report: BenchmarkReport,
+    *,
+    config_name: Optional[str] = None,
+    min_recall5: Optional[float] = None,
+    min_recall10: Optional[float] = None,
+    min_mrr: Optional[float] = None,
+    min_revision_safety: Optional[float] = None,
+    baseline: Optional[dict] = None,
+    max_drop: float = 0.02,
+) -> List[str]:
+    """Check benchmark metrics against absolute floors and/or a saved baseline JSON.
+
+    Returns a list of human-readable failure descriptions (empty = passed).
+    """
+    target = _pick_gate_config(report, config_name)
+    if target is None:
+        return ["Benchmark produced no sequential configuration results."]
+
+    metrics = {
+        "recall@5": target.recall(5),
+        "recall@10": target.recall(10),
+        "mrr": target.mrr(),
+        "revision_safety": target.revision_safety,
+    }
+    floors = {
+        "recall@5": min_recall5,
+        "recall@10": min_recall10,
+        "mrr": min_mrr,
+        "revision_safety": min_revision_safety,
+    }
+    failures: List[str] = []
+    for name, floor in floors.items():
+        if floor is None:
+            continue
+        actual = metrics.get(name)
+        if actual is None:
+            failures.append(f"{target.name}: {name} is unavailable (required >= {floor:.3f})")
+        elif actual < floor:
+            failures.append(f"{target.name}: {name} = {actual:.3f} < floor {floor:.3f}")
+
+    if baseline:
+        base_configs = {c.get("name"): c for c in (baseline.get("sequential") or []) if isinstance(c, dict)}
+        base = base_configs.get(target.name) or (
+            next(iter(base_configs.values())) if base_configs else None
+        )
+        if base:
+            for key in ("recall@5", "recall@10", "mrr", "revision_safety"):
+                prev = base.get(key)
+                actual = metrics.get(key)
+                if prev is not None and actual is not None and (prev - actual) > max_drop + 1e-9:
+                    failures.append(
+                        f"{target.name}: {key} dropped from {prev:.3f} to {actual:.3f} "
+                        f"(drop {prev - actual:.3f} > max_drop {max_drop:.3f})"
+                    )
+    return failures
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--fixture", type=Path, default=FIXTURE_DIR,
@@ -885,6 +960,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="indexing recipe (services/indexing/embedding_text.py); default: the current one")
     parser.add_argument("--embedding-model", default=EMBEDDING_MODEL,
                         help="fastembed model to index with (the images bake all-MiniLM-L6-v2 or BAAI/bge-small-en-v1.5)")
+    # CI gate options: exit 1 when accuracy drops below floors or regresses vs baseline.
+    parser.add_argument("--gate-config", default=None, help="configuration name to gate (default: primary reranker or baseline)")
+    parser.add_argument("--min-recall5", type=float, default=None, help="fail (exit 1) if recall@5 falls below this floor")
+    parser.add_argument("--min-recall10", type=float, default=None, help="fail (exit 1) if recall@10 falls below this floor")
+    parser.add_argument("--min-mrr", type=float, default=None, help="fail (exit 1) if MRR falls below this floor")
+    parser.add_argument("--min-revision-safety", type=float, default=None, help="fail (exit 1) if revision_safety falls below this floor")
+    parser.add_argument("--baseline", type=Path, default=None, help="saved --json report to check for regressions against")
+    parser.add_argument("--max-drop", type=float, default=0.02, help="maximum allowed drop vs --baseline before failing (default 0.02)")
     args = parser.parse_args(argv)
 
     sys.path.insert(0, str(REPO_ROOT))
@@ -909,6 +992,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.out.write_text(markdown, encoding="utf-8")
     if args.json:
         args.json.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+
+    baseline_data = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
+    gate_failures = evaluate_gate(
+        report,
+        config_name=args.gate_config,
+        min_recall5=args.min_recall5,
+        min_recall10=args.min_recall10,
+        min_mrr=args.min_mrr,
+        min_revision_safety=args.min_revision_safety,
+        baseline=baseline_data,
+        max_drop=args.max_drop,
+    )
+    if gate_failures:
+        print("CI gate FAILED:\n  - " + "\n  - ".join(gate_failures), file=sys.stderr)
+        return 1
     return 0
 
 

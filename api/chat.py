@@ -93,6 +93,65 @@ def _selected_document_ids(chat_request: ChatRequest) -> list[str] | None:
     return cleaned or None
 
 
+def _chat_filters_dict(chat_request: ChatRequest) -> dict | None:
+    """Normalized SearchFilters dict on a ChatRequest, or None."""
+    raw = getattr(chat_request, "filters", None)
+    if raw is None:
+        return None
+    if hasattr(raw, "to_dict"):
+        return raw.to_dict()
+    if isinstance(raw, dict):
+        return {k: v for k, v in raw.items() if v} or None
+    return None
+
+
+def _resolve_chat_scope(
+    chat_request: ChatRequest, collection_id: str
+) -> tuple[list[str] | None, dict | None, bool]:
+    """Resolve (selected_document_ids, effective_filters, matched_none) for a turn.
+
+    Combines ``chat_request.document_ids`` with ``chat_request.filters``
+    (including custom key/value metadata filters) so retrieval, structured
+    tables, collection overview, and deep-chat tools stay strictly inside the
+    filtered subset.
+    """
+    fdict = _chat_filters_dict(chat_request)
+    if chat_request.scope == "all":
+        return None, fdict, False
+
+    explicit_ids = _selected_document_ids(chat_request)
+    if not fdict:
+        return explicit_ids, ({"document_ids": explicit_ids} if explicit_ids else None), False
+
+    merged = dict(fdict)
+    filter_ids = merged.get("document_ids")
+    if explicit_ids and filter_ids:
+        inter = sorted(set(explicit_ids) & set(filter_ids))
+        if not inter:
+            return [], merged, True
+        merged["document_ids"] = inter
+    elif explicit_ids:
+        merged["document_ids"] = explicit_ids
+
+    indexer = get_indexer(collection_id)
+    matched = indexer.vector_store.metadata_store.get_filtered_document_ids(
+        document_ids=merged.get("document_ids"),
+        source_formats=merged.get("source_formats"),
+        filenames=merged.get("filenames"),
+        date_from=merged.get("date_from"),
+        date_to=merged.get("date_to"),
+        source_types=merged.get("source_types"),
+        metadata=merged.get("metadata"),
+    )
+    if matched is None:
+        return explicit_ids, merged, False
+    if not matched:
+        return [], merged, True
+    resolved_ids = sorted(matched)
+    merged["document_ids"] = resolved_ids
+    return resolved_ids, merged, False
+
+
 def _requested_model(chat_request: ChatRequest, x_ai_model=None, x_ollama_model=None,
                      x_anthropic_model=None, x_openai_model=None, x_ai_base_url=None,
                      x_ai_key=None) -> str:
@@ -157,6 +216,8 @@ def _request_fingerprint(chat_request: ChatRequest, collection_ids: list[str], m
     """
     import hashlib
 
+    from services.custom_metadata import canonical_filter_fingerprint
+
     parts = [
         "evidence_protocol=3",
         f"provider={chat_request.provider}",
@@ -167,6 +228,9 @@ def _request_fingerprint(chat_request: ChatRequest, collection_ids: list[str], m
         f"depth={_cache_depth_token(chat_request)}",
         "selection=" + ",".join(_selected_document_ids(chat_request) or []),
     ]
+    f_fp = canonical_filter_fingerprint(_chat_filters_dict(chat_request))
+    if f_fp:
+        parts.append(f"filters={f_fp}")
     for cid in collection_ids:
         parts.append(f"{cid}:corpus={_corpus_version(cid)}:guidance={_collection_guidance_version(cid)}")
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
@@ -618,6 +682,7 @@ def _source_dicts(results, base_url: str) -> list[dict]:
             "figures": page_figures.get((cid, r.document_id, r.page_number)),
             "source_format": getattr(r, "source_format", None),
             "sensitivity": _source_sensitivity(cid, r, label_cache),
+            **({"metadata": r.metadata} if getattr(r, "metadata", None) else {}),
             **_supersede_fields(r),
             **({"instruction_text": mark} if (mark := _instruction_text(r)) else {}),
         }
@@ -941,9 +1006,12 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
             duration_ms=int((time.time() - turn_started) * 1000),
             **({"cache_hit": True} if extra.get("cached") else {}),
         )
+        from config import settings as _settings
+        disclaimer = _settings.ai_disclaimer_text if _settings.require_ai_disclaimer else None
         return {"type": "done", "usage": usage, "structured_results": structured_results,
                 "sources": sources, "related_questions": related, "depth": chat_request.depth,
                 "searched": _searched_label(chat_request, collection_id),
+                "ai_disclaimer": disclaimer,
                 "cached": False, **extra}
 
     # ---------- cached answer: no provider, no tokens ----------------------
@@ -999,9 +1067,13 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
             search_query = latest_query
         yield _search_status(chat_request, collection_id)
 
-        # The user's source selection constrains everything downstream:
-        # retrieval, the inlined tables, the overview and every tool call.
-        selected_ids = _selected_document_ids(chat_request)
+        # The user's source selection and/or metadata filters constrain everything
+        # downstream: retrieval, the inlined tables, the overview and every tool call.
+        try:
+            selected_ids, effective_filters, matched_none = _resolve_chat_scope(chat_request, collection_id)
+        except ValueError as e:
+            yield {"type": "error", "message": str(e), "_status": 400}
+            return
         hits: list[tuple] = []
         if chat_request.scope == "all":
             # Asking across everything leaves out what the model may not be given.
@@ -1015,6 +1087,7 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
                     logger.warning(f"Chat: search failed for collection '{cid}': {e}")
             hits = search_collections(
                 targets, search_query, chat_request.top_k, mode=chat_request.mode,
+                filters=effective_filters,
                 on_error=lambda cid, e: logger.warning(f"Chat: search failed for collection '{cid}': {e}"),
             )
         else:
@@ -1024,11 +1097,14 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
             except ValueError as e:
                 yield {"type": "error", "message": str(e), "_status": 404}
                 return
-            found = indexer.search(
-                query=search_query, top_k=chat_request.top_k, mode=chat_request.mode,
-                filters={"document_ids": selected_ids} if selected_ids else None,
-            )
-            hits = [(r, collection_id) for r in found["results"]]
+            if matched_none:
+                hits = []
+            else:
+                found = indexer.search(
+                    query=search_query, top_k=chat_request.top_k, mode=chat_request.mode,
+                    filters=effective_filters,
+                )
+                hits = [(r, collection_id) for r in found["results"]]
 
         context_results = [r for r, _ in hits]
         result_collection_ids = [cid for _, cid in hits]
@@ -1047,7 +1123,10 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         # ---------- structured tables --------------------------------------
         # Small CSV/XLSX tables are inlined whole as JSONL (and their chunks
         # dropped: the JSONL is authoritative); large ones stay behind tools.
-        structured_tables, structured_stores = collect_structured_tables(overview_ids, selected_ids)
+        if matched_none:
+            structured_tables, structured_stores = [], {}
+        else:
+            structured_tables, structured_stores = collect_structured_tables(overview_ids, selected_ids)
         structured_ctx = (build_structured_context(structured_tables, structured_stores)
                           if structured_tables else _EMPTY_STRUCTURED)
         inline_block = structured_ctx["inline_block"]
@@ -1067,15 +1146,20 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         # passages; its `results` list is the source list for the whole turn.
         evidence = ChatEvidence(filtered)
 
-        try:
-            collection_overview = _build_collection_overview(overview_ids, selected_ids)
-        except Exception as e:
-            logger.warning(f"Failed to build collection overview: {e}")
-            collection_overview = "(Collection overview unavailable.)"
+        if matched_none:
+            collection_overview = "(No documents matched the active metadata filters.)"
+        else:
+            try:
+                collection_overview = _build_collection_overview(overview_ids, selected_ids)
+            except Exception as e:
+                logger.warning(f"Failed to build collection overview: {e}")
+                collection_overview = "(Collection overview unavailable.)"
 
         # ---------- system prompt ------------------------------------------
-        if selected_ids:
-            scope_note = f"the {len(selected_ids)} source(s) the user selected in the current collection"
+        if matched_none:
+            scope_note = "0 sources matching the active filters in the current collection"
+        elif selected_ids:
+            scope_note = f"the {len(selected_ids)} source(s) matching the active selection/filters in the current collection"
         else:
             scope_note = "all collections" if chat_request.scope == "all" else "the current collection"
         system_parts = [
@@ -1450,6 +1534,7 @@ def chat_with_documents(  # sync: provider round-trips + tool loop run in FastAP
         answer_checks=done.get("answer_checks") or [],
         uncited_claims=done.get("uncited_claims") or [],
         searched=done.get("searched"),
+        ai_disclaimer=done.get("ai_disclaimer"),
     )
 
 

@@ -103,7 +103,7 @@
     >
       <!-- Top origin anchor dot (beneath the search bar) -->
       <span
-        class="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-primary/35 ring-4 ring-primary/10"
+        class="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-primary/45 ring-4 ring-primary/12"
         aria-hidden="true"
       />
 
@@ -160,7 +160,7 @@
               />
               <button
                 type="button"
-                class="source-tile w-full text-left rounded-lg border p-2.5 transition-all flex flex-col items-center gap-2"
+                class="source-tile w-full h-full text-left rounded-lg border p-2.5 transition-all flex flex-col items-center gap-2"
                 :class="{
                   'is-matched': tile.matched,
                   'is-unmatched': !tile.matched,
@@ -235,7 +235,7 @@
 
           <button
             type="button"
-            class="source-tile w-full text-left rounded-lg border p-2.5 transition-all flex flex-col items-center gap-2"
+            class="source-tile w-full h-full text-left rounded-lg border p-2.5 transition-all flex flex-col items-center gap-2"
             :class="{
               'is-matched': tile.matched,
               'is-unmatched': !tile.matched,
@@ -571,8 +571,8 @@ onBeforeUnmount(() => {
 }
 
 .source-tile.is-unmatched {
-  opacity: 0.58;
-  background-color: color-mix(in oklch, var(--color-base-100) 82%, transparent);
+  opacity: 0.72;
+  background-color: color-mix(in oklch, var(--color-base-100) 88%, transparent);
 }
 
 .source-tile.is-unmatched:hover,

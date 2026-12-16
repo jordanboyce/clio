@@ -242,7 +242,7 @@ const nameCare = computed(() => merges.value.length || ambiguous.value.length ||
 .node-row:hover, .node-row:focus-visible { background: color-mix(in oklch, var(--color-base-content) 7%, transparent); }
 .caption { margin-bottom: 0.375rem; font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; color: color-mix(in oklch, var(--color-base-content) 62%, transparent); }
 .sentence { font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; color: color-mix(in oklch, var(--color-base-content) 72%, transparent); }
-.reliability { border-left: 3px solid var(--color-warning); padding: 0.125rem 0 0.125rem 0.75rem; font-size: 0.8125rem; line-height: 1.5; color: color-mix(in oklch, var(--color-base-content) 85%, transparent); }
+.reliability { border-left: 2.5px solid color-mix(in oklch, var(--color-warning) 75%, transparent); background: color-mix(in oklch, var(--color-warning) 7%, transparent); border-radius: 0 0.375rem 0.375rem 0; padding: 0.45rem 0.65rem; font-size: 0.75rem; line-height: 1.45; color: color-mix(in oklch, var(--color-base-content) 76%, transparent); }
 .disclosure { display: inline-flex; max-width: 100%; align-items: center; gap: 0.25rem; margin-top: 0.125rem; padding: 0.125rem 0; font-size: 0.75rem; text-align: left; color: color-mix(in oklch, var(--color-base-content) 65%, transparent); }
 .disclosure:hover, .disclosure:focus-visible { color: var(--color-base-content); text-decoration: underline; }
 .evidence { margin-top: 0.25rem; min-width: 0; border-left: 2px solid var(--color-base-300); padding-left: 0.625rem; display: flex; flex-direction: column; gap: 0.5rem; }

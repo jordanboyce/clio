@@ -762,16 +762,20 @@ html, body { overscroll-behavior-y: none; }
 /* A citation in the prose: a quiet chip that sits against the sentence it
    backs, with no gap before the full stop that follows it. The text stays
    "[Source N]" so a selection copied out of an answer still says what it cites. */
+.cite-anchor {
+  white-space: nowrap;
+}
 .cite-ref {
   display: inline;
-  margin-left: 0.22em;
-  padding: 0.06em 0.38em;
+  margin-left: 0.25em;
+  padding: 0.05em 0.36em;
   border-radius: 0.3125rem;
   font-family: var(--font-mono);
   font-size: 0.74em;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  vertical-align: 0.04em;
   cursor: pointer;
   color: var(--color-primary);
   border: 1px solid color-mix(in oklch, var(--color-primary) 26%, transparent);
@@ -782,7 +786,7 @@ html, body { overscroll-behavior-y: none; }
   border-color: color-mix(in oklch, var(--color-primary) 55%, transparent);
   background-color: color-mix(in oklch, var(--color-primary) 18%, transparent);
 }
-.cite-ref + .cite-ref { margin-left: 0.15em; }
+.cite-ref + .cite-ref { margin-left: 0.14em; }
 
 /* Composer: the field grows with the message and stops at a reading height. */
 .composer-input {

@@ -781,6 +781,8 @@ def _serialize_result(
         payload["line_start"] = result.line_start
     if getattr(result, "line_end", None) is not None:
         payload["line_end"] = result.line_end
+    if getattr(result, "metadata", None):
+        payload["metadata"] = result.metadata
     # Older version of a document an owner marked as replaced: say so, and
     # name the current one so the agent can look there instead.
     superseded_by = getattr(result, "superseded_by", None)
@@ -1040,7 +1042,8 @@ def get_collection_info(
 
 
 _FILTER_KEYS = ("document_ids", "filenames", "source_formats", "date_from", "date_to",
-                "include_superseded", "source_type", "written_after", "written_before")
+                "include_superseded", "source_type", "written_after", "written_before",
+                "metadata")
 
 
 def _normalize_search_filters(filters: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1098,6 +1101,13 @@ def _normalize_search_filters(filters: dict[str, Any] | None) -> dict[str, Any] 
 
     if filters.get("include_superseded") is True or str(filters.get("include_superseded")).lower() == "true":
         out["include_superseded"] = True
+
+    raw_meta = filters.get("metadata")
+    if raw_meta is not None:
+        from services.custom_metadata import normalize_metadata_filter
+        norm_meta = normalize_metadata_filter(raw_meta)
+        if norm_meta:
+            out["metadata"] = norm_meta
 
     return out or None
 
@@ -1177,18 +1187,36 @@ def list_documents_payload(
     file_type: str | None = None,
     sort: str = "newest",
     document_ids: list[str] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The list_documents body, optionally limited to a source selection."""
+    """The list_documents body, optionally limited to a source selection or custom metadata."""
     resolved = _resolve_collection_id(collection_id)
     indexer = indexer_manager.get_indexer(resolved)
     capped = max(1, min(int(limit), _LIST_DOCUMENTS_MAX))
+    effective_ids = document_ids
+    if metadata:
+        matched = indexer.vector_store.metadata_store.get_filtered_document_ids(
+            document_ids=document_ids, metadata=metadata
+        )
+        if matched is not None:
+            if not matched:
+                return {
+                    "collection_id": resolved,
+                    "corpus_version": _corpus_version(resolved),
+                    "total_matching": 0,
+                    "returned": 0,
+                    "offset": max(0, int(offset)),
+                    "next_offset": None,
+                    "documents": [],
+                }
+            effective_ids = sorted(matched)
     rows, total = indexer.find_documents(
         limit=capped,
         offset=max(0, int(offset)),
         q=(name_contains or "").strip(),
         keys=_keys_for_file_type(indexer, file_type),
         sort=sort,
-        document_ids=document_ids,
+        document_ids=effective_ids,
     )
     documents = []
     # The label in force (the stricter of the document's own override and the
@@ -1199,6 +1227,9 @@ def list_documents_payload(
     from services.governance import effective_sensitivity
 
     collection = app_db.get_collection(resolved)
+    custom_meta_map = indexer.vector_store.metadata_store.get_documents_custom_metadata(
+        [d.get("document_id") for d in rows]
+    )
     for d in rows:
         entry: dict[str, Any] = {
             "document_id": d.get("document_id"),
@@ -1215,6 +1246,9 @@ def list_documents_payload(
             entry["source_path"] = d["source_path"]
         if d.get("classification"):
             entry["classification"] = d["classification"]
+        doc_meta = custom_meta_map.get(d.get("document_id"))
+        if doc_meta:
+            entry["metadata"] = doc_meta
         documents.append(entry)
     end = max(0, int(offset)) + len(documents)
     return {
@@ -1236,12 +1270,14 @@ def list_documents(
     name_contains: str | None = None,
     file_type: str | None = None,
     sort: Literal["newest", "oldest", "name", "name_desc", "largest", "smallest"] = "newest",
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Page through the files in a collection: names, sizes, dates, ids.
+    """Page through the files in a collection: names, sizes, dates, ids, custom metadata.
 
     Use this for "list all the files", "which PDFs do we have?", "files with
-    'invoice' in the name", "the 20 largest files". It lists metadata only;
-    use `search_collection` to look inside documents.
+    'invoice' in the name", "the 20 largest files", or filtering by custom
+    key/value metadata (e.g. `metadata={"plant_zone": "Main Control Room"}`).
+    It lists metadata only; use `search_collection` to look inside documents.
 
     Parameters:
       - limit: page size (default 100, max 500).
@@ -1252,6 +1288,8 @@ def list_documents(
       - file_type: an extension ("pdf", ".md") or a family ("docs", "code",
         "data", "media", "other").
       - sort: newest (default), oldest, name, name_desc, largest, smallest.
+      - metadata: optional custom key/value metadata filter (exact, list, or
+        operator dict: eq, neq, in, not_in, all, contains, gte, gt, lte, lt, exists).
 
     `total_matching` is the exact number of documents that match the filters,
     so you can answer "how many PDFs?" with limit=1. A long listing costs
@@ -1262,7 +1300,7 @@ def list_documents(
     changes between pages, restart the walk.
     """
     return _tool_response(
-        list_documents_payload(collection_id, limit, offset, name_contains, file_type, sort),
+        list_documents_payload(collection_id, limit, offset, name_contains, file_type, sort, metadata=metadata),
         "list_documents",
     )
 
@@ -1272,6 +1310,7 @@ def search_all_collections_sync(
     mode: Literal["auto", "semantic", "keyword", "hybrid"] | None = None,
     top_k_per_collection: int = 3,
     collection_ids: list[str] | None = None,
+    filters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Synchronous implementation of search_all_collections.
 
@@ -1316,8 +1355,10 @@ def search_all_collections_sync(
             _failed(cid, e)
     # In parallel, and ranked against each other on a score that means the
     # same in every collection (B1): the first-stage score does not.
+    resolved_filters = _normalize_search_filters(filters)
     found = search_each(targets, normalized_query, per_k, on_error=_failed,
-                        mode=resolved_mode, semantic_weight=resolved_weight)
+                        mode=resolved_mode, semantic_weight=resolved_weight,
+                        filters=resolved_filters)
     per_collection = [(cid, found[cid].get("results", [])) for cid, _ in targets
                       if cid in found and found[cid].get("results")]
     merged = merge(per_collection, sum(len(r) for _, r in per_collection))
@@ -1356,6 +1397,7 @@ async def search_all_collections(
     mode: Literal["auto", "semantic", "keyword", "hybrid"] | None = None,
     top_k_per_collection: Annotated[int, Field(ge=1, le=10)] = 3,
     collection_ids: list[str] | None = None,
+    filters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Search across ALL collections (or a named subset) in one call.
 
@@ -1385,6 +1427,7 @@ async def search_all_collections(
         mode=mode,
         top_k_per_collection=top_k_per_collection,
         collection_ids=collection_ids,
+        filters=filters,
     )
 
 
@@ -2534,7 +2577,19 @@ def find_in_documents_sync(
     metadata_store = indexer.vector_store.metadata_store
     hidden_docs = metadata_store.get_hidden_document_ids()
     resolved_filters = _normalize_search_filters(filters)
-    allowed_chunks = metadata_store.get_filtered_chunk_ids(**resolved_filters) if resolved_filters else None
+    allowed_chunks = (
+        metadata_store.get_filtered_chunk_ids(
+            document_ids=resolved_filters.get("document_ids"),
+            source_formats=resolved_filters.get("source_formats"),
+            filenames=resolved_filters.get("filenames"),
+            date_from=resolved_filters.get("date_from"),
+            date_to=resolved_filters.get("date_to"),
+            source_types=resolved_filters.get("source_types"),
+            metadata=resolved_filters.get("metadata"),
+        )
+        if resolved_filters
+        else None
+    )
     collection = collection_service.get_collection(resolved_collection)
     label_cache = {}
 
@@ -3382,6 +3437,9 @@ def _document_metadata_payload(collection_id: str, doc_info: dict[str, Any]) -> 
         "sensitivity_effective": effective_sensitivity(
             collection_service.get_collection(collection_id), doc_info.get("sensitivity")
         ),
+        "metadata": indexer_manager.get_indexer(collection_id).vector_store.metadata_store.get_document_custom_metadata(
+            doc_info.get("document_id")
+        ) or {},
     }
 
 
@@ -3791,6 +3849,10 @@ def _require_mcp_write(collection_id: str | None, *, require_aup: bool = True) -
     `require_aup=False` is api/documents._require_write: a change that adds
     no content (a relabel) must not be trapped behind the policy gate.
     """
+    if settings.read_only_mode:
+        raise ValueError(
+            "This Clio deployment is in read-only mode; MCP write tools are disabled."
+        )
     resolved = _resolve_collection_id(collection_id)
 
     if not get_request_mcp_can_write():
@@ -4323,6 +4385,7 @@ def ask_documents_sync(
     top_k: int = 8,
     document_ids: list[str] | None = None,
     use_cache: bool = True,
+    filters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Shared implementation; the MCP tool wraps it in a worker thread."""
     import re
@@ -4353,15 +4416,21 @@ def ask_documents_sync(
     # not depend on api/ at import time.
     from api import chat as chat_api
     from middleware.user_context import get_request_user
-    from models.schemas import ChatMessage, ChatRequest
+    from models.schemas import ChatMessage, ChatRequest, SearchFilters
 
     ids = [str(d).strip() for d in (document_ids or []) if str(d).strip()] or None
+    resolved_filters = _normalize_search_filters(filters)
+    chat_filters = SearchFilters(**{
+        k: v for k, v in (resolved_filters or {}).items()
+        if k in ("document_ids", "filenames", "source_formats", "date_from", "date_to", "include_superseded", "metadata")
+    }) if resolved_filters else None
     request = ChatRequest(
         messages=[ChatMessage(role="user", content=normalized)],
         provider=provider_name,
         depth=depth,
         top_k=_clamp_top_k(top_k, MCP_MAX_TOP_K),
         document_ids=ids,
+        filters=chat_filters,
         use_cache=bool(use_cache),
         related=False,
     )
@@ -4462,6 +4531,7 @@ async def ask_documents(
     top_k: Annotated[int, Field(ge=1, le=20)] = 8,
     document_ids: list[str] | None = None,
     use_cache: bool = True,
+    filters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Get a finished, cited answer from the documents in one call.
 
@@ -4482,7 +4552,10 @@ async def ask_documents(
     checks, document reads) for multi-part or comparative questions;
     slower and costlier. "research" is the old name of "deep".
     top_k: passages retrieved for the answer (1–20). document_ids:
-    restrict the answer to these documents. use_cache: reuse an answer
+    restrict the answer to these documents. filters: optional metadata
+    pre-filter (same keys as search_collection, including `metadata` for
+    custom key/value fields like `plant_zone`, `area`, `partners`,
+    `report_number`, `publication_date`). use_cache: reuse an answer
     already generated for the same question over the same sources.
 
     Prefer deep_search / search_collection when you want to read
@@ -4492,7 +4565,7 @@ async def ask_documents(
     """
     return await asyncio.to_thread(
         ask_documents_sync, question, collection_id=collection_id, depth=depth,
-        top_k=top_k, document_ids=document_ids, use_cache=use_cache,
+        top_k=top_k, document_ids=document_ids, use_cache=use_cache, filters=filters,
     )
 
 
@@ -5044,25 +5117,37 @@ def update_document_metadata_sync(
     document_id: str,
     sensitivity: _SENSITIVITY_CHOICE | None = None,
     collection_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    replace_metadata: bool = False,
 ) -> dict[str, Any]:
     """Synchronous implementation of update_document_metadata; docs on the MCP wrapper."""
     from middleware.user_context import get_request_user
     from services import governance
 
-    if sensitivity is None:
+    if sensitivity is None and metadata is None:
         raise ValueError(
             "Nothing to update: pass sensitivity (public, internal, confidential, "
-            "restricted, or 'inherit' to clear the per-document override)."
+            "restricted, or 'inherit') and/or metadata (key/value dict)."
         )
     resolved = _require_mcp_write(collection_id, require_aup=False)
     _visible_document_info(resolved, document_id)
-    label = None if sensitivity == "inherit" else sensitivity
-    try:
-        governance.set_document_sensitivity(resolved, document_id, label, actor=get_request_user())
-    except KeyError:
-        raise ValueError(f"Document '{document_id}' not found in collection '{resolved}'.")
-    except ValueError as e:
-        raise ValueError(str(e))
+    if sensitivity is not None:
+        label = None if sensitivity == "inherit" else sensitivity
+        try:
+            governance.set_document_sensitivity(resolved, document_id, label, actor=get_request_user())
+        except KeyError:
+            raise ValueError(f"Document '{document_id}' not found in collection '{resolved}'.")
+        except ValueError as e:
+            raise ValueError(str(e))
+    if metadata is not None:
+        try:
+            indexer_manager.get_indexer(resolved).vector_store.metadata_store.set_document_metadata(
+                document_id, metadata, merge=not replace_metadata
+            )
+        except KeyError:
+            raise ValueError(f"Document '{document_id}' not found in collection '{resolved}'.")
+        except ValueError as e:
+            raise ValueError(str(e))
 
     doc_info = _visible_document_info(resolved, document_id)
     payload = _document_metadata_payload(resolved, doc_info)
@@ -5078,27 +5163,108 @@ def update_document_metadata(
     document_id: str,
     sensitivity: _SENSITIVITY_CHOICE | None = None,
     collection_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    replace_metadata: bool = False,
 ) -> dict[str, Any]:
-    """Set the governance sensitivity label on one document.
+    """Set the governance sensitivity label and/or custom key/value metadata on one document.
 
     Parameters:
       - document_id: The id from a search result or `get_collection_info`.
       - sensitivity: "public", "internal", "confidential" or "restricted" to
         override the collection's label for this document, or "inherit" to
         clear the override so the collection's label applies again.
+      - metadata: Optional dict of custom key/value pairs (e.g. area,
+        plant_zone, partners, report_number, publication_date). Pass null or
+        empty string to clear a key when merging.
+      - replace_metadata: False (default) merges into existing custom
+        metadata; True replaces all custom metadata on the document.
       - collection_id: Optional. If omitted, uses the server's default
         collection.
 
     Returns the updated metadata record (the same fields as
-    `get_document_metadata`) with `sensitivity` (the override, null when
-    inherited) and `sensitivity_effective` (the label now in force). The
-    change is recorded in the audit trail against the caller.
-
-    Rules: needs a token minted with writes enabled (Settings → MCP) or a
-    signed-in session, and write access to the collection. Policy status
-    (quarantine / approve) is an administrator action and is not exposed.
+    `get_document_metadata`).
     """
-    return update_document_metadata_sync(document_id, sensitivity=sensitivity, collection_id=collection_id)
+    return update_document_metadata_sync(
+        document_id, sensitivity=sensitivity, collection_id=collection_id,
+        metadata=metadata, replace_metadata=replace_metadata,
+    )
+
+
+@_threaded_tool(title="List entities", annotations=_read_only("List entities"))
+def list_entities(
+    collection_id: str | None = None,
+    entity_type: str | None = None,
+    registry_only: bool = False,
+    q: str | None = None,
+    limit: Annotated[int, Field(ge=1, le=500)] = 100,
+) -> dict[str, Any]:
+    """Browse typed entities extracted across a collection.
+
+    When a curated entity registry is loaded, aliases (e.g. 'Limerick', 'LGS',
+    'Limerick Generating Station') are merged under one canonical entity typed
+    as plant, utility, person, project, etc.
+    """
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    entities = indexer.vector_store.metadata_store.list_collection_entities(
+        entity_type=entity_type,
+        registry_only=registry_only,
+        q=q,
+        limit=int(limit),
+    )
+    return _tool_response(
+        {"collection_id": resolved, "count": len(entities), "entities": entities},
+        "list_entities",
+    )
+
+
+@_threaded_tool(title="Entity connections", annotations=_read_only("Entity connections"))
+def get_entity_connections(
+    entity: str | None = None,
+    collection_id: str | None = None,
+    depth: Annotated[int, Field(ge=1, le=2)] = 1,
+    entity_types: list[str] | None = None,
+    registry_only: bool = False,
+    max_neighbors: Annotated[int, Field(ge=1, le=200)] = 40,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return a typed ego-graph (or per-topic connection graph) with a flat connection table.
+
+    Parameters:
+      - entity: Entity ID, canonical name, or alias (e.g. 'LGS' or 'Limerick')
+        to center the ego-graph on. Omit to get a per-topic connection graph
+        scoped by `metadata`.
+      - depth: 1 (direct co-mentions) or 2 (neighbors of neighbors).
+      - entity_types: Optional list of entity types to include (e.g. ['plant', 'utility']).
+      - registry_only: True returns only curated registry entities.
+      - metadata: Optional custom document metadata filter (e.g. {'plant_zone': 'Main Control Room'}).
+    """
+    from services.research import network as research_network
+
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    mstore = indexer.vector_store.metadata_store
+    hidden = mstore.get_hidden_document_ids()
+    docs = [d for d in indexer.list_documents() if d["document_id"] not in hidden]
+    if metadata:
+        allowed_meta = mstore.get_filtered_document_ids(metadata=metadata)
+        if allowed_meta is not None:
+            docs = [d for d in docs if d["document_id"] in allowed_meta]
+    doc_ids = [d["document_id"] for d in docs]
+    titles = {d["document_id"]: d.get("filename") or d["document_id"] for d in docs}
+    doc_entities = mstore.entities_by_document(doc_ids) if doc_ids else {}
+    registry = mstore.load_entity_registry() or None
+    ego = research_network.entity_ego_graph(
+        doc_entities,
+        titles,
+        center=entity,
+        depth=depth,
+        registry=registry,
+        entity_types=entity_types,
+        registry_only=registry_only,
+        max_neighbors=max_neighbors,
+    )
+    return _tool_response({"collection_id": resolved, **ego}, "get_entity_connections")
 
 
 # ---------------------------------------------------------------------------

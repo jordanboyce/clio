@@ -176,6 +176,11 @@ class SearchFilters(BaseModel):
     date_from: Optional[str] = Field(None, description="ISO date: documents added on or after")
     date_to: Optional[str] = Field(None, description="ISO date: documents added on or before")
     include_superseded: bool = Field(False, description="Also return versions an owner marked as replaced")
+    metadata: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Custom key/value metadata filter (scalar, list, or operator dict: "
+                    "eq, neq, in, not_in, all, contains, gte, gt, lte, lt, exists)",
+    )
 
 
 class SearchRequest(BaseModel):
@@ -236,6 +241,7 @@ class AskRequest(BaseModel):
     )
     top_k: int = Field(8, ge=1, le=MAX_TOP_K)
     document_ids: Optional[List[str]] = Field(None, max_length=1000, description="Answer from only these documents")
+    filters: Optional[SearchFilters] = Field(None, description="Metadata pre-filter restricting Ask to matching documents")
     use_cache: bool = Field(True, description="Reuse an answer already generated for this question over these sources")
 
 
@@ -297,6 +303,7 @@ class Document(BaseModel):
     num_chunks: Optional[int] = None
     upload_timestamp: Optional[str] = None
     sensitivity_effective: Optional[str] = Field(None, description="Handling label in force")
+    metadata: Optional[Dict[str, Any]] = Field(None, description="Custom key/value document metadata")
 
 
 class TextChunk(BaseModel):
@@ -453,10 +460,11 @@ def ask(body: AskRequest, collection_id: str = Depends(granted_collection)):
 
     if not (settings.ai_provider or "").strip():
         _fail(503, "model_not_configured", "This deployment has no model of its own (AI_PROVIDER). Use search instead.")
+    filters = body.filters.model_dump(exclude_none=True, exclude_defaults=True) if body.filters else None
     try:
         return mcp_server.ask_documents_sync(
             body.question, collection_id=collection_id, depth=body.depth, top_k=body.top_k,
-            document_ids=body.document_ids, use_cache=body.use_cache,
+            document_ids=body.document_ids, use_cache=body.use_cache, filters=filters,
         )
     except mcp_server.DailyBudgetSpent as e:
         _fail(429, "daily_budget_spent", str(e), retry_after=3600)
@@ -531,6 +539,54 @@ def upload_documents(
         job_id=job.job_id, collection_id=collection_id, status=job.status,
         accepted_files=job.total_files, refused_files=refused,
     )
+
+
+@v1_app.get(
+    "/collections/{collection_id}/facets",
+    summary="List filterable facets for a collection",
+    tags=["search"],
+    responses={404: {"model": ErrorResponse}},
+)
+def get_facets(collection_id: str = Depends(granted_collection)):
+    """Return distinct source formats, custom metadata keys/values, and documents."""
+    from services import mcp_server
+
+    return mcp_server.get_collection_facets(collection_id=collection_id)
+
+
+class DocumentMetadataPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    replace: bool = Field(False, description="False merges keys; True replaces all custom metadata")
+
+
+@v1_app.patch(
+    "/collections/{collection_id}/documents/{document_id}/metadata",
+    response_model=Document,
+    summary="Update custom key/value metadata on a document",
+    tags=["documents"],
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+def patch_document_metadata(
+    document_id: str,
+    body: DocumentMetadataPatch,
+    collection_id: str = Depends(writable_collection),
+):
+    from services import mcp_server
+
+    try:
+        return mcp_server.update_document_metadata_sync(
+            document_id,
+            collection_id=collection_id,
+            metadata=body.metadata,
+            replace_metadata=body.replace,
+        )
+    except ValueError as e:
+        msg = str(e)
+        if "not found" in msg.lower():
+            _fail(404, "document_not_found", msg)
+        _fail(400, "bad_request", msg)
 
 
 @v1_app.get(

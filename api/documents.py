@@ -6,7 +6,7 @@ import asyncio
 import os
 import tempfile
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pathlib import Path
 import shutil
 
@@ -241,6 +241,7 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
     files: List[UploadFile] = File(...),
     collection_id: Optional[str] = Query(None),
     collection_id_field: Optional[str] = Form(None, alias="collection_id"),
+    metadata: Optional[str] = Form(None),
 ) -> UploadResponse:
     """
     Upload one or more documents and automatically index their contents.
@@ -269,6 +270,15 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+
+    # Validate optional custom metadata JSON up front so a bad payload fails fast
+    from services.custom_metadata import normalize_metadata_payload, parse_metadata_json
+    try:
+        upload_metadata = parse_metadata_json(metadata)
+        if upload_metadata:
+            normalize_metadata_payload(upload_metadata)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     # Get document directory for this collection
     document_dir = indexer_manager.get_documents_path(collection_id)
@@ -336,6 +346,8 @@ def upload_documents(  # sync: extraction+embedding run in FastAPI's threadpool,
 
                     # Register document with collection
                     collection_service.add_document(collection_id, doc_metadata.document_id)
+                    if upload_metadata:
+                        store.set_document_metadata(doc_metadata.document_id, upload_metadata, merge=True)
                     governance.retire_older_versions(collection_id, indexer, doc_metadata.document_id, actor=uploaded_by)
                 except Exception:
                     # Indexed, but its file could not be put in place (a
@@ -1865,6 +1877,20 @@ def export_documents(
 
 
 @router.get(
+    "/documents/facets",
+    summary="List filterable facets (source formats, custom metadata keys/values, documents)",
+    tags=["documents"],
+)
+def get_document_facets(collection_id: str = "default"):
+    """Return available filter facets for a collection, including custom metadata keys and values."""
+    try:
+        indexer = get_indexer(collection_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    return {"collection_id": collection_id, **indexer.vector_store.metadata_store.get_filter_facets()}
+
+
+@router.get(
     "/documents",
     response_model=DocumentListResponse,
     summary="List all indexed documents",
@@ -1876,6 +1902,7 @@ def list_documents(
     offset: int = 0,
     q: str = "",
     kind: str = "",
+    metadata_filter: Optional[str] = Query(None, description="Optional JSON object of custom metadata filters"),
 ) -> DocumentListResponse:
     """
     List indexed documents with their metadata.
@@ -1928,8 +1955,37 @@ def list_documents(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                     detail=f"Unknown kind {kind!r}; use one of {', '.join(file_kinds.KINDS)}, other")
 
+        from services.custom_metadata import parse_metadata_json
+        meta_filter_obj = None
+        if metadata_filter:
+            try:
+                meta_filter_obj = parse_metadata_json(metadata_filter)
+            except ValueError as e:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        meta_allowed_ids: Optional[set] = None
+        if meta_filter_obj:
+            try:
+                meta_allowed_ids = indexer.vector_store.metadata_store.get_filtered_document_ids(
+                    metadata=meta_filter_obj
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
         paged = limit > 0
-        if paged:
+        if meta_allowed_ids is not None:
+            all_docs = indexer.list_documents()
+            documents = [d for d in all_docs if d.get("document_id") in meta_allowed_ids]
+            if q:
+                q_low = q.lower()
+                documents = [d for d in documents if q_low in (d.get("filename") or "").lower()]
+            if keys is not None:
+                wanted = set(keys)
+                documents = [d for d in documents
+                             if file_kinds.kind_key_for_filename(d.get("filename", "")) in wanted]
+            total_documents = len(documents)
+            if paged:
+                documents = documents[offset:offset + limit]
+        elif paged:
             documents = indexer.list_documents_page(limit, offset=offset, q=q, keys=keys)
             total_documents = indexer.count_documents(q=q, keys=keys)
             kind_counts = file_kinds.kind_counts(
@@ -1942,6 +1998,10 @@ def list_documents(
                 documents = [d for d in documents
                              if file_kinds.kind_key_for_filename(d.get("filename", "")) in wanted]
             total_documents = len(documents)
+
+        custom_meta_map = indexer.vector_store.metadata_store.get_documents_custom_metadata(
+            [d["document_id"] for d in documents]
+        )
 
         # Convert to DocumentMetadata objects
         doc_metadata_list = []
@@ -1997,6 +2057,7 @@ def list_documents(
                 superseded_by_filename=doc.get("superseded_by_filename"),
                 superseded_at=doc.get("superseded_at"),
                 superseded_note=doc.get("superseded_note"),
+                metadata=custom_meta_map.get(doc["document_id"]) or None,
             )
             doc_metadata_list.append(doc_metadata)
 
@@ -2846,3 +2907,125 @@ def update_document_governance(document_id: str, body: DocumentGovernanceUpdate,
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document {document_id} not found")
+
+
+class DocumentCustomMetadataUpdate(BaseModel):
+    """Body for setting/merging custom key/value metadata on a document."""
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class BatchDocumentMetadataUpdate(BaseModel):
+    """Body for bulk setting/merging custom metadata across multiple documents."""
+    updates: Dict[str, Dict[str, Any]] = Field(
+        ..., description="Mapping of document_id -> key/value metadata dict"
+    )
+    merge: bool = Field(True, description="True merges into existing keys; False replaces all custom metadata")
+
+
+@router.get(
+    "/documents/{document_id}/metadata",
+    summary="Get custom key/value metadata for a document",
+    tags=["documents"],
+)
+def get_document_custom_metadata(document_id: str, collection_id: str = "default"):
+    """Return custom key/value metadata attached to a document."""
+    try:
+        indexer = get_indexer(collection_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    store = indexer.vector_store.metadata_store
+    info = store.get_document_info(document_id)
+    if not info:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document {document_id} not found")
+    governance.assert_document_servable(info)
+    return {
+        "collection_id": collection_id,
+        "document_id": document_id,
+        "metadata": store.get_document_custom_metadata(document_id),
+    }
+
+
+@router.patch(
+    "/documents/{document_id}/metadata",
+    summary="Merge custom key/value metadata on a document",
+    tags=["documents"],
+)
+def patch_document_custom_metadata(
+    document_id: str,
+    body: DocumentCustomMetadataUpdate,
+    collection_id: str = "default",
+):
+    """Merge custom key/value pairs into a document's metadata (null/empty clears a key)."""
+    try:
+        indexer = get_indexer(collection_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    _require_write(collection_id)
+    try:
+        updated = indexer.vector_store.metadata_store.set_document_metadata(
+            document_id, body.metadata, merge=True
+        )
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document {document_id} not found")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    audit.record("document.metadata.update", collection_id=collection_id,
+                 detail={"document_id": document_id, "keys": sorted(body.metadata.keys())[:30], "merge": True})
+    return {"collection_id": collection_id, "document_id": document_id, "metadata": updated}
+
+
+@router.put(
+    "/documents/{document_id}/metadata",
+    summary="Replace all custom key/value metadata on a document",
+    tags=["documents"],
+)
+def put_document_custom_metadata(
+    document_id: str,
+    body: DocumentCustomMetadataUpdate,
+    collection_id: str = "default",
+):
+    """Replace all custom key/value metadata on a document."""
+    try:
+        indexer = get_indexer(collection_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    _require_write(collection_id)
+    try:
+        updated = indexer.vector_store.metadata_store.set_document_metadata(
+            document_id, body.metadata, merge=False
+        )
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document {document_id} not found")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    audit.record("document.metadata.update", collection_id=collection_id,
+                 detail={"document_id": document_id, "keys": sorted(body.metadata.keys())[:30], "merge": False})
+    return {"collection_id": collection_id, "document_id": document_id, "metadata": updated}
+
+
+@router.post(
+    "/documents/metadata/batch",
+    summary="Bulk update custom key/value metadata across documents",
+    tags=["documents"],
+)
+def batch_update_document_metadata(
+    body: BatchDocumentMetadataUpdate,
+    collection_id: str = "default",
+):
+    """Set or merge custom key/value metadata for multiple documents in one transaction."""
+    try:
+        indexer = get_indexer(collection_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    _require_write(collection_id)
+    try:
+        updated = indexer.vector_store.metadata_store.bulk_set_document_metadata(
+            body.updates, merge=body.merge
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document {e.args[0]} not found")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    audit.record("document.metadata.batch", collection_id=collection_id,
+                 detail={"document_count": len(updated), "merge": body.merge})
+    return {"collection_id": collection_id, "updated": updated}

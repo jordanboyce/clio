@@ -156,4 +156,38 @@ describe('Answer evidence review', () => {
     expect(packet).toContain('Equipment policy rev D.pdf')
     expect(packet).toContain(source.text_snippet)
   })
+
+  it('glues trailing punctuation onto citation chips and drops stray space before periods', () => {
+    const html = renderEvidenceMarkdown('North leads with 96 checkouts [Source 1] . Next sentence [Source 1].', [source])
+    const root = document.createElement('div')
+    root.innerHTML = html
+    const anchors = [...root.querySelectorAll('.cite-anchor')]
+    expect(anchors).toHaveLength(2)
+    expect(anchors[0].textContent).toBe('[Source 1].')
+    expect(anchors[1].textContent).toBe('[Source 1].')
+    expect(root.textContent).not.toContain(' .')
+  })
+
+  it('shows deterministic verification status badge and suppresses default internal sensitivity pill', () => {
+    const okWrapper = mount(AnswerEvidence, {
+      props: {
+        content: 'North leads with 96 checkouts [Source 1].',
+        sources: [{ ...source, sensitivity: 'internal' }],
+        answer: true,
+      },
+    })
+    expect(okWrapper.get('[data-testid="answer-check-badge"]').text()).toContain('Specifics checked')
+    expect(okWrapper.text()).not.toContain('internal')
+
+    const flaggedWrapper = mount(AnswerEvidence, {
+      props: {
+        content: 'North leads with 99 checkouts [Source 1].',
+        sources: [{ ...source, sensitivity: 'confidential' }],
+        checks: [{ group: 0, sentence: 0, reason: 'missing_specific', missing: ['99'], sources: [1] }],
+        answer: true,
+      },
+    })
+    expect(flaggedWrapper.get('[data-testid="answer-check-badge"]').text()).toContain('1 check to review')
+    expect(flaggedWrapper.text()).toContain('confidential')
+  })
 })

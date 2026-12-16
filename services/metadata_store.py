@@ -227,6 +227,8 @@ class MetadataStore:
             # migration so an old database gains it on open.
             conn.execute(self._DOCUMENT_FIGURES_DDL)
             conn.execute(self._DOCUMENT_FIGURES_INDEX_DDL)
+            self._ensure_custom_metadata_table(conn)
+            self._ensure_entity_registry_tables(conn)
 
             # Duplicate detection looks documents up by content_hash. Guarded
             # because a pre-v3.3 database gains the column (and this index) in
@@ -704,11 +706,12 @@ class MetadataStore:
                 WHERE e.chunk_id IS NULL
             """).fetchall()
 
+        registry = self.load_entity_registry() or None
         processed = 0
         batch: List[tuple] = []
         with sqlite_connect(self.db_path) as conn:
             for chunk_id, text in rows:
-                for ent in extract_entities(text or "", max_per_chunk=max_per_chunk):
+                for ent in extract_entities(text or "", max_per_chunk=max_per_chunk, registry=registry):
                     batch.append((chunk_id, ent))
                 processed += 1
                 if len(batch) >= 5000:
@@ -758,6 +761,225 @@ class MetadataStore:
                 rows,
             )
             conn.commit()
+
+    def _ensure_entity_registry_tables(self, conn: sqlite3.Connection) -> None:
+        """Create curated entity_registry and entity_aliases tables if missing."""
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS entity_registry (
+                entity_id TEXT PRIMARY KEY,
+                canonical_name TEXT NOT NULL,
+                entity_type TEXT NOT NULL DEFAULT 'entity',
+                metadata TEXT NOT NULL DEFAULT '{}'
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_entity_registry_type
+            ON entity_registry(entity_type)
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS entity_aliases (
+                alias_norm TEXT PRIMARY KEY,
+                alias TEXT NOT NULL,
+                entity_id TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_entity_aliases_entity
+            ON entity_aliases(entity_id)
+        """)
+
+    def upsert_entity_registry(
+        self,
+        entries: List[Dict[str, Any]],
+        *,
+        replace: bool = False,
+    ) -> Dict[str, Any]:
+        """Insert or update curated entities and their aliases.
+
+        If ``replace=True``, existing registry rows are cleared first.
+        """
+        from services.entity_registry import normalize_registry_entries
+
+        normalized = normalize_registry_entries(entries)
+        with sqlite_connect(self.db_path) as conn:
+            self._ensure_entity_registry_tables(conn)
+            if replace:
+                conn.execute("DELETE FROM entity_aliases")
+                conn.execute("DELETE FROM entity_registry")
+            for entry in normalized:
+                eid = entry["entity_id"]
+                conn.execute(
+                    "INSERT OR REPLACE INTO entity_registry "
+                    "(entity_id, canonical_name, entity_type, metadata) VALUES (?, ?, ?, ?)",
+                    (eid, entry["canonical_name"], entry["entity_type"], json.dumps(entry["metadata"])),
+                )
+                conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (eid,))
+                alias_rows = []
+                for alias in [entry["canonical_name"], *entry["aliases"]]:
+                    alias_rows.append((alias.lower(), alias, eid))
+                conn.executemany(
+                    "INSERT OR REPLACE INTO entity_aliases (alias_norm, alias, entity_id) VALUES (?, ?, ?)",
+                    alias_rows,
+                )
+            self._bump_metadata_rev(conn)
+            conn.commit()
+            total = conn.execute("SELECT COUNT(*) FROM entity_registry").fetchone()[0]
+        return {"upserted": len(normalized), "total": int(total), "replaced": replace}
+
+    def list_entity_registry(
+        self,
+        entity_type: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """List curated registry entries with their aliases."""
+        with sqlite_connect(self.db_path) as conn:
+            self._ensure_entity_registry_tables(conn)
+            conn.row_factory = sqlite3.Row
+            clauses: List[str] = []
+            params: List[Any] = []
+            if entity_type:
+                clauses.append("LOWER(entity_type) = ?")
+                params.append(entity_type.strip().lower())
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = conn.execute(
+                f"SELECT entity_id, canonical_name, entity_type, metadata FROM entity_registry {where} "
+                "ORDER BY entity_type, canonical_name",
+                params,
+            ).fetchall()
+            alias_map: Dict[str, List[str]] = {}
+            for a_row in conn.execute("SELECT entity_id, alias FROM entity_aliases ORDER BY rowid").fetchall():
+                alias_map.setdefault(a_row[0], []).append(a_row[1])
+
+        out: List[Dict[str, Any]] = []
+        q_low = (q or "").strip().lower()
+        for r in rows:
+            eid = r["entity_id"]
+            canonical = r["canonical_name"]
+            aliases = [a for a in alias_map.get(eid, []) if a.lower() != canonical.lower()]
+            try:
+                meta = json.loads(r["metadata"] or "{}")
+            except (TypeError, ValueError):
+                meta = {}
+            if q_low:
+                hay = " ".join([eid, canonical, *aliases]).lower()
+                if q_low not in hay:
+                    continue
+            out.append({
+                "entity_id": eid,
+                "canonical_name": canonical,
+                "entity_type": r["entity_type"],
+                "aliases": aliases,
+                "metadata": meta,
+            })
+        return out
+
+    def delete_entity_registry_entry(self, entity_id: str) -> bool:
+        """Delete one curated entity and its aliases."""
+        with sqlite_connect(self.db_path) as conn:
+            self._ensure_entity_registry_tables(conn)
+            conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (entity_id,))
+            cur = conn.execute("DELETE FROM entity_registry WHERE entity_id = ?", (entity_id,))
+            if cur.rowcount:
+                self._bump_metadata_rev(conn)
+            conn.commit()
+            return cur.rowcount > 0
+
+    def clear_entity_registry(self) -> int:
+        """Remove all curated registry entries and aliases."""
+        with sqlite_connect(self.db_path) as conn:
+            self._ensure_entity_registry_tables(conn)
+            conn.execute("DELETE FROM entity_aliases")
+            cur = conn.execute("DELETE FROM entity_registry")
+            if cur.rowcount:
+                self._bump_metadata_rev(conn)
+            conn.commit()
+            return cur.rowcount
+
+    def load_entity_registry(self):
+        """Load the collection's curated EntityRegistry (empty if none configured)."""
+        from services.entity_registry import EntityRegistry
+
+        entries = self.list_entity_registry()
+        return EntityRegistry(entries)
+
+    def rebuild_chunk_entities(self, max_per_chunk: int = 20) -> int:
+        """Re-extract chunk_entities for every chunk using the current curated registry."""
+        from services.entity_graph import extract_entities
+
+        registry = self.load_entity_registry() or None
+        with sqlite_connect(self.db_path) as conn:
+            rows = conn.execute("SELECT chunk_id, text FROM chunks").fetchall()
+            conn.execute("DELETE FROM chunk_entities")
+            batch: List[tuple] = []
+            processed = 0
+            for chunk_id, text in rows:
+                for ent in extract_entities(text or "", max_per_chunk=max_per_chunk, registry=registry):
+                    batch.append((chunk_id, ent))
+                processed += 1
+                if len(batch) >= 5000:
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO chunk_entities (chunk_id, entity) VALUES (?, ?)",
+                        batch,
+                    )
+                    batch.clear()
+            if batch:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO chunk_entities (chunk_id, entity) VALUES (?, ?)",
+                    batch,
+                )
+            self._bump_metadata_rev(conn)
+            conn.commit()
+        return processed
+
+    def list_collection_entities(
+        self,
+        *,
+        entity_type: Optional[str] = None,
+        registry_only: bool = False,
+        q: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """List entities present in this collection with document counts and registry typing."""
+        registry = self.load_entity_registry()
+        with sqlite_connect(self.db_path) as conn:
+            rows = conn.execute("""
+                SELECT e.entity, COUNT(DISTINCT c.document_id) AS doc_count, COUNT(*) AS chunk_count
+                FROM chunk_entities e
+                JOIN chunks c ON c.chunk_id = e.chunk_id
+                GROUP BY e.entity
+                ORDER BY doc_count DESC, chunk_count DESC, e.entity ASC
+            """).fetchall()
+
+        q_low = (q or "").strip().lower()
+        want_type = (entity_type or "").strip().lower()
+        out: List[Dict[str, Any]] = []
+        for ent_key, doc_count, chunk_count in rows:
+            reg = registry.get(ent_key)
+            if registry_only and reg is None:
+                continue
+            etype = reg["entity_type"] if reg else "entity"
+            label = reg["canonical_name"] if reg else ent_key
+            aliases = reg["aliases"] if reg else []
+            meta = reg["metadata"] if reg else {}
+            if want_type and etype != want_type:
+                continue
+            if q_low:
+                hay = " ".join([ent_key, label, *aliases]).lower()
+                if q_low not in hay:
+                    continue
+            out.append({
+                "id": ent_key,
+                "label": label,
+                "entity_type": etype,
+                "source": "registry" if reg else "heuristic",
+                "aliases": aliases,
+                "metadata": meta,
+                "document_count": int(doc_count),
+                "chunk_count": int(chunk_count),
+            })
+            if len(out) >= limit:
+                break
+        return out
 
     def entity_document_frequency(self) -> Dict[str, int]:
         """Entity -> number of distinct chunks containing it (the 'document
@@ -1649,6 +1871,10 @@ class MetadataStore:
                 # Figure rows go with the document; the files are the indexer's
                 # to remove (services/figures.py), as the source file is.
                 conn.execute(f"DELETE FROM document_figures WHERE document_id IN ({doc_marks})", docs)
+                if conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_metadata'"
+                ).fetchone():
+                    conn.execute(f"DELETE FROM document_metadata WHERE document_id IN ({doc_marks})", docs)
 
                 # Anything that was marked as replaced by these documents is
                 # current again: a pointer at a document that no longer exists
@@ -1693,7 +1919,16 @@ class MetadataStore:
                       COALESCE(SUM(CASE WHEN superseded_by IS NOT NULL THEN 1 ELSE 0 END), 0)
                  FROM documents"""
         ).fetchone()
-        return f"{row[0]}:{row[1]}:{row[2]}:{row[3]}:{row[4]}"
+        base = f"{row[0]}:{row[1]}:{row[2]}:{row[3]}:{row[4]}"
+        try:
+            rev_row = conn.execute(
+                "SELECT value FROM schema_info WHERE key = 'metadata_rev'"
+            ).fetchone()
+            if rev_row and str(rev_row[0]) not in ("", "0"):
+                return f"{base}:m{rev_row[0]}"
+        except sqlite3.Error:
+            pass
+        return base
 
     def corpus_version(self) -> str:
         """A cheap token that changes whenever the corpus does.
@@ -2494,6 +2729,12 @@ class MetadataStore:
                 )
                 for doc in documents
             ])
+            # Optional custom key/value metadata attached at ingest time.
+            # Existing rows for re-indexed documents stay intact when omitted.
+            for doc in documents:
+                custom = doc.get("custom_metadata")
+                if custom:
+                    self._write_document_metadata(conn, doc["document_id"], custom, merge=True)
             conn.commit()
 
     def get_all_chunks_ordered(self) -> List[dict]:
@@ -2735,6 +2976,226 @@ class MetadataStore:
             result.append(r)
         return result
 
+    def _ensure_custom_metadata_table(self, conn: sqlite3.Connection) -> None:
+        """Create the additive custom key/value document_metadata table if missing."""
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS document_metadata (
+                document_id TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                value_norm TEXT NOT NULL,
+                is_list INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (document_id, key, value_norm)
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_doc_meta_key_val
+            ON document_metadata(key, value_norm)
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_doc_meta_doc
+            ON document_metadata(document_id)
+        """)
+
+    def _bump_metadata_rev(self, conn: sqlite3.Connection) -> None:
+        row = conn.execute(
+            "SELECT value FROM schema_info WHERE key = 'metadata_rev'"
+        ).fetchone()
+        current = int(row[0]) if row and str(row[0]).isdigit() else 0
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_info (key, value) VALUES ('metadata_rev', ?)",
+            (str(current + 1),),
+        )
+
+    def _write_document_metadata(
+        self,
+        conn: sqlite3.Connection,
+        document_id: str,
+        metadata: Dict[str, Any],
+        *,
+        merge: bool = True,
+    ) -> None:
+        from services.custom_metadata import MAX_KEYS_PER_DOCUMENT, normalize_metadata_payload
+
+        self._ensure_custom_metadata_table(conn)
+        normalized = normalize_metadata_payload(metadata, allow_none=True)
+        if not merge:
+            conn.execute("DELETE FROM document_metadata WHERE document_id = ?", (document_id,))
+        for key, entry in normalized.items():
+            conn.execute(
+                "DELETE FROM document_metadata WHERE document_id = ? AND key = ?",
+                (document_id, key),
+            )
+            if entry is None:
+                continue
+            values, is_list = entry
+            conn.executemany(
+                "INSERT OR REPLACE INTO document_metadata "
+                "(document_id, key, value, value_norm, is_list) VALUES (?, ?, ?, ?, ?)",
+                [(document_id, key, v, v.lower(), 1 if is_list else 0) for v in values],
+            )
+        key_count = conn.execute(
+            "SELECT COUNT(DISTINCT key) FROM document_metadata WHERE document_id = ?",
+            (document_id,),
+        ).fetchone()[0]
+        if key_count > MAX_KEYS_PER_DOCUMENT:
+            raise ValueError(f"At most {MAX_KEYS_PER_DOCUMENT} metadata keys per document")
+        self._bump_metadata_rev(conn)
+
+    def set_document_metadata(
+        self,
+        document_id: str,
+        metadata: Dict[str, Any],
+        *,
+        merge: bool = True,
+    ) -> Dict[str, Any]:
+        """Set or merge custom key/value metadata on a document."""
+        with sqlite_connect(self.db_path) as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM documents WHERE document_id = ?", (document_id,)
+            ).fetchone()
+            if not exists:
+                raise KeyError(document_id)
+            self._write_document_metadata(conn, document_id, metadata, merge=merge)
+            conn.commit()
+            return self._read_document_metadata(conn, document_id)
+
+    def bulk_set_document_metadata(
+        self,
+        updates: Dict[str, Dict[str, Any]],
+        *,
+        merge: bool = True,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Set or merge custom metadata on multiple documents in one transaction."""
+        if not updates:
+            return {}
+        results: Dict[str, Dict[str, Any]] = {}
+        with sqlite_connect(self.db_path) as conn:
+            for doc_id, meta in updates.items():
+                exists = conn.execute(
+                    "SELECT 1 FROM documents WHERE document_id = ?", (doc_id,)
+                ).fetchone()
+                if not exists:
+                    raise KeyError(doc_id)
+                self._write_document_metadata(conn, doc_id, meta, merge=merge)
+            conn.commit()
+            for doc_id in updates:
+                results[doc_id] = self._read_document_metadata(conn, doc_id)
+        return results
+
+    def _read_document_metadata(self, conn: sqlite3.Connection, document_id: str) -> Dict[str, Any]:
+        from services.custom_metadata import rows_to_metadata_dict
+
+        self._ensure_custom_metadata_table(conn)
+        rows = conn.execute(
+            "SELECT key, value, is_list FROM document_metadata "
+            "WHERE document_id = ? ORDER BY key, rowid",
+            (document_id,),
+        ).fetchall()
+        return rows_to_metadata_dict([(r[0], r[1], r[2]) for r in rows])
+
+    def get_document_custom_metadata(self, document_id: str) -> Dict[str, Any]:
+        """Return custom key/value metadata dict for one document."""
+        with sqlite_connect(self.db_path) as conn:
+            return self._read_document_metadata(conn, document_id)
+
+    def get_documents_custom_metadata(self, document_ids) -> Dict[str, Dict[str, Any]]:
+        """Batch read custom metadata for many documents. Empty docs are omitted."""
+        from services.custom_metadata import rows_to_metadata_dict
+
+        wanted = list(dict.fromkeys(d for d in document_ids if d))
+        if not wanted:
+            return {}
+        grouped: Dict[str, List[Tuple[str, str, int]]] = {}
+        with sqlite_connect(self.db_path) as conn:
+            self._ensure_custom_metadata_table(conn)
+            for start in range(0, len(wanted), self._IN_CLAUSE_BATCH):
+                batch = wanted[start:start + self._IN_CLAUSE_BATCH]
+                placeholders = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"SELECT document_id, key, value, is_list FROM document_metadata "
+                    f"WHERE document_id IN ({placeholders}) ORDER BY document_id, key, rowid",
+                    batch,
+                ).fetchall()
+                for doc_id, key, val, is_list in rows:
+                    grouped.setdefault(doc_id, []).append((key, val, is_list))
+        return {doc_id: rows_to_metadata_dict(rows) for doc_id, rows in grouped.items()}
+
+    def get_filtered_document_ids(
+        self,
+        document_ids: Optional[List[str]] = None,
+        source_formats: Optional[List[str]] = None,
+        filenames: Optional[List[str]] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        source_types: Optional[List[str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Optional[set]:
+        """Resolve document_ids matching built-in and custom metadata filters.
+
+        Returns None when no filter is active; returns a (possibly empty) set
+        of matching document_ids when at least one filter is supplied.
+        """
+        from services.custom_metadata import build_metadata_filter_sql, normalize_metadata_filter
+
+        norm_meta = normalize_metadata_filter(metadata) if metadata else None
+        has_filter = any([
+            document_ids, source_formats, filenames, date_from, date_to, source_types, norm_meta,
+        ])
+        if not has_filter:
+            return None
+
+        clauses: List[str] = []
+        params: List[Any] = []
+
+        if document_ids:
+            placeholders = ",".join("?" for _ in document_ids)
+            clauses.append(f"d.document_id IN ({placeholders})")
+            params.extend(document_ids)
+
+        if source_formats:
+            fmts = [f.lower().lstrip(".") for f in source_formats]
+            placeholders = ",".join("?" for _ in fmts)
+            clauses.append(f"LOWER(COALESCE(d.source_format, '')) IN ({placeholders})")
+            params.extend(fmts)
+
+        if filenames:
+            names = [n.lower() for n in filenames]
+            placeholders = ",".join("?" for _ in names)
+            clauses.append(f"LOWER(d.filename) IN ({placeholders})")
+            params.extend(names)
+
+        if date_from:
+            clauses.append("COALESCE(d.upload_timestamp, '') >= ?")
+            params.append(date_from)
+
+        if date_to:
+            clauses.append("COALESCE(d.upload_timestamp, '') <= ?")
+            params.append(date_to)
+
+        if source_types:
+            kinds = [str(k).lower() for k in source_types]
+            placeholders = ",".join("?" for _ in kinds)
+            clauses.append(f"LOWER(COALESCE(d.source_type, 'upload')) IN ({placeholders})")
+            params.extend(kinds)
+
+        if norm_meta:
+            m_clauses, m_params = build_metadata_filter_sql(norm_meta, doc_id_expr="d.document_id")
+            clauses.extend(m_clauses)
+            params.extend(m_params)
+
+        where = " AND ".join(clauses)
+        with sqlite_connect(self.db_path) as conn:
+            if source_types:
+                self._ensure_v3_1_columns(conn)
+            if norm_meta:
+                self._ensure_custom_metadata_table(conn)
+            cursor = conn.execute(
+                f"SELECT d.document_id FROM documents d WHERE {where}",
+                params,
+            )
+            return {row[0] for row in cursor.fetchall()}
+
     def get_filtered_chunk_ids(
         self,
         document_ids: Optional[List[str]] = None,
@@ -2743,6 +3204,7 @@ class MetadataStore:
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
         source_types: Optional[List[str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[set]:
         """Resolve a set of chunk_ids matching the given metadata filters.
 
@@ -2755,9 +3217,14 @@ class MetadataStore:
         ``source_format`` (e.g. 'pdf', 'csv'); ``date_from``/``date_to`` compare
         against ``documents.upload_timestamp`` as ISO strings (lexicographic
         comparison is correct for ISO-8601). Values are matched case-insensitively
-        for formats and filenames.
+        for formats, filenames, and custom metadata.
         """
-        has_filter = any([document_ids, source_formats, filenames, date_from, date_to, source_types])
+        from services.custom_metadata import build_metadata_filter_sql, normalize_metadata_filter
+
+        norm_meta = normalize_metadata_filter(metadata) if metadata else None
+        has_filter = any([
+            document_ids, source_formats, filenames, date_from, date_to, source_types, norm_meta,
+        ])
         if not has_filter:
             return None
 
@@ -2800,10 +3267,17 @@ class MetadataStore:
             clauses.append(f"LOWER(COALESCE(d.source_type, 'upload')) IN ({placeholders})")
             params.extend(kinds)
 
+        if norm_meta:
+            m_clauses, m_params = build_metadata_filter_sql(norm_meta, doc_id_expr="c.document_id")
+            clauses.extend(m_clauses)
+            params.extend(m_params)
+
         where = " AND ".join(clauses)
         with sqlite_connect(self.db_path) as conn:
             if source_types:
                 self._ensure_v3_1_columns(conn)
+            if norm_meta:
+                self._ensure_custom_metadata_table(conn)
             cursor = conn.execute(
                 f"""
                 SELECT c.chunk_id
@@ -2819,11 +3293,13 @@ class MetadataStore:
         """Return the available filter values for this collection.
 
         Powers filter UIs and lets the agent discover what it can filter on:
-        the distinct source formats present, and the list of documents (id,
-        filename, format, timestamp). Cheap — reads only the documents table.
+        the distinct source formats present, custom metadata keys and their
+        distinct values, and the list of documents (id, filename, format,
+        timestamp). Cheap — reads only the documents and document_metadata tables.
         """
         with sqlite_connect(self.db_path) as conn:
             self._ensure_v3_1_columns(conn)
+            self._ensure_custom_metadata_table(conn)
             conn.row_factory = sqlite3.Row
 
             formats = [
@@ -2854,7 +3330,24 @@ class MetadataStore:
                 ).fetchall()
             ]
 
-        return {"source_formats": formats, "documents": documents}
+            meta_facets: Dict[str, List[str]] = {}
+            seen_norm: Dict[str, set] = {}
+            for row in conn.execute(
+                """
+                SELECT dm.key, dm.value, dm.value_norm
+                FROM document_metadata dm
+                JOIN documents d ON d.document_id = dm.document_id
+                WHERE COALESCE(d.policy_status, 'clear') != 'quarantined'
+                ORDER BY dm.key, dm.value_norm, dm.value
+                """
+            ).fetchall():
+                k, v, vn = row[0], row[1], row[2]
+                bucket = seen_norm.setdefault(k, set())
+                if vn not in bucket:
+                    bucket.add(vn)
+                    meta_facets.setdefault(k, []).append(v)
+
+        return {"source_formats": formats, "metadata": meta_facets, "documents": documents}
 
     def clear_chunk_boosts(self) -> None:
         """Forget every reviewer's per-chunk ranking.
@@ -2877,5 +3370,9 @@ class MetadataStore:
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunk_entities'"
             ).fetchone():
                 conn.execute("DELETE FROM chunk_entities")
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_metadata'"
+            ).fetchone():
+                conn.execute("DELETE FROM document_metadata")
             conn.commit()
             logger.info("Cleared all metadata from database")

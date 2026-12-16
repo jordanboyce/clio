@@ -32,6 +32,31 @@ SECURE_PROFILE_DEFAULTS = {
     "trust_no_one": True,            # sources are screened for injected instructions and personal data
 }
 
+# What CLIO_PROFILE=public turns on for anonymous public visitor deployments
+# (e.g. a public portal backed by STI-released reports): read-only Ask/Search,
+# per-IP rate limits, a daily token budget, a required AI disclaimer label,
+# bounded log retention, and the admin UI/API disabled.
+PUBLIC_PROFILE_DEFAULTS = {
+    "read_only_mode": True,
+    "admin_ui_enabled": False,
+    "rate_limit_enabled": True,
+    "rate_limit_chat_per_minute": 6,
+    "rate_limit_search_per_minute": 30,
+    "rate_limit_documents_per_minute": 120,
+    "rate_limit_default_per_minute": 60,
+    "rate_limit_mcp_per_minute": 60,
+    "chat_daily_token_budget": 500_000,
+    "require_ai_disclaimer": True,
+    "ai_disclaimer_text": "AI-generated, check the citations",
+    "search_history_retention_days": 7,
+    "usage_retention_days": 30,
+    "audit_retention_days": 90,
+    "answer_feedback_retention_days": 30,
+    "link_indexing_enabled": False,
+    "mcp_audit_tool_calls": True,
+    "trust_no_one": True,
+}
+
 
 # Environment names renamed in R9 (2026-11-16), new name -> old name. Both
 # are read through each field's AliasChoices, new name first; the old one is
@@ -107,6 +132,7 @@ SETTING_RANGES: dict[str, tuple] = {
     "min_free_disk_mb": (0, _UNBOUNDED),
     "search_history_retention_days": (0, _UNBOUNDED),
     "usage_retention_days": (0, _UNBOUNDED),
+    "answer_feedback_retention_days": (0, _UNBOUNDED),
     "pii_flag_threshold": (1, 1000),
     "content_policy_llm_sample_pages": (1, 1000),
     "audit_retention_days": (0, _UNBOUNDED),
@@ -263,9 +289,21 @@ class Settings(BaseSettings):
     # agent-read audit, no server-side web fetching) and, unlike the standard
     # profile, REFUSES TO START instead of warning when the deployment is
     # reachable without authentication, allows any CORS origin, or points at a
-    # hosted model or embedding service (services/readiness.py). Check a
-    # deployment with `python scripts/preflight.py` or GET /api/system/readiness.
-    clio_profile: Literal["standard", "secure"] = "standard"
+    # hosted model or embedding service (services/readiness.py).
+    # "public" bundles the settings for anonymous public visitor deployments
+    # (PUBLIC_PROFILE_DEFAULTS): read-only Ask/Search, per-IP rate limits, a
+    # daily token budget, a required "AI-generated, check the citations" label,
+    # bounded log retention, and the admin UI/API off.
+    # Check a deployment with `python scripts/preflight.py` or GET /api/system/readiness.
+    clio_profile: Literal["standard", "secure", "public"] = "standard"
+
+    # Public / read-only posture knobs (bundled by CLIO_PROFILE=public, and
+    # also individually configurable on standard/secure deployments).
+    read_only_mode: bool = False
+    admin_ui_enabled: bool = True
+    require_ai_disclaimer: bool = False
+    ai_disclaimer_text: str = "AI-generated, check the citations"
+    answer_feedback_retention_days: int = 30
 
     # Data storage
     data_dir: Path = Path("./data")
@@ -1235,6 +1273,10 @@ class Settings(BaseSettings):
         self._from_environment = frozenset(self.model_fields_set)
         if self.clio_profile == "secure":
             for name, value in SECURE_PROFILE_DEFAULTS.items():
+                if name not in self.model_fields_set:
+                    setattr(self, name, value)
+        elif self.clio_profile == "public":
+            for name, value in PUBLIC_PROFILE_DEFAULTS.items():
                 if name not in self.model_fields_set:
                     setattr(self, name, value)
         # Fail at startup, not on the first upload, when EMBEDDING_PROVIDER

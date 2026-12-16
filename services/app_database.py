@@ -1740,6 +1740,14 @@ class SQLiteBackend(DatabaseBackend):
             r["sources"] = json.loads(r["sources"] or "[]")
         return out
 
+    def delete_old_answer_feedback(self, days: int) -> int:
+        """Delete answer_feedback rows older than ``days`` days."""
+        cutoff = (utcnow() - timedelta(days=int(days))).isoformat()
+        with sqlite_connect(self.db_path) as conn:
+            cur = conn.execute("DELETE FROM answer_feedback WHERE created_at < ?", (cutoff,))
+            conn.commit()
+            return cur.rowcount
+
     # ── Hash blocklist ───────────────────────────────────────
 
     def add_blocked_hash(
