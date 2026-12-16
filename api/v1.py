@@ -541,8 +541,23 @@ def upload_documents(
     )
 
 
+class FacetDocument(BaseModel):
+    document_id: str
+    filename: str
+    source_format: Optional[str] = None
+    upload_timestamp: Optional[str] = None
+
+
+class CollectionFacetsResponse(BaseModel):
+    collection_id: str
+    source_formats: List[str] = Field(default_factory=list)
+    metadata: Dict[str, List[str]] = Field(default_factory=dict)
+    documents: List[FacetDocument] = Field(default_factory=list)
+
+
 @v1_app.get(
     "/collections/{collection_id}/facets",
+    response_model=CollectionFacetsResponse,
     summary="List filterable facets for a collection",
     tags=["search"],
     responses={404: {"model": ErrorResponse}},

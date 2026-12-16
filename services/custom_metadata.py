@@ -285,7 +285,7 @@ def build_metadata_filter_sql(
 
 def parse_metadata_json(raw: Optional[str]) -> Optional[Dict[str, Any]]:
     """Parse a JSON string from a form field or query parameter into a metadata dict."""
-    if raw is None or not str(raw).strip():
+    if raw is None or not isinstance(raw, (str, bytes, bytearray)) or not str(raw).strip():
         return None
     try:
         parsed = json.loads(raw)

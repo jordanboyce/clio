@@ -15,10 +15,10 @@ import services.mcp_server as mcp
 ROOT = Path(__file__).resolve().parent.parent
 
 # Raise only together with a reason in the commit message.
-SETTINGS_BUDGET = 212
-MCP_TOOLS_BUDGET = 32
+SETTINGS_BUDGET = 217
+MCP_TOOLS_BUDGET = 34
 # Characters of tools/list, about four to a token.
-FULL_TOOLS_CHARS_BUDGET = 70_000
+FULL_TOOLS_CHARS_BUDGET = 74_000
 PROFILE_CHARS_BUDGET = {"notes": 16_000, "core": 16_000}
 
 

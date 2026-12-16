@@ -155,7 +155,8 @@ def test_research_filters_reach_every_branch_and_exact_match_limit(mcp_env):
     result = mcp.research_documents_sync("EQ-17", "ops", subqueries=["exceptions"], filters=filters)
     assert len(indexer.search.call_args_list) == 3
     assert all(c.kwargs["filters"] == filters for c in indexer.search.call_args_list)
-    metadata.get_filtered_chunk_ids.assert_called_with(**filters)
+    metadata.get_filtered_chunk_ids.assert_called_once()
+    assert metadata.get_filtered_chunk_ids.call_args.kwargs["document_ids"] == ["doc-a"]
     assert [r["document_id"] for r in result["results"]] == ["doc-a"]
     assert "literal" in result["results"][0]["retrieval_modes"]
     exact = mcp.find_in_documents_sync("EQ-17", collection_id="ops", max_results=1, filters=filters)

@@ -150,6 +150,17 @@
             "description": "Answer from only these documents",
             "title": "Document Ids"
           },
+          "filters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchFilters"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Metadata pre-filter restricting Ask to matching documents"
+          },
           "question": {
             "maxLength": 10000,
             "minLength": 1,
@@ -249,7 +260,6 @@
             "description": "One or more files, as multipart form data",
             "items": {
               "contentMediaType": "application/octet-stream",
-              "format": "binary",
               "type": "string"
             },
             "title": "Files",
@@ -336,6 +346,43 @@
         "title": "Collection",
         "type": "object"
       },
+      "CollectionFacetsResponse": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/FacetDocument"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Metadata",
+            "type": "object"
+          },
+          "source_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Formats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection_id"
+        ],
+        "title": "CollectionFacetsResponse",
+        "type": "object"
+      },
       "CollectionList": {
         "properties": {
           "collections": {
@@ -388,6 +435,19 @@
           "filename": {
             "title": "Filename",
             "type": "string"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Custom key/value document metadata",
+            "title": "Metadata"
           },
           "num_chunks": {
             "anyOf": [
@@ -522,6 +582,24 @@
           "documents"
         ],
         "title": "DocumentList",
+        "type": "object"
+      },
+      "DocumentMetadataPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "replace": {
+            "default": false,
+            "description": "False merges keys; True replaces all custom metadata",
+            "title": "Replace",
+            "type": "boolean"
+          }
+        },
+        "title": "DocumentMetadataPatch",
         "type": "object"
       },
       "DocumentSummary": {
@@ -690,6 +768,46 @@
           "code"
         ],
         "title": "ErrorResponse",
+        "type": "object"
+      },
+      "FacetDocument": {
+        "properties": {
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "source_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Format"
+          },
+          "upload_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Timestamp"
+          }
+        },
+        "required": [
+          "document_id",
+          "filename"
+        ],
+        "title": "FacetDocument",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1052,6 +1170,19 @@
             "description": "Also return versions an owner marked as replaced",
             "title": "Include Superseded",
             "type": "boolean"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Custom key/value metadata filter (scalar, list, or operator dict: eq, neq, in, not_in, all, contains, gte, gt, lte, lt, exists)",
+            "title": "Metadata"
           },
           "source_formats": {
             "anyOf": [
@@ -1951,6 +2082,124 @@
         ]
       }
     },
+    "/collections/{collection_id}/documents/{document_id}/metadata": {
+      "patch": {
+        "operationId": "patch_document_metadata_collections__collection_id__documents__document_id__metadata_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A collection this app was granted",
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "description": "A collection this app was granted",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentMetadataPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, unknown, revoked or expired credential"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Over this app's budget; see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update custom key/value metadata on a document",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/collections/{collection_id}/documents/{document_id}/text": {
       "get": {
         "description": "The text as indexed, in chunks in document order. Chunks overlap, so join\nthem for reading, not to reconstruct the file.",
@@ -2068,6 +2317,86 @@
         "summary": "A document's extracted text",
         "tags": [
           "documents"
+        ]
+      }
+    },
+    "/collections/{collection_id}/facets": {
+      "get": {
+        "description": "Return distinct source formats, custom metadata keys/values, and documents.",
+        "operationId": "get_facets_collections__collection_id__facets_get",
+        "parameters": [
+          {
+            "description": "A collection this app was granted",
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "description": "A collection this app was granted",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionFacetsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, unknown, revoked or expired credential"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Over this app's budget; see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List filterable facets for a collection",
+        "tags": [
+          "search"
         ]
       }
     },
