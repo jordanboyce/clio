@@ -120,6 +120,34 @@ def _load_first_pages(conn: sqlite3.Connection, doc_ids: Sequence[str]) -> Dict[
     return {did: "\n".join(parts) for did, parts in out.items()}
 
 
+def _load_doc_custom_metadata(conn: sqlite3.Connection, doc_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """Batch-read canonical custom metadata for servable documents in deterministic order."""
+    from services.custom_metadata import rows_to_metadata_dict
+
+    wanted = list(dict.fromkeys(d for d in doc_ids if d))
+    if not wanted:
+        return {}
+    grouped: Dict[str, List[Tuple[str, str, int]]] = {}
+    try:
+        for start in range(0, len(wanted), 500):
+            batch = wanted[start:start + 500]
+            marks = ",".join("?" * len(batch))
+            rows = conn.execute(
+                f"SELECT document_id, key, value, is_list FROM document_metadata "
+                f"WHERE document_id IN ({marks}) ORDER BY document_id, key, value_norm, value",
+                batch,
+            ).fetchall()
+            for r in rows:
+                grouped.setdefault(r["document_id"], []).append((r["key"], r["value"], r["is_list"]))
+    except sqlite3.OperationalError:
+        return {}
+    out: Dict[str, Dict[str, Any]] = {}
+    for did, rows in grouped.items():
+        d = rows_to_metadata_dict(rows)
+        out[did] = {k: d[k] for k in sorted(d.keys())}
+    return out
+
+
 def _load_doc_chunks(conn: sqlite3.Connection, doc_ids: Sequence[str]) -> Dict[str, List[Dict[str, Any]]]:
     if not doc_ids:
         return {}
@@ -197,7 +225,13 @@ def _evaluate_record_plan(
     survey = static_export._survey(collection_id)
     conn: sqlite3.Connection = survey["conn"]
     try:
-        prof = dict(profile_override or profiles.load_profile(collection_id, profile_name))
+        if profile_override is not None:
+            prof = profiles._validate_profile(
+                dict(profile_override),
+                str(profile_override.get("name") or profile_name or "default"),
+            )
+        else:
+            prof = dict(profiles.load_profile(collection_id, profile_name))
         if pii_policy_override:
             if pii_policy_override not in profiles.PII_POLICIES:
                 raise StaticExportError(f"pii_policy must be one of {', '.join(profiles.PII_POLICIES)}.", "option")
@@ -218,6 +252,7 @@ def _evaluate_record_plan(
             links[d["document_id"]] = lnk.get("url") if isinstance(lnk, dict) else lnk
         papers = _load_research_papers(conn, doc_ids)
         first_pages = _load_first_pages(conn, doc_ids)
+        doc_custom_metadata = _load_doc_custom_metadata(conn, doc_ids)
 
         all_works, all_renditions, doc_to_work = profiles.resolve_works_and_renditions(
             collection_id,
@@ -226,6 +261,7 @@ def _evaluate_record_plan(
             first_pages=first_pages,
             papers=papers,
             links=links,
+            custom_metadata=doc_custom_metadata,
             profile=prof,
         )
 
@@ -351,6 +387,7 @@ def _evaluate_record_plan(
             })
 
         completeness = profiles.check_profile_completeness(all_works, prof)
+        field_coverage = profiles.compute_field_coverage(published_works, prof.get("custom_schema") or {})
         warnings: List[Dict[str, Any]] = []
         if completeness["missing_expected_works"]:
             warnings.append({
@@ -364,6 +401,24 @@ def _evaluate_record_plan(
                 "items": completeness["missing_required_fields"],
                 "message": f"{len(completeness['missing_required_fields'])} work(s) missing required profile fields.",
             })
+        if completeness["invalid_custom_values"]:
+            warnings.append({
+                "code": "invalid_custom_values",
+                "items": completeness["invalid_custom_values"],
+                "message": (
+                    f"{len(completeness['invalid_custom_values'])} custom metadata value(s) "
+                    f"do not match the profile custom_schema."
+                ),
+            })
+        if completeness["missing_custom_fields"]:
+            warnings.append({
+                "code": "incomplete_custom_fields",
+                "fields": completeness["missing_custom_fields"],
+                "message": (
+                    f"{len(completeness['missing_custom_fields'])} custom_schema field(s) "
+                    f"have missing values on one or more published sources."
+                ),
+            })
         if prof.get("browser_dtype") == "q8":
             warnings.append({
                 "code": "browser_dtype_q8",
@@ -376,6 +431,7 @@ def _evaluate_record_plan(
             "blockers": blockers,
             "warnings": warnings,
             "completeness": completeness,
+            "field_coverage": field_coverage,
             "published_works": published_works,
             "published_renditions": published_renditions,
             "fact_only_works_count": len(fact_only_works),
@@ -446,6 +502,9 @@ def preview_record(
             "pii_redacted_passages_count": plan["pii_redacted_count"],
             "missing_required_fields": plan["completeness"]["missing_required_fields"],
             "missing_expected_works": plan["completeness"]["missing_expected_works"],
+            "invalid_custom_values": plan["completeness"]["invalid_custom_values"],
+            "missing_custom_fields": plan["completeness"]["missing_custom_fields"],
+            "field_coverage": plan["field_coverage"],
         }
     finally:
         plan["survey"]["conn"].close()
@@ -716,6 +775,7 @@ def write_record_export(
                 "facts": len(facts_payload["facts"]),
                 "events": len(events_payload["events"]),
             },
+            "field_coverage": plan["field_coverage"],
             "files": files_index,
             "shards": shard_info["shards"],
             "schema_org": schema_org_files,

@@ -119,6 +119,51 @@ MANIFEST_SCHEMA: Dict[str, Any] = _schema(
             },
             "additionalProperties": True,
         },
+        "field_coverage": {
+            "type": "object",
+            "required": ["total_works", "fields"],
+            "properties": {
+                "total_works": {"type": "integer", "minimum": 0},
+                "fields": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "required": ["populated", "coverage", "distinct_values"],
+                        "properties": {
+                            "populated": {"type": "integer", "minimum": 0},
+                            "coverage": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                            "distinct_values": {"type": "integer", "minimum": 0},
+                            "type": {
+                                "type": "string",
+                                "enum": [
+                                    "string",
+                                    "string_list",
+                                    "enum",
+                                    "ordered_enum",
+                                    "date",
+                                    "number",
+                                ],
+                            },
+                            "role": {
+                                "type": "string",
+                                "enum": ["sector", "group", "stage", "tag", "label"],
+                            },
+                            "ordered_values": {
+                                "type": "array",
+                                "items": {"type": "string", "minLength": 1},
+                            },
+                            "labels": {
+                                "type": "object",
+                                "additionalProperties": {"type": "string"},
+                            },
+                            "invalid_values": {"type": "integer", "minimum": 0},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
+            },
+            "additionalProperties": True,
+        },
         "files": {
             "type": "object",
             "additionalProperties": _FILE_ENTRY_SCHEMA,
@@ -171,8 +216,25 @@ WORKS_SCHEMA: Dict[str, Any] = _schema(
             "additionalProperties": {
                 "type": "object",
                 "properties": {
-                    "type": {"type": "string"},
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "string",
+                            "string_list",
+                            "enum",
+                            "ordered_enum",
+                            "date",
+                            "number",
+                            "integer",
+                        ],
+                    },
+                    "values": {"type": "array", "items": {"type": "string", "minLength": 1}},
                     "enum": {"type": "array"},
+                    "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "role": {
+                        "type": "string",
+                        "enum": ["sector", "group", "stage", "tag", "label"],
+                    },
                     "required_for": {"type": "array", "items": {"type": "string"}},
                     "description": {"type": "string"},
                 },

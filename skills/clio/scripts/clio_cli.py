@@ -29,6 +29,7 @@ the indexing job failed, 2 usage / configuration error.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import mimetypes
 import os
@@ -441,6 +442,109 @@ def _pct(v: Optional[float]) -> str:
     return "-" if v is None else f"{round(100 * v)}%"
 
 
+def cmd_metadata_sync(c: Client, args) -> dict:
+    """Bulk-tag sources in a collection from a CSV or JSON file matched by filename."""
+    path = Path(args.file)
+    if not path.is_file():
+        raise ClioError(f"file not found: {path}")
+    cid = resolve_collection(c, args.collection)
+    facets = c.get("/documents/facets", collection_id=cid)
+    docs = facets.get("documents") or []
+
+    exact_map: dict[str, list[str]] = {}
+    lower_map: dict[str, list[str]] = {}
+    for d in docs:
+        fname = str(d.get("filename") or "")
+        did = str(d.get("document_id") or "")
+        if not fname or not did:
+            continue
+        exact_map.setdefault(fname, []).append(did)
+        lower_map.setdefault(fname.lower(), []).append(did)
+
+    fn_col = args.filename_col
+    raw_text = path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() == ".json":
+        try:
+            loaded = json.loads(raw_text)
+        except ValueError as e:
+            raise ClioError(f"invalid JSON in {path}: {e}") from None
+        if not isinstance(loaded, list):
+            raise ClioError("JSON input must be a list of objects")
+        rows = [r for r in loaded if isinstance(r, dict)]
+    else:
+        reader = csv.DictReader(raw_text.splitlines())
+        if not reader.fieldnames or fn_col not in reader.fieldnames:
+            raise ClioError(f"CSV must include a {fn_col!r} column")
+        rows = list(reader)
+
+    updates: dict[str, dict[str, Any]] = {}
+    unmatched: list[str] = []
+    ambiguous: list[str] = []
+    list_sep = args.list_sep or ""
+
+    for row in rows:
+        fname = str(row.get(fn_col) or "").strip()
+        if not fname:
+            continue
+        hits = exact_map.get(fname) or lower_map.get(fname.lower()) or []
+        if not hits:
+            unmatched.append(fname)
+            continue
+        if len(hits) > 1:
+            ambiguous.append(fname)
+            continue
+        did = hits[0]
+        meta: dict[str, Any] = {}
+        for col, raw_val in row.items():
+            if col is None or col == fn_col:
+                continue
+            key = col.strip()
+            if not key:
+                continue
+            if raw_val is None:
+                continue
+            if isinstance(raw_val, list):
+                cleaned = [str(v).strip() for v in raw_val if str(v).strip()]
+                if cleaned:
+                    meta[key] = cleaned
+            else:
+                val_s = str(raw_val).strip()
+                if not val_s:
+                    continue
+                if list_sep and list_sep in val_s:
+                    parts = [p.strip() for p in val_s.split(list_sep) if p.strip()]
+                    if parts:
+                        meta[key] = parts
+                else:
+                    meta[key] = val_s
+        if meta or args.replace:
+            updates[did] = meta
+
+    if args.dry_run or not updates:
+        return {
+            "collection_id": cid,
+            "dry_run": bool(args.dry_run),
+            "matched": len(updates),
+            "updated": 0,
+            "unmatched": unmatched,
+            "ambiguous": ambiguous,
+        }
+
+    resp = c.post_json(
+        "/documents/metadata/batch",
+        {"updates": updates, "merge": not args.replace},
+        collection_id=cid,
+    )
+    return {
+        "collection_id": cid,
+        "dry_run": False,
+        "matched": len(updates),
+        "updated": len(resp.get("updated") or {}),
+        "unmatched": unmatched,
+        "ambiguous": ambiguous,
+    }
+
+
 def render_coverage(result: dict) -> str:
     report, run = result.get("report"), result.get("run") or {}
     if run.get("state") == "running" and not report:
@@ -526,6 +630,16 @@ def render(command: str, result: Any) -> str:
             return "no custom file types registered"
         return "\n".join(f"{x.get('extension')}\t{x.get('label')}\t{x.get('kind')}\t{x.get('source')}"
                          for x in result)
+    if command == "metadata-sync":
+        prefix = "dry-run: " if result.get("dry_run") else ""
+        line = (f"{prefix}matched {result.get('matched', 0)} source(s), "
+                f"updated {result.get('updated', 0)}")
+        extras = []
+        if result.get("unmatched"):
+            extras.append(f"unmatched: {len(result['unmatched'])}")
+        if result.get("ambiguous"):
+            extras.append(f"ambiguous: {len(result['ambiguous'])}")
+        return line + (f" ({', '.join(extras)})" if extras else "")
     return json.dumps(result, indent=2)
 
 
@@ -603,6 +717,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("extension")
     s.add_argument("profile", help="JSON profile, e.g. '{\"record_path\":\"pumps\",\"title_field\":\"name\"}'")
     s.set_defaults(fn=cmd_type_save)
+    s = sub.add_parser("metadata-sync", help="bulk-tag sources from a CSV or JSON file matched by filename")
+    s.add_argument("file", help="CSV or JSON file with a filename column and custom metadata columns")
+    s.add_argument("--collection", "-c", default="default")
+    s.add_argument("--filename-col", default="filename", help="column name containing source filenames")
+    s.add_argument("--list-sep", default="", help="delimiter for multi-value cells (e.g. ';')")
+    s.add_argument("--replace", action="store_true", help="replace all custom metadata instead of merging")
+    s.add_argument("--dry-run", action="store_true", help="preview matches without modifying metadata")
+    s.set_defaults(fn=cmd_metadata_sync)
     return p
 
 

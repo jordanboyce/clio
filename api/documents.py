@@ -1881,13 +1881,22 @@ def export_documents(
     summary="List filterable facets (source formats, custom metadata keys/values, documents)",
     tags=["documents"],
 )
-def get_document_facets(collection_id: str = "default"):
-    """Return available filter facets for a collection, including custom metadata keys and values."""
+def get_document_facets(
+    collection_id: str = "default",
+    profile: Optional[str] = Query(
+        None,
+        description="Optional static export profile name for custom schema metadata",
+    ),
+):
+    """Return available filter facets and field coverage for a collection."""
     try:
         indexer = get_indexer(collection_id)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    return {"collection_id": collection_id, **indexer.vector_store.metadata_store.get_filter_facets()}
+    return {
+        "collection_id": collection_id,
+        **indexer.vector_store.metadata_store.get_filter_facets(profile=profile),
+    }
 
 
 @router.get(

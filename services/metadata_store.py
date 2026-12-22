@@ -3289,14 +3289,22 @@ class MetadataStore:
             )
             return {row[0] for row in cursor.fetchall()}
 
-    def get_filter_facets(self) -> Dict[str, Any]:
-        """Return the available filter values for this collection.
+    def get_filter_facets(self, profile: Optional[str] = None) -> Dict[str, Any]:
+        """Return the available filter values and field coverage for this collection.
 
-        Powers filter UIs and lets the agent discover what it can filter on:
+        Powers filter UIs and lets consumers inspect metadata coverage:
         the distinct source formats present, custom metadata keys and their
-        distinct values, and the list of documents (id, filename, format,
-        timestamp). Cheap — reads only the documents and document_metadata tables.
+        distinct values, the list of documents, and a ``field_coverage`` summary
+        computed over non-quarantined documents only. If a saved static export
+        profile exists (or ``profile`` is named), best-effort ``custom_schema``
+        metadata (``type``, ``role``, ``ordered_values``, ``labels``,
+        ``invalid_values``) is attached without ever failing the endpoint.
         """
+        from services.content_policy import HIDDEN_STATUSES
+
+        marks = ", ".join("?" for _ in HIDDEN_STATUSES)
+        hidden_params = list(HIDDEN_STATUSES)
+
         with sqlite_connect(self.db_path) as conn:
             self._ensure_v3_1_columns(conn)
             self._ensure_custom_metadata_table(conn)
@@ -3330,24 +3338,114 @@ class MetadataStore:
                 ).fetchall()
             ]
 
+            total_documents = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM documents "
+                    f"WHERE COALESCE(policy_status, 'clear') NOT IN ({marks})",
+                    hidden_params,
+                ).fetchone()[0]
+            )
+
             meta_facets: Dict[str, List[str]] = {}
             seen_norm: Dict[str, set] = {}
+            doc_vals_by_key: Dict[str, Dict[str, Tuple[List[str], bool]]] = {}
             for row in conn.execute(
-                """
-                SELECT dm.key, dm.value, dm.value_norm
+                f"""
+                SELECT dm.document_id, dm.key, dm.value, dm.value_norm, dm.is_list
                 FROM document_metadata dm
                 JOIN documents d ON d.document_id = dm.document_id
-                WHERE COALESCE(d.policy_status, 'clear') != 'quarantined'
+                WHERE COALESCE(d.policy_status, 'clear') NOT IN ({marks})
                 ORDER BY dm.key, dm.value_norm, dm.value
-                """
+                """,
+                hidden_params,
             ).fetchall():
-                k, v, vn = row[0], row[1], row[2]
+                did, k, v, vn, is_list = row[0], row[1], row[2], row[3], bool(row[4])
                 bucket = seen_norm.setdefault(k, set())
                 if vn not in bucket:
                     bucket.add(vn)
                     meta_facets.setdefault(k, []).append(v)
+                key_docs = doc_vals_by_key.setdefault(k, {})
+                prev = key_docs.get(did)
+                if prev is None:
+                    key_docs[did] = ([v], is_list)
+                else:
+                    prev[0].append(v)
+                    if is_list:
+                        key_docs[did] = (prev[0], True)
 
-        return {"source_formats": formats, "metadata": meta_facets, "documents": documents}
+            custom_schema: Dict[str, Dict[str, Any]] = {}
+            profile_meta: Optional[Dict[str, str]] = None
+            try:
+                has_profiles = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='static_export_profiles'"
+                ).fetchone()
+                if has_profiles:
+                    if profile:
+                        prow = conn.execute(
+                            "SELECT name, version, config_json FROM static_export_profiles WHERE name = ?",
+                            (profile,),
+                        ).fetchone()
+                    else:
+                        prow = conn.execute(
+                            "SELECT name, version, config_json FROM static_export_profiles "
+                            "ORDER BY CASE WHEN name = 'default' THEN 0 ELSE 1 END, name LIMIT 1"
+                        ).fetchone()
+                    if prow:
+                        from services.static_export.profiles import validate_custom_schema
+
+                        cfg = json.loads(prow["config_json"])
+                        custom_schema = validate_custom_schema(cfg.get("custom_schema") or {})
+                        profile_meta = {"name": str(prow["name"]), "version": str(prow["version"])}
+            except Exception:  # noqa: BLE001
+                custom_schema = {}
+                profile_meta = None
+
+        coverage_fields: Dict[str, Dict[str, Any]] = {}
+        validate_val = None
+        if custom_schema:
+            from services.static_export.profiles import validate_custom_value as validate_val
+
+        for key in sorted(set(meta_facets.keys()) | set(custom_schema.keys())):
+            key_docs = doc_vals_by_key.get(key, {})
+            populated = len(key_docs)
+            coverage = round(populated / total_documents, 4) if total_documents > 0 else 0.0
+            entry: Dict[str, Any] = {
+                "populated": populated,
+                "coverage": coverage,
+                "distinct_values": len(seen_norm.get(key, set())),
+            }
+            spec = custom_schema.get(key)
+            if spec is not None:
+                invalid_count = 0
+                if validate_val is not None:
+                    for vals, is_list in key_docs.values():
+                        reconstructed: Any = vals if (is_list or len(vals) > 1) else vals[0]
+                        ok, _ = validate_val(reconstructed, spec)
+                        if not ok:
+                            invalid_count += 1
+                entry["type"] = spec["type"]
+                if spec.get("role"):
+                    entry["role"] = spec["role"]
+                if spec.get("values"):
+                    entry["ordered_values"] = list(spec["values"])
+                if spec.get("labels"):
+                    entry["labels"] = dict(spec["labels"])
+                entry["invalid_values"] = invalid_count
+            coverage_fields[key] = entry
+
+        field_coverage: Dict[str, Any] = {
+            "total_documents": total_documents,
+            "fields": coverage_fields,
+        }
+        if profile_meta is not None:
+            field_coverage["profile"] = profile_meta
+
+        return {
+            "source_formats": formats,
+            "metadata": meta_facets,
+            "documents": documents,
+            "field_coverage": field_coverage,
+        }
 
     def clear_chunk_boosts(self) -> None:
         """Forget every reviewer's per-chunk ranking.

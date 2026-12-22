@@ -14,13 +14,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from services.custom_metadata import normalize_key
 from services.sqlite_utils import sqlite_connect
 from services.static_export.common import BROWSER_DTYPES, StaticExportError
 
@@ -28,6 +30,11 @@ ROLES = ("report", "plan", "presentation", "email", "letter", "briefing", "datas
 ROLE_POLICIES = ("publish_full", "facts_only", "exclude")
 PII_POLICIES = ("block", "redact", "off")
 RENDITION_POLICIES = ("canonical_only", "all_grouped")
+CUSTOM_FIELD_TYPES = ("string", "string_list", "enum", "ordered_enum", "date", "number")
+CUSTOM_FIELD_ROLES = ("sector", "group", "stage", "tag", "label")
+_ISO_DATE_RE = re.compile(
+    r"^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?)?)?$"
+)
 
 DEFAULT_ROLE_POLICY: Dict[str, str] = {
     "report": "publish_full",
@@ -133,6 +140,289 @@ def default_profile(name: str = "default") -> Dict[str, Any]:
     return p
 
 
+def _is_populated(value: Any) -> bool:
+    """True when a custom metadata value holds at least one non-empty entry."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return math.isfinite(float(value))
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple)):
+        return any(_is_populated(item) for item in value)
+    if isinstance(value, dict):
+        return bool(value)
+    return True
+
+
+def _is_valid_iso_date(text: str) -> bool:
+    m = _ISO_DATE_RE.match(text.strip())
+    if not m:
+        return False
+    year = int(m.group(1))
+    month = int(m.group(2)) if m.group(2) else 1
+    day = int(m.group(3)) if m.group(3) else 1
+    try:
+        date(year, month, day)
+    except ValueError:
+        return False
+    return True
+
+
+def validate_custom_schema(raw_schema: Any) -> Dict[str, Dict[str, Any]]:
+    """Validate and normalize an Export Profile's ``custom_schema`` mapping.
+
+    Keys are normalized through ``services.custom_metadata.normalize_key``.
+    Backwards-compatible with empty ``{}``, legacy ``type="integer"`` (mapped to
+    ``"number"``), legacy ``enum`` lists (mapped to ``values``), ``required_for``,
+    and ``description``.
+    """
+    if raw_schema is None or raw_schema == {}:
+        return {}
+    if not isinstance(raw_schema, dict):
+        raise StaticExportError("custom_schema must be an object mapping metadata keys to field specs.", "option")
+
+    validated: Dict[str, Dict[str, Any]] = {}
+    for raw_key, raw_spec in raw_schema.items():
+        try:
+            key = normalize_key(raw_key)
+        except ValueError as e:
+            raise StaticExportError(str(e), "option") from e
+        if key in validated:
+            raise StaticExportError(f"Duplicate custom_schema key '{key}' after normalization.", "option")
+        if not isinstance(raw_spec, dict):
+            raise StaticExportError(f"custom_schema['{key}'] must be an object.", "option")
+
+        raw_type = raw_spec.get("type", "string")
+        if not isinstance(raw_type, str) or not raw_type.strip():
+            raise StaticExportError(
+                f"custom_schema['{key}'].type must be one of {', '.join(CUSTOM_FIELD_TYPES)}.", "option"
+            )
+        ftype = raw_type.strip().lower()
+        if ftype == "integer":
+            ftype = "number"
+        if ftype not in CUSTOM_FIELD_TYPES:
+            raise StaticExportError(
+                f"custom_schema['{key}'].type '{raw_type}' must be one of {', '.join(CUSTOM_FIELD_TYPES)}.",
+                "option",
+            )
+
+        spec: Dict[str, Any] = {"type": ftype}
+
+        raw_values = raw_spec.get("values")
+        if raw_values is None and "enum" in raw_spec:
+            raw_values = raw_spec.get("enum")
+        if raw_values is not None:
+            if not isinstance(raw_values, (list, tuple)):
+                raise StaticExportError(
+                    f"custom_schema['{key}'].values must be an ordered list of strings.", "option"
+                )
+            seen_vals: set[str] = set()
+            clean_values: List[str] = []
+            for item in raw_values:
+                if not isinstance(item, str) or not item.strip():
+                    raise StaticExportError(
+                        f"custom_schema['{key}'].values entries must be non-empty strings.", "option"
+                    )
+                val_s = item.strip()
+                norm = val_s.lower()
+                if norm not in seen_vals:
+                    seen_vals.add(norm)
+                    clean_values.append(val_s)
+            if ftype in ("enum", "ordered_enum") and not clean_values:
+                raise StaticExportError(
+                    f"custom_schema['{key}'].values must be a non-empty list of strings for type '{ftype}'.",
+                    "option",
+                )
+            if clean_values:
+                spec["values"] = clean_values
+        elif ftype in ("enum", "ordered_enum"):
+            raise StaticExportError(
+                f"custom_schema['{key}'].values is required when type is '{ftype}'.", "option"
+            )
+
+        raw_labels = raw_spec.get("labels")
+        if raw_labels is not None:
+            if not isinstance(raw_labels, dict):
+                raise StaticExportError(
+                    f"custom_schema['{key}'].labels must be an object mapping values to display labels.", "option"
+                )
+            clean_labels: Dict[str, str] = {}
+            for lk, lv in raw_labels.items():
+                if not isinstance(lk, str) or not lk.strip() or not isinstance(lv, str) or not lv.strip():
+                    raise StaticExportError(
+                        f"custom_schema['{key}'].labels must map non-empty strings to non-empty strings.",
+                        "option",
+                    )
+                clean_labels[lk.strip()] = lv.strip()
+            if clean_labels:
+                spec["labels"] = {k: clean_labels[k] for k in sorted(clean_labels.keys())}
+
+        raw_role = raw_spec.get("role")
+        if raw_role is not None and raw_role != "":
+            if not isinstance(raw_role, str) or raw_role.strip().lower() not in CUSTOM_FIELD_ROLES:
+                raise StaticExportError(
+                    f"custom_schema['{key}'].role '{raw_role}' must be one of {', '.join(CUSTOM_FIELD_ROLES)}.",
+                    "option",
+                )
+            spec["role"] = raw_role.strip().lower()
+
+        raw_req_for = raw_spec.get("required_for")
+        if raw_req_for is not None:
+            if not isinstance(raw_req_for, (list, tuple)):
+                raise StaticExportError(f"custom_schema['{key}'].required_for must be a list of roles.", "option")
+            req_roles: List[str] = []
+            for r in raw_req_for:
+                rs = str(r).strip()
+                if not rs:
+                    continue
+                if rs not in ROLES:
+                    raise StaticExportError(
+                        f"Unknown role '{rs}' in custom_schema['{key}'].required_for. Must be one of {', '.join(ROLES)}.",
+                        "option",
+                    )
+                req_roles.append(rs)
+            spec["required_for"] = sorted(set(req_roles))
+
+        raw_desc = raw_spec.get("description")
+        if raw_desc is not None:
+            if not isinstance(raw_desc, str):
+                raise StaticExportError(f"custom_schema['{key}'].description must be a string.", "option")
+            if raw_desc.strip():
+                spec["description"] = raw_desc.strip()
+
+        validated[key] = spec
+
+    return {k: validated[k] for k in sorted(validated.keys())}
+
+
+def validate_custom_value(value: Any, spec: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """Validate a populated custom metadata value against its ``custom_schema`` spec.
+
+    Returns ``(is_valid, reason_if_invalid)``.
+    """
+    ftype = spec.get("type", "string")
+    allowed = spec.get("values")
+    allowed_set = set(allowed) if allowed else None
+
+    if ftype in ("enum", "ordered_enum"):
+        if not allowed_set:
+            return False, "no allowed values declared"
+        items = list(value) if isinstance(value, (list, tuple)) else [value]
+        if not items:
+            return False, "empty value"
+        for item in items:
+            if not isinstance(item, str) or item.strip() not in allowed_set:
+                return False, f"value {item!r} not in allowed values"
+        return True, None
+
+    if ftype == "string":
+        if not isinstance(value, str) or not value.strip():
+            return False, "expected a non-empty string"
+        if allowed_set is not None and value.strip() not in allowed_set:
+            return False, f"value {value!r} not in allowed values"
+        return True, None
+
+    if ftype == "string_list":
+        items = list(value) if isinstance(value, (list, tuple)) else [value]
+        if not items:
+            return False, "expected a non-empty list of strings"
+        for item in items:
+            if not isinstance(item, str) or not item.strip():
+                return False, "list entries must be non-empty strings"
+            if allowed_set is not None and item.strip() not in allowed_set:
+                return False, f"value {item!r} not in allowed values"
+        return True, None
+
+    if ftype == "number":
+        if isinstance(value, bool):
+            return False, "expected a number, got boolean"
+        if isinstance(value, (int, float)):
+            return (True, None) if math.isfinite(float(value)) else (False, "number must be finite")
+        if isinstance(value, str):
+            try:
+                num = float(value.strip())
+            except ValueError:
+                return False, f"value {value!r} is not a valid number"
+            return (True, None) if math.isfinite(num) else (False, "number must be finite")
+        return False, "expected a number"
+
+    if ftype == "date":
+        if not isinstance(value, str) or not _is_valid_iso_date(value):
+            return False, f"value {value!r} is not a valid ISO-8601 date"
+        return True, None
+
+    return True, None
+
+
+def compute_field_coverage(
+    works: Sequence[Dict[str, Any]],
+    custom_schema: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Compute deterministic per-field metadata coverage over published works.
+
+    Covers every custom metadata key present on published works plus every key
+    declared in ``custom_schema``. Zero timestamps; sorted keys for byte-identical
+    exports.
+    """
+    schema = validate_custom_schema(custom_schema or {})
+    total_works = len(works)
+
+    all_keys = set(schema.keys())
+    for w in works:
+        for k in (w.get("custom") or {}).keys():
+            all_keys.add(k)
+
+    fields: Dict[str, Dict[str, Any]] = {}
+    for key in sorted(all_keys):
+        spec = schema.get(key)
+        populated = 0
+        distinct_norm: set[str] = set()
+        invalid_values = 0
+
+        for w in works:
+            val = (w.get("custom") or {}).get(key)
+            if not _is_populated(val):
+                continue
+            populated += 1
+            if isinstance(val, (list, tuple)):
+                for item in val:
+                    if _is_populated(item):
+                        distinct_norm.add(str(item).strip().lower())
+            else:
+                distinct_norm.add(str(val).strip().lower())
+            if spec is not None:
+                ok, _ = validate_custom_value(val, spec)
+                if not ok:
+                    invalid_values += 1
+
+        coverage = round(populated / total_works, 4) if total_works > 0 else 0.0
+        entry: Dict[str, Any] = {
+            "populated": populated,
+            "coverage": coverage,
+            "distinct_values": len(distinct_norm),
+        }
+        if spec is not None:
+            entry["type"] = spec["type"]
+            if spec.get("role"):
+                entry["role"] = spec["role"]
+            if spec.get("values"):
+                entry["ordered_values"] = list(spec["values"])
+            if spec.get("labels"):
+                entry["labels"] = dict(spec["labels"])
+            entry["invalid_values"] = invalid_values
+        else:
+            entry["invalid_values"] = 0
+        fields[key] = entry
+
+    return {
+        "total_works": total_works,
+        "fields": fields,
+    }
+
+
 def _validate_profile(data: Dict[str, Any], name: str) -> Dict[str, Any]:
     base = default_profile(name)
     out = {**base, **{k: v for k, v in (data or {}).items() if v is not None}}
@@ -152,9 +442,21 @@ def _validate_profile(data: Dict[str, Any], name: str) -> Dict[str, Any]:
         raise StaticExportError(f"rendition_policy must be one of {', '.join(RENDITION_POLICIES)}.", "option")
     if out["browser_dtype"] not in BROWSER_DTYPES:
         raise StaticExportError(f"browser_dtype must be one of {', '.join(BROWSER_DTYPES)}.", "option")
-    out["required_fields"] = sorted({str(f).strip() for f in (out.get("required_fields") or []) if str(f).strip()})
+    req_fields: set[str] = set()
+    for raw_f in out.get("required_fields") or []:
+        fs = str(raw_f).strip()
+        if not fs:
+            continue
+        if fs.startswith("custom."):
+            ck = fs.split(".", 1)[1]
+            try:
+                fs = f"custom.{normalize_key(ck)}"
+            except ValueError as e:
+                raise StaticExportError(str(e), "option") from e
+        req_fields.add(fs)
+    out["required_fields"] = sorted(req_fields)
     out["expected_works"] = sorted({safe_work_id(str(w)) for w in (out.get("expected_works") or []) if str(w).strip()})
-    out["custom_schema"] = dict(out.get("custom_schema") or {})
+    out["custom_schema"] = validate_custom_schema(out.get("custom_schema"))
     out["sha256"] = profile_sha256(out)
     return out
 
@@ -346,16 +648,18 @@ def resolve_works_and_renditions(
     first_pages: Optional[Dict[str, str]] = None,
     papers: Optional[Dict[str, Dict[str, Any]]] = None,
     links: Optional[Dict[str, Optional[str]]] = None,
+    custom_metadata: Optional[Dict[str, Dict[str, Any]]] = None,
     profile: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, str]]:
     """Group documents into canonical Works & Renditions, merging saved curator
-    edits with deterministic pre-fill suggestions.
+    edits with deterministic pre-fill suggestions and canonical document metadata.
 
     Returns ``(works, renditions, doc_id_to_work_id)``.
     """
     first_pages = first_pages or {}
     papers = papers or {}
     links = links or {}
+    custom_metadata = custom_metadata or {}
     prof = profile or load_profile(collection_id)
 
     saved_works: Dict[str, Dict[str, Any]] = {}
@@ -463,12 +767,32 @@ def resolve_works_and_renditions(
         osti_m = _OSTI_RE.search(page1[:2000])
         ms_m = _MILESTONE_RE.search((canonical_doc.get("filename") or "") + "\n" + page1[:2000])
 
-        custom_fields = dict(saved_rec.get("custom") or {})
+        doc_custom_raw = custom_metadata.get(canonical_did) or {}
+        saved_custom_raw = saved_rec.get("custom") or {}
+        doc_custom: Dict[str, Any] = {}
+        for rk, rv in doc_custom_raw.items():
+            try:
+                nk = normalize_key(rk)
+            except ValueError:
+                nk = str(rk)
+            if _is_populated(rv):
+                doc_custom[nk] = list(rv) if isinstance(rv, (list, tuple)) else rv
+        saved_custom: Dict[str, Any] = {}
+        for rk, rv in saved_custom_raw.items():
+            try:
+                nk = normalize_key(rk)
+            except ValueError:
+                nk = str(rk)
+            if _is_populated(rv):
+                saved_custom[nk] = list(rv) if isinstance(rv, (list, tuple)) else rv
+
+        custom_fields: Dict[str, Any] = {**doc_custom, **saved_custom}
         custom_schema = prof.get("custom_schema") or {}
-        if "milestone_id" in custom_schema and not custom_fields.get("milestone_id") and ms_m:
+        if "milestone_id" in custom_schema and not _is_populated(custom_fields.get("milestone_id")) and ms_m:
             custom_fields["milestone_id"] = ms_m.group(1)
-        if "fiscal_year" in custom_schema and not custom_fields.get("fiscal_year") and year:
+        if "fiscal_year" in custom_schema and not _is_populated(custom_fields.get("fiscal_year")) and year:
             custom_fields["fiscal_year"] = year
+        custom_fields = {k: custom_fields[k] for k in sorted(custom_fields.keys())}
 
         # Resolve superseded_by to work_id if the canonical doc is superseded
         sup_doc_id = canonical_doc.get("superseded_by")
@@ -512,8 +836,8 @@ def resolve_works_and_renditions(
             fk = f"custom.{ck}"
             if saved_status.get(fk):
                 field_status[fk] = saved_status[fk]
-            elif custom_fields.get(ck) is not None:
-                field_status[fk] = "confirmed" if ck in (saved_rec.get("custom") or {}) else "suggested"
+            elif _is_populated(custom_fields.get(ck)):
+                field_status[fk] = "confirmed" if (ck in saved_custom or ck in doc_custom) else "suggested"
             else:
                 field_status[fk] = "missing"
         record["field_status"] = field_status
@@ -592,37 +916,67 @@ def check_profile_completeness(
     works: Sequence[Dict[str, Any]],
     profile: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Check missing required fields per work and missing expected anchor works."""
+    """Check missing required fields, custom_schema compliance, and missing expected works."""
     role_policy = profile.get("role_policy") or DEFAULT_ROLE_POLICY
     required = list(profile.get("required_fields") or [])
-    custom_schema = profile.get("custom_schema") or {}
+    custom_schema = validate_custom_schema(profile.get("custom_schema") or {})
+    published_works: List[Dict[str, Any]] = []
     published_ids = set()
     missing_fields: List[Dict[str, Any]] = []
+    invalid_custom_values: List[Dict[str, Any]] = []
 
     for w in works:
         if role_policy.get(w["role"], "exclude") != "publish_full":
             continue
+        published_works.append(w)
         published_ids.add(w["id"])
+        w_custom = w.get("custom") or {}
         missing: List[str] = []
         for field in required:
             if field.startswith("custom."):
                 ck = field.split(".", 1)[1]
-                if not (w.get("custom") or {}).get(ck):
+                if not _is_populated(w_custom.get(ck)):
                     missing.append(field)
             elif not w.get(field):
                 missing.append(field)
         for ck, spec in custom_schema.items():
             req_roles = spec.get("required_for") if isinstance(spec, dict) else None
-            if req_roles and w["role"] in req_roles and not (w.get("custom") or {}).get(ck):
+            val = w_custom.get(ck)
+            if req_roles and w["role"] in req_roles and not _is_populated(val):
                 fk = f"custom.{ck}"
                 if fk not in missing:
                     missing.append(fk)
+            if _is_populated(val):
+                ok, reason = validate_custom_value(val, spec)
+                if not ok:
+                    invalid_custom_values.append({
+                        "work_id": w["id"],
+                        "field": ck,
+                        "value": val,
+                        "reason": reason or "invalid value",
+                    })
         if missing:
             missing_fields.append({"work_id": w["id"], "role": w["role"], "missing": sorted(missing)})
 
+    total_pub = len(published_works)
+    missing_custom_fields: Dict[str, Dict[str, Any]] = {}
+    for ck in sorted(custom_schema.keys()):
+        populated = sum(1 for w in published_works if _is_populated((w.get("custom") or {}).get(ck)))
+        miss_count = total_pub - populated
+        if miss_count > 0:
+            missing_custom_fields[ck] = {
+                "missing": miss_count,
+                "populated": populated,
+                "total": total_pub,
+                "coverage": round(populated / total_pub, 4) if total_pub > 0 else 0.0,
+            }
+
+    invalid_custom_values.sort(key=lambda item: (item["work_id"], item["field"]))
     expected = [safe_work_id(x) for x in (profile.get("expected_works") or [])]
     missing_expected = sorted(wid for wid in expected if wid not in published_ids)
     return {
         "missing_required_fields": missing_fields,
         "missing_expected_works": missing_expected,
+        "invalid_custom_values": invalid_custom_values,
+        "missing_custom_fields": missing_custom_fields,
     }
