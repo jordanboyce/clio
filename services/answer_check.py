@@ -391,3 +391,108 @@ def _check(answer: str, sources: List[dict]) -> List[dict]:
                              "reason": "not_in_passage"} for n in members)
     failures.sort(key=lambda f: f["group"])
     return failures
+
+
+def annotate_claim_verification(
+    answer: str,
+    sources: Sequence[dict],
+    context: str = "",
+) -> List[dict]:
+    """Produce a deterministic per-sentence claim verification ledger.
+
+    Every sentence in ``answer`` is bound to its cited ``[Source N]`` entries
+    and their deterministic ``citation_id`` values (when present on ``sources``)
+    and classified into one of four states:
+
+    - ``verified``: cites valid source(s) and passes figure/identifier/quote/polarity checks.
+    - ``mismatch``: cites source(s), but a cited source is absent or a check failed.
+    - ``unverified_synthesis``: cites no source and asserts specifics absent from all evidence.
+    - ``narrative``: cites no source and asserts no unsupported specifics.
+
+    Pure deterministic code (no LLM). Never raises.
+    """
+    try:
+        return _annotate_claims(answer or "", list(sources or []), context or "")
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _annotate_claims(answer: str, sources: List[dict], context: str) -> List[dict]:
+    if not answer.strip():
+        return []
+    evidence = " ".join([context, *(str(s.get("text_snippet") or "") for s in sources)])
+    all_figures = _figures_in_passage(_IDENTIFIER.sub(" ", evidence))
+    all_compact = _compact(evidence)
+    out: List[dict] = []
+
+    for start, end in sentences(answer):
+        raw_text = answer[start:end]
+        shown = " ".join(raw_text.split())
+        if not shown or _BARE_LIST_NUMBER.match(raw_text):
+            continue
+
+        groups = list(CITATION_GROUP.finditer(raw_text))
+        if groups:
+            numbers = sorted({int(x) for g in groups for x in _SOURCE_NUMBER.findall(g.group(0))})
+            absent = [x for x in numbers if not 1 <= x <= len(sources)]
+            if absent:
+                out.append({
+                    "sentence": shown,
+                    "start": start,
+                    "end": end,
+                    "source_numbers": numbers,
+                    "citation_ids": [],
+                    "status": "mismatch",
+                    "reason": "no_such_source",
+                    "missing": [f"Source {x}" for x in absent],
+                })
+                continue
+
+            cited_sources = [sources[x - 1] for x in numbers]
+            citation_ids = [
+                str(s["citation_id"])
+                for s in cited_sources
+                if isinstance(s, dict) and s.get("citation_id")
+            ]
+            passages = " ".join(str(s.get("text_snippet") or "") for s in cited_sources)
+            figures, identifiers, quotes = _claims(raw_text)
+            have_figures = _figures_in_passage(passages)
+            compact = _compact(passages)
+            missing = [f for f in figures if f not in have_figures]
+            missing += [i for i in identifiers if _compact(i) not in compact]
+            missing += [f"“{q}”" for q in quotes if _compact(q) not in compact]
+            reason = "not_in_passage"
+            if not missing:
+                sem = _semantic_mismatches(raw_text, passages, figures)
+                if sem:
+                    missing = sem
+                    reason = "polarity_mismatch"
+
+            out.append({
+                "sentence": shown,
+                "start": start,
+                "end": end,
+                "source_numbers": numbers,
+                "citation_ids": citation_ids,
+                "status": "mismatch" if missing else "verified",
+                "reason": reason if missing else None,
+                "missing": missing,
+            })
+        else:
+            figures, identifiers, quotes = _claims(raw_text)
+            missing = [f for f in figures if f not in all_figures]
+            missing += [i for i in identifiers if _compact(i) not in all_compact]
+            missing += [f"“{q}”" for q in quotes if _compact(q) not in all_compact]
+            out.append({
+                "sentence": shown,
+                "start": start,
+                "end": end,
+                "source_numbers": [],
+                "citation_ids": [],
+                "status": "unverified_synthesis" if missing else "narrative",
+                "reason": "uncited_specifics" if missing else None,
+                "missing": missing,
+            })
+
+    return out
+

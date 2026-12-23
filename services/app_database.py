@@ -559,7 +559,9 @@ class SQLiteBackend(DatabaseBackend):
             for col in ("expires_at TEXT",
                         "allowlist INTEGER NOT NULL DEFAULT 0",
                         "use_count INTEGER NOT NULL DEFAULT 0",
-                        "can_overwrite_uploads INTEGER NOT NULL DEFAULT 0"):
+                        "can_overwrite_uploads INTEGER NOT NULL DEFAULT 0",
+                        "enclave_trusted INTEGER NOT NULL DEFAULT 0",
+                        "classification_ceiling TEXT NOT NULL DEFAULT 'PUBLIC'"):
                 try:
                     conn.execute(f"ALTER TABLE mcp_tokens ADD COLUMN {col}")
                 except sqlite3.OperationalError:
@@ -1453,19 +1455,22 @@ class SQLiteBackend(DatabaseBackend):
         expires_at: Optional[str] = None,
         allowlist: bool = False,
         can_overwrite_uploads: bool = False,
+        enclave_trusted: bool = False,
+        classification_ceiling: str = "PUBLIC",
     ) -> Dict[str, Any]:
         token_id = str(uuid.uuid4())
         timestamp = utcnow().isoformat()
         scope_json = json.dumps(list(collection_scope)) if collection_scope else None
+        ceiling = str(classification_ceiling or "PUBLIC").upper() if enclave_trusted else "PUBLIC"
         with sqlite_connect(self.db_path) as conn:
             conn.execute(
                 """INSERT INTO mcp_tokens (id, user_id, name, token_hash, token_prefix, created_at,
                                            collection_scope, can_write, expires_at, allowlist, use_count,
-                                           can_overwrite_uploads)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
+                                           can_overwrite_uploads, enclave_trusted, classification_ceiling)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
                 (token_id, user_id, name, token_hash, token_prefix, timestamp, scope_json,
                  1 if can_write else 0, expires_at, 1 if allowlist else 0,
-                 1 if can_overwrite_uploads else 0),
+                 1 if can_overwrite_uploads else 0, 1 if enclave_trusted else 0, ceiling),
             )
             conn.commit()
         return {
@@ -1482,6 +1487,8 @@ class SQLiteBackend(DatabaseBackend):
             "allowlist": bool(allowlist),
             "use_count": 0,
             "can_overwrite_uploads": bool(can_overwrite_uploads),
+            "enclave_trusted": bool(enclave_trusted),
+            "classification_ceiling": ceiling,
         }
 
     def list_mcp_tokens(self, user_id: Optional[str]) -> List[Dict[str, Any]]:
@@ -1490,7 +1497,7 @@ class SQLiteBackend(DatabaseBackend):
             rows = conn.execute(
                 """SELECT id, user_id, name, token_prefix, created_at, last_used_at, revoked_at,
                           collection_scope, can_write, expires_at, allowlist, use_count,
-                          can_overwrite_uploads
+                          can_overwrite_uploads, enclave_trusted, classification_ceiling
                    FROM mcp_tokens WHERE user_id IS ? ORDER BY created_at DESC""",
                 (user_id,),
             ).fetchall()
@@ -1498,7 +1505,8 @@ class SQLiteBackend(DatabaseBackend):
 
     _MCP_TOKEN_LISTED = (
         "id, user_id, name, token_prefix, created_at, last_used_at, revoked_at, "
-        "collection_scope, can_write, expires_at, allowlist, use_count, can_overwrite_uploads"
+        "collection_scope, can_write, expires_at, allowlist, use_count, can_overwrite_uploads, "
+        "enclave_trusted, classification_ceiling"
     )
 
     def list_all_mcp_tokens(self) -> List[Dict[str, Any]]:

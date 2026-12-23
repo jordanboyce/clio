@@ -43,10 +43,12 @@ __all__ = [
 # MAR-D kinds read by name (content still checked); .sql is sniffed instead.
 MARD_EXTENSIONS = frozenset("." + k.lower() for k in READ_KINDS)
 MEF_EXTENSIONS = frozenset({".xml", ".opsa", ".mef", ".opsa-mef"})
+OPENPRA_EXTENSIONS = frozenset({".json"})
+SAPHIRE9_SQLITE_EXTENSIONS = frozenset({".sqlite", ".sqlite3", ".db", ".saphire"})
 # Accepted by name alone at an upload gate; the reader checks the content.
 NAMED_EXTENSIONS = (MARD_EXTENSIONS - {".sql"}) | {".opsa", ".mef", ".opsa-mef"}
 # Something else unless the content says PRA.
-SNIFFED_EXTENSIONS = frozenset({".sql", ".xml", ".zip"})
+SNIFFED_EXTENSIONS = frozenset({".sql", ".xml", ".zip", ".json"}) | SAPHIRE9_SQLITE_EXTENSIONS
 
 _HEAD_BYTES = 8192
 _ROOT = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)")
@@ -97,18 +99,34 @@ def _is_mef_head(head: bytes) -> bool:
     return root == "report" and b"sum-of-products" in head
 
 
+def _is_openpra_head(head: bytes) -> bool:
+    from adapters.pra_saphire.readers.openpra_json import looks_like_openpra_json
+
+    return looks_like_openpra_json(head)
+
+
+def _is_saphire9_sqlite_head(head: bytes) -> bool:
+    from adapters.pra_saphire.readers.saphire9_sqlite import SQLITE_MAGIC
+
+    return bool(head and head.startswith(SQLITE_MAGIC))
+
+
 def pra_kind(name: str, head: bytes) -> Optional[str]:
-    """'mef', 'mard' or None for a file (not a zip) judged by name and first bytes."""
+    """'mef', 'mard', 'openpra', 'saphire9_sqlite' or None for a file judged by name and bytes."""
     ext = _ext(name)
     if ext in MEF_EXTENSIONS:
         return "mef" if _is_mef_head(head) else None
+    if ext in OPENPRA_EXTENSIONS:
+        return "openpra" if _is_openpra_head(head) else None
+    if ext in SAPHIRE9_SQLITE_EXTENSIONS:
+        return "saphire9_sqlite" if _is_saphire9_sqlite_head(head) else None
     if ext in MARD_EXTENSIONS:
         return "mard" if looks_like_mard(decode(head), ext[1:].upper()) else None
     return None
 
 
 def _member_kind(name: str, zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> Optional[str]:
-    """What one zip member is: 'mef', 'mard', 'other-mard' (accepted, not read), 'skip' or None."""
+    """What one zip member is: 'mef', 'mard', 'openpra', 'other-mard' (accepted, not read), 'skip' or None."""
     base = PurePosixPath(name).name
     if info.is_dir() or _JUNK.search(name) or not base:
         return "skip"
@@ -118,7 +136,7 @@ def _member_kind(name: str, zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> Optio
     if kind in OTHER_KINDS:
         return "other-mard"
     ext = _ext(base)
-    if ext not in MEF_EXTENSIONS and ext not in MARD_EXTENSIONS:
+    if ext not in MEF_EXTENSIONS and ext not in MARD_EXTENSIONS and ext not in OPENPRA_EXTENSIONS:
         return None
     try:
         with zf.open(info) as member:
@@ -138,7 +156,7 @@ def _zip_members(zf: zipfile.ZipFile) -> Optional[List[tuple]]:
             return None
         if kind == "skip":
             continue
-        if kind in ("mef", "mard"):
+        if kind in ("mef", "mard", "openpra"):
             readable = True
             kinds.add(kind)
         else:
@@ -163,7 +181,11 @@ def is_pra_file(path: PathLike) -> bool:
     ext = _ext(path.name)
     if ext == ".zip":
         return _zip_is_pra(path)
-    if ext not in MEF_EXTENSIONS and ext not in MARD_EXTENSIONS:
+    if ext in SAPHIRE9_SQLITE_EXTENSIONS:
+        from adapters.pra_saphire.readers.saphire9_sqlite import looks_like_saphire9_sqlite_path
+
+        return looks_like_saphire9_sqlite_path(path)
+    if ext not in MEF_EXTENSIONS and ext not in MARD_EXTENSIONS and ext not in OPENPRA_EXTENSIONS:
         return False
     try:
         with open(path, "rb") as f:
@@ -182,6 +204,17 @@ def is_pra_upload(filename: str, fileobj: BinaryIO) -> bool:
         fileobj.seek(0)
         if ext == ".zip":
             return _zip_is_pra(fileobj)
+        if ext in SAPHIRE9_SQLITE_EXTENSIONS:
+            from adapters.pra_saphire.readers.saphire9_sqlite import (
+                SQLITE_MAGIC,
+                looks_like_saphire9_sqlite_bytes,
+            )
+
+            head = fileobj.read(len(SQLITE_MAGIC))
+            if head != SQLITE_MAGIC:
+                return False
+            fileobj.seek(0)
+            return looks_like_saphire9_sqlite_bytes(fileobj.read())
         return pra_kind(filename, fileobj.read(_HEAD_BYTES)) is not None
     except (OSError, ValueError):
         return False
@@ -202,8 +235,8 @@ def _zip_sources(path: Path) -> List[Source]:
             members = _zip_members(zf)
             if members is None:
                 raise PraFormatError(
-                    f"{path.name} is not a PRA export: every file in it must be an Open-PSA (.xml) or "
-                    f"SAPHIRE MAR-D file of one model.")
+                    f"{path.name} is not a PRA export: every file in it must be an Open-PSA (.xml), "
+                    f"OpenPRA (.json), or SAPHIRE MAR-D file of one model.")
             total = sum(info.file_size for info, _ in members)
             if cap and total > cap:
                 raise PraFormatError(
@@ -217,7 +250,7 @@ def _zip_sources(path: Path) -> List[Source]:
 
 
 def read_sources(sources: List[Source]) -> PraModel:
-    """One model from in-memory files, all MEF or all MAR-D."""
+    """One model from in-memory files, all MEF, all MAR-D, all OpenPRA JSON, or SAPHIRE 9 SQLite."""
     if not sources:
         raise PraFormatError("No PRA files were given.")
     check_size(sources)
@@ -237,12 +270,22 @@ def read_sources(sources: List[Source]) -> PraModel:
             raise PraFormatError(f"{name} is not an Open-PSA model: its root element is not <opsa-mef>.")
         if found is None:
             raise PraFormatError(
-                f"{name} is not an Open-PSA model (an XML file whose root is <opsa-mef>) or a SAPHIRE "
-                f"MAR-D export (.FTL, .BEI, .ETL, ... starting with a 'PROJECT =' header).")
+                f"{name} is not an Open-PSA model (an XML file whose root is <opsa-mef>), an OpenPRA "
+                f"JSON model, a SAPHIRE 9 SQLite project, or a SAPHIRE MAR-D export (.FTL, .BEI, .ETL, ...).")
         kinds.add(found)
     if len(kinds) > 1:
-        raise PraFormatError("These files mix Open-PSA and SAPHIRE MAR-D; one model is one or the other.")
-    return read_mef(sources) if kinds == {"mef"} else read_mard(sources)
+        raise PraFormatError("These files mix PRA formats; one model must be a single format.")
+    if kinds == {"mef"}:
+        return read_mef(sources)
+    if kinds == {"openpra"}:
+        from adapters.pra_saphire.readers.openpra_json import read_openpra_json
+
+        return read_openpra_json(sources)
+    if kinds == {"saphire9_sqlite"}:
+        from adapters.pra_saphire.readers.saphire9_sqlite import read_saphire9_sqlite
+
+        return read_saphire9_sqlite(sources)
+    return read_mard(sources)
 
 
 def read_pra_file(path: PathLike) -> PraModel:

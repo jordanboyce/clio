@@ -309,13 +309,13 @@ def test_sniffing_by_content(tmp_path):
 def test_zip_export_becomes_one_model(tmp_path):
     members = {f"MINI-PWR_Subs/{p.name}": p.read_bytes() for p in MARD.iterdir()}
     members["README.txt"] = b"SAPHIRE export"
-    members["MINI-PWR_Subs/MINI-PWR.BEA"] = b"MINI-PWR =\r\n"
+    members["MINI-PWR_Subs/MINI-PWR.FTA"] = b"MINI-PWR =\r\n"
     members["MINI-PWR_Subs/"] = b""
     path = _zip(tmp_path / "mini.zip", members)
     assert is_pra_file(path)
     m = read_pra_file(path)
     assert m.counts()["gates"] == 7 and m.counts()["cut_set_lists"] == 2
-    assert any("MINI-PWR.BEA" in w and "not read" in w for w in m.warnings)
+    assert any("MINI-PWR.FTA" in w and "not read" in w for w in m.warnings)
     mef = _zip(tmp_path / "mef.zip", {"model/flight.xml": MEF.read_bytes(), "model/report.xml": REPORT.read_bytes()})
     assert read_pra_file(mef).cut_sets_for("LossOfHydraulics") is not None
 

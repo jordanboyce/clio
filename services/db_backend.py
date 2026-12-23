@@ -258,6 +258,8 @@ class DatabaseBackend(ABC):
         row["can_overwrite_uploads"] = bool(row.get("can_overwrite_uploads"))
         row["use_count"] = int(row.get("use_count") or 0)
         row.setdefault("expires_at", None)
+        row["enclave_trusted"] = bool(row.get("enclave_trusted"))
+        row["classification_ceiling"] = str(row.get("classification_ceiling") or "PUBLIC").upper()
         return row
 
     @abstractmethod
@@ -268,6 +270,8 @@ class DatabaseBackend(ABC):
         expires_at: Optional[str] = None,
         allowlist: bool = False,
         can_overwrite_uploads: bool = False,
+        enclave_trusted: bool = False,
+        classification_ceiling: str = "PUBLIC",
     ) -> Dict[str, Any]:
         """collection_scope: ids of *restricted* collections this token may
         reach over MCP. Restricted collections are otherwise never exposed

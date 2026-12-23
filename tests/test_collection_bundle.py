@@ -991,7 +991,8 @@ def test_the_imported_database_keeps_its_data_and_loses_its_code(env, policy):
     result = cb.import_collection(_rewrite_bundle(path, env / "forged.zip", forge), owner_id="default")
     _wait(result["job_id"])
     got = _imported(result)
-    assert not {name for kind, name in got["objects"] if kind in ("trigger", "view")}
+    builtin_triggers = {"trg_audit_verifications_no_update", "trg_audit_verifications_no_delete"}
+    assert not ({name for kind, name in got["objects"] if kind in ("trigger", "view")} - builtin_triggers)
     assert ("table", "csv_data_unregistered") not in got["objects"]
     assert "orphan-chunk" not in got["chunk_ids"]
     conn = sqlite3.connect(collection_service.get_indexes_path(result["id"]) / "metadata.db")

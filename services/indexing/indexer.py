@@ -67,6 +67,9 @@ class PreparedDocument:
     file_size: Optional[int] = None
     # v3.9: pictures pulled out of the file, written beside it on persist.
     figures: List[figure_extractor.ExtractedFigure] = field(default_factory=list)
+    # v4.0: optional page texts & path for deterministic citation_spans + PDF bboxes.
+    page_texts: Optional[dict] = None
+    document_path: Optional[Path] = None
 
 
 class ChunkBatcher:
@@ -167,8 +170,12 @@ def delete_pra_models(index_dir: Path, document_ids: List[str]) -> None:
 
 
 def pra_source_format(model) -> str:
-    """The documents row's source_format for a PRA model: "pra-mef" or "pra-mard"."""
-    return {"open-psa-mef": "pra-mef", "saphire-mard": "pra-mard"}.get(model.source_format, "pra")
+    """The documents row's source_format for a PRA model: 'pra-mef', 'pra-mard', or 'pra-openpra'."""
+    return {
+        "open-psa-mef": "pra-mef",
+        "saphire-mard": "pra-mard",
+        "openpra-json": "pra-openpra",
+    }.get(model.source_format, "pra")
 
 
 class DocumentIndexer:
@@ -625,6 +632,17 @@ class DocumentIndexer:
             file_size=self._file_size(document_path),
         )
         figures.store_figures(self.vector_store.metadata_store, self.figures_dir, document_id, doc_figures)
+        self._persist_traceability(
+            document_id=document_id,
+            filename=filename,
+            chunks=chunks,
+            page_texts=page_texts,
+            document_path=document_path,
+            source_format=source_format,
+            content_hash=content_hash,
+            uploaded_by=uploaded_by,
+            indexed_at=indexed_at,
+        )
         report("saving", 100, f"Saved {num_chunks} chunks")
 
         # Create metadata with v3.0 fields
@@ -760,7 +778,75 @@ class DocumentIndexer:
             policy_flags=policy_flags,
             file_size=self._file_size(document_path),
             figures=doc_figures,
+            page_texts=page_texts,
+            document_path=document_path,
         )
+
+    def _persist_traceability(
+        self,
+        *,
+        document_id: str,
+        filename: str,
+        chunks: List[ChunkMetadata],
+        page_texts: Optional[dict] = None,
+        document_path: Optional[Path] = None,
+        source_format: Optional[str] = None,
+        content_hash: Optional[str] = None,
+        uploaded_by: Optional[str] = None,
+        indexed_at: Optional[str] = None,
+    ) -> None:
+        """Persist v4.0 ``document_revisions`` and deterministic ``citation_spans`` (including PDF bboxes)."""
+        try:
+            import hashlib
+            from services.adapters import adapter_registry
+            from services.span_builder import build_citation_spans
+
+            meta_store = self.vector_store.metadata_store
+            doc_info = meta_store.get_document_info(document_id) or {}
+            doc_sha = (
+                content_hash
+                or doc_info.get("content_hash")
+                or hashlib.sha256(f"{document_id}:{filename}".encode("utf-8")).hexdigest()
+            )
+            sample_text = ""
+            if page_texts:
+                first_key = next(iter(page_texts))
+                sample_text = str(page_texts.get(first_key) or "")[:1500]
+            elif chunks:
+                sample_text = str(chunks[0].text or "")[:1500]
+            doc_type = (
+                "pra_model"
+                if (source_format or "").startswith("pra")
+                else adapter_registry.infer_doc_type(filename, sample_text)
+            )
+            meta_store.traceability.upsert_document_revision(
+                document_id=document_id,
+                filename=filename,
+                content_sha256=doc_sha,
+                doc_type=doc_type,
+                is_active=not bool(doc_info.get("superseded_by")),
+                classification=doc_info.get("classification"),
+                ingested_by=uploaded_by,
+                ingested_at=indexed_at,
+            )
+            if chunks:
+                spans = build_citation_spans(
+                    document_id=document_id,
+                    doc_sha256=doc_sha,
+                    chunks=chunks,
+                    page_texts=page_texts,
+                    pdf_path=document_path,
+                    source_format=source_format,
+                )
+                meta_store.traceability.upsert_citation_spans(spans)
+                # Refresh BM25 v4 weighted section/identifier columns using carried section_paths
+                bm25_entries = [
+                    (sp["chunk_id"], sp["excerpt_text"], sp.get("section_path"), sp.get("extracted_tags"))
+                    for sp in spans
+                ]
+                self.vector_store.bm25_index.add_documents_batch(bm25_entries)
+        except Exception as exc:  # pragma: no cover - traceability enrichment must never break ingest
+            logger.warning("Traceability metadata skipped for %s: %s", filename, exc)
 
     def index_prepared_documents(
         self,
@@ -832,6 +918,17 @@ class DocumentIndexer:
         ])
         for p in prepared:
             figures.store_figures(self.vector_store.metadata_store, self.figures_dir, p.document_id, p.figures)
+            self._persist_traceability(
+                document_id=p.document_id,
+                filename=p.filename,
+                chunks=p.chunks,
+                page_texts=p.page_texts,
+                document_path=p.document_path,
+                source_format=p.source_format,
+                content_hash=p.content_hash,
+                uploaded_by=p.uploaded_by,
+                indexed_at=indexed_at,
+            )
 
         return [
             DocumentMetadata(
@@ -1080,6 +1177,23 @@ class DocumentIndexer:
         )
         metadata_store.add_document(num_pages=len(page_texts), num_chunks=num_chunks,
                                     upload_timestamp=indexed_at, **common)
+        self._persist_traceability(
+            document_id=document_id,
+            filename=filename,
+            chunks=chunks,
+            page_texts=page_texts,
+            document_path=document_path,
+            source_format=source_format,
+            content_hash=content_hash,
+            uploaded_by=uploaded_by,
+            indexed_at=indexed_at,
+        )
+        try:
+            from adapters.pra_saphire.registry_sync import sync_pra_model_entities
+
+            sync_pra_model_entities(metadata_store.db_path, document_id, model)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("PRA entity registry sync skipped for %s: %s", filename, exc)
         report("saving", 100, f"Saved {num_chunks} chunks")
         logger.info(
             f"Indexed PRA model {filename} ({source_format}): {counts}, {len(model.warnings)} warnings, "

@@ -108,6 +108,8 @@ ACTIONS: List[str] = [
     "auth.sign_in_failed",      # a credential refused (password, token, app key, identity assertion)
     "auth.lockout",             # an address ran out of sign-in attempts (AUTH_FAILURE_LIMIT)
     "admin.remove_document",    # admin removal (optionally with hash block)
+    "trace.verified",           # immutable human verification of an entity-to-citation trace
+    "trace.stale_flagged",      # downstream entity-evidence links flagged stale by doc supersession
 ]
 
 _UNSET = object()

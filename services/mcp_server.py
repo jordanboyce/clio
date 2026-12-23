@@ -210,6 +210,29 @@ _request_mcp_byok: ContextVar[dict[str, str | None]] = ContextVar(
     "clio_request_mcp_byok", default={}
 )
 
+# Enclave-trusted MCP token policy (Sprint 2): untrusted MCP tokens remain
+# clamped to PUBLIC and marked outside_consumer; admin-minted enclave tokens
+# are bounded by min(token.classification_ceiling, requested_ceiling).
+_request_mcp_enclave_trusted: ContextVar[bool] = ContextVar(
+    "clio_request_mcp_enclave_trusted", default=False
+)
+_request_mcp_classification_ceiling: ContextVar[str] = ContextVar(
+    "clio_request_mcp_classification_ceiling", default="PUBLIC"
+)
+
+
+def _effective_classification_ceiling(requested: str = "PUBLIC") -> str:
+    """Return the strictest classification tier permitted for this MCP call."""
+    from services.traceability_store import CLASSIFICATION_RANKS, normalize_classification_tier
+
+    req_tier, req_rank = normalize_classification_tier(requested)
+    if not _request_mcp_enclave_trusted.get(False):
+        return "PUBLIC"
+    tok_tier, tok_rank = normalize_classification_tier(_request_mcp_classification_ceiling.get("PUBLIC"))
+    if tok_rank <= req_rank:
+        return tok_tier
+    return req_tier
+
 _MCP_BYOK_HEADER_MAP = {
     b"x-ai-provider": "provider",
     b"x-ai-key": "key",
@@ -3588,7 +3611,217 @@ def pra_event(document_id: str, name: str, collection_id: str | None = None) -> 
                         lambda _doc, model: pra_queries.event_view(model, name))
 
 
-PRA_TOOLS = ("pra_models", "pra_fault_tree", "pra_event_tree", "pra_cut_sets", "pra_importance", "pra_event")
+@_threaded_tool(title="Search evidence", annotations=_read_only("Search evidence"))
+def search_evidence(
+    query: str,
+    doc_types: list[str] | None = None,
+    active_revision_only: bool = True,
+    classification_ceiling: str = "PUBLIC",
+    top_k: Annotated[int, Field(ge=1, le=50)] = 10,
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Search indexed evidence passages with deterministic citation IDs, document SHA-256 hashes,
+    section paths, revision metadata, and strict classification-ceiling enforcement."""
+    from services.evidence_search import search_evidence as _search_evidence
+
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    eff_ceiling = _effective_classification_ceiling(classification_ceiling)
+    payload = _search_evidence(
+        indexer,
+        query=query,
+        collection_id=resolved,
+        doc_types=doc_types,
+        active_revision_only=active_revision_only,
+        classification_ceiling=eff_ceiling,
+        top_k=top_k,
+    )
+    return _tool_response(payload, "search_evidence")
+
+
+@_threaded_tool(
+    title="Record verified trace",
+    annotations=_mutating("Record verified trace", destructive=False, idempotent=True),
+)
+def record_verified_trace(
+    entity_id: str,
+    citation_id: str,
+    reviewer_id: str,
+    rationale: str,
+    relation_type: str = "PARAMETER_BASIS",
+    target_state: Literal["UNDER_REVIEW", "ENGINEER_VERIFIED", "REJECTED"] = "ENGINEER_VERIFIED",
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Write an immutable, hash-chained human-in-the-loop verification record binding an entity
+    to a deterministic citation_id in audit_verifications."""
+    from adapters.pra_saphire import basis_linker
+
+    if not _request_mcp_can_write.get(True):
+        return _tool_response({"error": "This MCP token is read-only; can_write is required."}, "record_verified_trace")
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    verified_identity = _request_mcp_identity.get(None)
+    effective_reviewer = verified_identity or reviewer_id
+    try:
+        res = basis_linker.record_verified_trace(
+            indexer,
+            entity_id=entity_id,
+            citation_id=citation_id,
+            reviewer_id=effective_reviewer,
+            rationale=rationale,
+            relation_type=relation_type,
+            target_state=target_state,
+            collection_id=resolved,
+        )
+    except (KeyError, ValueError) as exc:
+        return _tool_response({"error": str(exc)}, "record_verified_trace")
+    return _tool_response({"collection_id": resolved, **res}, "record_verified_trace")
+
+
+@_threaded_tool(title="Look up PRA entity basis", annotations=_read_only("Look up PRA entity basis"))
+def lookup_pra_entity_basis(
+    project_id: str,
+    entity_type: str,
+    entity_id: str,
+    include_candidates: bool = True,
+    classification_ceiling: str = "PUBLIC",
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Given a SAPHIRE / OpenPRA project_id, entity_type, and native entity_id, return all linked
+    documentary basis passages, verification states, and stale-revision warnings."""
+    from adapters.pra_saphire import basis_linker
+
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    eff_ceiling = _effective_classification_ceiling(classification_ceiling)
+    try:
+        res = basis_linker.lookup_pra_entity_basis(
+            indexer,
+            project_id=project_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            collection_id=resolved,
+            include_candidates=include_candidates,
+            classification_ceiling=eff_ceiling,
+        )
+    except KeyError as exc:
+        return _tool_response({"error": str(exc)}, "lookup_pra_entity_basis")
+    return _tool_response(res, "lookup_pra_entity_basis")
+
+
+@_threaded_tool(title="Propose basis citations", annotations=_read_only("Propose basis citations"))
+def propose_basis_citations(
+    entity_metadata: dict[str, Any],
+    doc_types: list[str] | None = None,
+    classification_ceiling: str = "PUBLIC",
+    persist_drafts: bool = False,
+    top_k: Annotated[int, Field(ge=1, le=25)] = 8,
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Given unlinked PRA basic-event metadata (description, component tag, failure mode, probability),
+    run hybrid lexical+semantic+reranked search over active revisions to propose supporting citations."""
+    from adapters.pra_saphire import basis_linker
+
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    eff_ceiling = _effective_classification_ceiling(classification_ceiling)
+    can_persist = bool(persist_drafts) and bool(_request_mcp_can_write.get(True))
+    res = basis_linker.propose_basis_citations(
+        indexer,
+        entity_metadata=entity_metadata,
+        collection_id=resolved,
+        doc_types=doc_types,
+        classification_ceiling=eff_ceiling,
+        persist_drafts=can_persist,
+        top_k=top_k,
+    )
+    return _tool_response({"collection_id": resolved, "effective_classification_ceiling": eff_ceiling, **res}, "propose_basis_citations")
+
+
+@_threaded_tool(title="Evaluate change impact", annotations=_read_only("Evaluate change impact"))
+def evaluate_change_impact(
+    proposed_change_text: str,
+    target_system_tags: list[str],
+    pra_project_id: str | None = None,
+    classification_ceiling: str = "PUBLIC",
+    top_k: Annotated[int, Field(ge=1, le=20)] = 8,
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Cross-reference a proposed plant modification or procedure change against Technical
+    Specifications, UFSAR/licensing commitments, and linked PRA basic events (10 CFR 50.59/50.69 draft)."""
+    from adapters.regulatory_nrc.change_impact import evaluate_change_impact as _evaluate
+
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    eff_ceiling = _effective_classification_ceiling(classification_ceiling)
+    res = _evaluate(
+        indexer,
+        proposed_change_text=proposed_change_text,
+        target_system_tags=target_system_tags,
+        collection_id=resolved,
+        pra_project_id=pra_project_id,
+        classification_ceiling=eff_ceiling,
+        top_k=top_k,
+    )
+    return _tool_response(res, "evaluate_change_impact")
+
+
+@_threaded_tool(title="Compare document revisions", annotations=_read_only("Compare document revisions"))
+def compare_document_revisions(
+    from_doc_id: str | None = None,
+    to_doc_id: str | None = None,
+    doc_family_id: str | None = None,
+    from_rev: str | None = None,
+    to_rev: str | None = None,
+    classification_ceiling: str = "PUBLIC",
+    include_unchanged: bool = False,
+    collection_id: str | None = None,
+) -> dict[str, Any]:
+    """Compare two revisions of a technical or regulatory document section-by-section,
+    highlighting added, removed, and modified sections plus quantitative or surveillance-interval
+    deltas (e.g. '31 days -> 60 days'). Pass either (from_doc_id and to_doc_id) or doc_family_id."""
+    from adapters.regulatory_nrc.revision_diff import diff_document_revisions, diff_family_revisions
+
+    resolved = _resolve_collection_id(collection_id)
+    indexer = indexer_manager.get_indexer(resolved)
+    store = indexer.vector_store.metadata_store
+    eff_ceiling = _effective_classification_ceiling(classification_ceiling)
+    if from_doc_id and to_doc_id:
+        res = diff_document_revisions(
+            store,
+            from_doc_id,
+            to_doc_id,
+            classification_ceiling=eff_ceiling,
+            include_unchanged=include_unchanged,
+        )
+    elif doc_family_id:
+        res = diff_family_revisions(
+            store,
+            doc_family_id,
+            from_rev=from_rev,
+            to_rev=to_rev,
+            classification_ceiling=eff_ceiling,
+            include_unchanged=include_unchanged,
+        )
+    else:
+        raise ValueError("Provide either (from_doc_id and to_doc_id) or doc_family_id.")
+    return _tool_response(
+        {"collection_id": resolved, "effective_classification_ceiling": eff_ceiling, **res},
+        "compare_document_revisions",
+    )
+
+
+PRA_TOOLS = (
+    "pra_models",
+    "pra_fault_tree",
+    "pra_event_tree",
+    "pra_cut_sets",
+    "pra_importance",
+    "pra_event",
+    "lookup_pra_entity_basis",
+    "propose_basis_citations",
+    "evaluate_change_impact",
+)
 _pra_tool_objects = {name: _clio_mcp._tool_manager.get_tool(name) for name in PRA_TOOLS}
 _BASE_INSTRUCTIONS = _clio_mcp._mcp_server.instructions or ""
 
@@ -5917,6 +6150,11 @@ class ToggleableMCPApp:
         token_name_token = _request_mcp_token_name.set(state.get("mcp_token_name") or None)
         identity_token = _request_mcp_identity.set(state.get("auth_identity") or None)
         byok_token = _request_mcp_byok.set(_extract_mcp_byok_headers(scope))
+        enclave_trusted = bool(state.get("mcp_enclave_trusted", False))
+        enclave_token = _request_mcp_enclave_trusted.set(enclave_trusted)
+        ceiling_token = _request_mcp_classification_ceiling.set(
+            str(state.get("mcp_classification_ceiling") or "PUBLIC").upper() if enclave_trusted else "PUBLIC"
+        )
         # Bind the verified identity for private-collections scoping. The auth
         # middleware in main.py verifies the Access JWT and records the result
         # on the ASGI scope's state before this mount runs; MCP service tokens
@@ -5934,21 +6172,26 @@ class ToggleableMCPApp:
         groups_token = set_request_groups(state.get("auth_identity"), state.get("auth_groups") or ())
         from services import data_controls
 
-        # Whatever an agent reads goes wherever the agent runs, so every MCP
-        # request is on behalf of something outside (services/data_controls.py).
-        outside_token = data_controls.mark_outside_consumer("an MCP client")
+        # Untrusted MCP clients remain unconditionally marked as outside consumers
+        # (closing local_only collections). Admin-minted enclave-trusted tokens
+        # inside an air-gapped enclave are bounded instead by their 4-tier
+        # classification_ceiling enforced at SQL pre-filter time.
+        outside_token = None if enclave_trusted else data_controls.mark_outside_consumer("an MCP client")
         try:
             if scope["type"] == "http" and scope.get("method") == "POST":
                 await self._call_recording_activity(scope, receive, send, state)
             else:
                 await self.app(scope, receive, send)
         finally:
-            data_controls.reset_outside_consumer(outside_token)
+            if outside_token is not None:
+                data_controls.reset_outside_consumer(outside_token)
             reset_request_groups(groups_token)
             if user_token is not None:
                 from middleware.user_context import reset_request_user
 
                 reset_request_user(user_token)
+            _request_mcp_classification_ceiling.reset(ceiling_token)
+            _request_mcp_enclave_trusted.reset(enclave_token)
             _request_mcp_byok.reset(byok_token)
             _request_mcp_identity.reset(identity_token)
             _request_mcp_token_id.reset(token_id_token)

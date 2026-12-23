@@ -48,6 +48,9 @@ class MetadataStore:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._columns_lock = threading.Lock()
+        from services.traceability_store import TraceabilityStore
+
+        self.traceability = TraceabilityStore(self.db_path)
 
         self._init_db()
         self._migrate_schema()
@@ -229,6 +232,11 @@ class MetadataStore:
             conn.execute(self._DOCUMENT_FIGURES_INDEX_DDL)
             self._ensure_custom_metadata_table(conn)
             self._ensure_entity_registry_tables(conn)
+            from services.adapters import adapter_registry
+            from services.traceability_store import ensure_v4_core_tables
+
+            ensure_v4_core_tables(conn)
+            adapter_registry.ensure_all_schemas(conn)
 
             # Duplicate detection looks documents up by content_hash. Guarded
             # because a pre-v3.3 database gains the column (and this index) in
@@ -334,6 +342,11 @@ class MetadataStore:
             if current_version == "3.8":
                 self._migrate_to_v3_9(conn)
                 current_version = "3.9"
+
+            # Migration from 3.9 to 4.0 (Core traceability tables + adapter schemas)
+            if current_version == "3.9":
+                self._migrate_to_v4_0(conn)
+                current_version = "4.0"
 
             # Update schema version
             conn.execute("""
@@ -616,6 +629,20 @@ class MetadataStore:
         conn.execute(self._DOCUMENT_FIGURES_DDL)
         conn.execute(self._DOCUMENT_FIGURES_INDEX_DDL)
         logger.info("Created document_figures table")
+
+    def _migrate_to_v4_0(self, conn: sqlite3.Connection):
+        """Migrate to v4.0: Core revision lineage, citation spans, entity-evidence links,
+        hash-chained audit_verifications ledger, and registered adapter tables."""
+        from services.adapters import adapter_registry
+        from services.traceability_store import backfill_document_revisions, ensure_v4_core_tables
+
+        ensure_v4_core_tables(conn)
+        adapter_registry.ensure_all_schemas(conn)
+        backfilled = backfill_document_revisions(conn)
+        logger.info(
+            "Migrated metadata database to v4.0 traceability schema (backfilled %d document_revisions)",
+            backfilled,
+        )
 
     # ── Figures ───────────────────────────────────────────────────────────
 
@@ -1875,6 +1902,12 @@ class MetadataStore:
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_metadata'"
                 ).fetchone():
                     conn.execute(f"DELETE FROM document_metadata WHERE document_id IN ({doc_marks})", docs)
+
+                from services.adapters import adapter_registry
+                from services.traceability_store import delete_traceability_for_documents
+
+                delete_traceability_for_documents(conn, docs)
+                adapter_registry.notify_document_deleted(conn, docs)
 
                 # Anything that was marked as replaced by these documents is
                 # current again: a pointer at a document that no longer exists

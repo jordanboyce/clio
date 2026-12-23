@@ -322,6 +322,8 @@ class PostgresBackend(DatabaseBackend):
                 cur.execute("ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS use_count INTEGER NOT NULL DEFAULT 0")
                 # The grant to replace a source a person uploaded — mirrors SQLite.
                 cur.execute("ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS can_overwrite_uploads BOOLEAN NOT NULL DEFAULT FALSE")
+                cur.execute("ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS enclave_trusted BOOLEAN NOT NULL DEFAULT FALSE")
+                cur.execute("ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS classification_ceiling TEXT NOT NULL DEFAULT 'PUBLIC'")
 
                 # Registered apps — mirrors the SQLite backend.
                 cur.execute("""
@@ -1349,20 +1351,24 @@ class PostgresBackend(DatabaseBackend):
         expires_at: Optional[str] = None,
         allowlist: bool = False,
         can_overwrite_uploads: bool = False,
+        enclave_trusted: bool = False,
+        classification_ceiling: str = "PUBLIC",
     ) -> Dict[str, Any]:
         token_id = str(uuid.uuid4())
         ts = utcnow().isoformat()
         scope_json = json.dumps(list(collection_scope)) if collection_scope else None
+        ceiling = str(classification_ceiling or "PUBLIC").upper() if enclave_trusted else "PUBLIC"
         conn = self._conn()
         try:
             with conn.cursor() as cur:
                 cur.execute(
                     """INSERT INTO mcp_tokens (id, user_id, name, token_hash, token_prefix, created_at,
                                                collection_scope, can_write, expires_at, allowlist, use_count,
-                                               can_overwrite_uploads)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s)""",
+                                               can_overwrite_uploads, enclave_trusted, classification_ceiling)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s)""",
                     (token_id, user_id, name, token_hash, token_prefix, ts, scope_json,
-                     bool(can_write), expires_at, bool(allowlist), bool(can_overwrite_uploads)),
+                     bool(can_write), expires_at, bool(allowlist), bool(can_overwrite_uploads),
+                     bool(enclave_trusted), ceiling),
                 )
             conn.commit()
             return {
@@ -1379,6 +1385,8 @@ class PostgresBackend(DatabaseBackend):
                 "allowlist": bool(allowlist),
                 "use_count": 0,
                 "can_overwrite_uploads": bool(can_overwrite_uploads),
+                "enclave_trusted": bool(enclave_trusted),
+                "classification_ceiling": ceiling,
             }
         finally:
             self._put(conn)
@@ -1390,7 +1398,7 @@ class PostgresBackend(DatabaseBackend):
                 cur.execute(
                     """SELECT id, user_id, name, token_prefix, created_at, last_used_at, revoked_at,
                               collection_scope, can_write, expires_at, allowlist, use_count,
-                              can_overwrite_uploads
+                              can_overwrite_uploads, enclave_trusted, classification_ceiling
                        FROM mcp_tokens WHERE user_id IS NOT DISTINCT FROM %s
                        ORDER BY created_at DESC""",
                     (user_id,),
@@ -1902,7 +1910,8 @@ class PostgresBackend(DatabaseBackend):
 
     _MCP_TOKEN_LISTED = (
         "id, user_id, name, token_prefix, created_at, last_used_at, revoked_at, "
-        "collection_scope, can_write, expires_at, allowlist, use_count, can_overwrite_uploads"
+        "collection_scope, can_write, expires_at, allowlist, use_count, can_overwrite_uploads, "
+        "enclave_trusted, classification_ceiling"
     )
 
     def list_all_mcp_tokens(self) -> List[Dict[str, Any]]:

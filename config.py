@@ -276,6 +276,13 @@ class Settings(BaseSettings):
     # explicitly configure on your own network. See docs/AIRGAP.md.
     offline_mode: bool = False
 
+    # Strict zero-egress enclave mode (Pillar 5). Implies offline_mode=True,
+    # locks HuggingFace/Transformers offline, disables telemetry, installs a
+    # fail-closed socket egress guard (services/airgap.py), and verifies local
+    # model/LLM readiness at startup.
+    clio_airgap_mode: bool = False
+    clio_airgap_allowed_hosts: str = ""
+
     # Where models download from, when a network blocks huggingface.co but
     # allows a mirror of it: an Artifactory or Nexus remote repository for
     # Hugging Face, or any other host serving the same API. HF_ENDPOINT is the
@@ -1301,6 +1308,12 @@ class Settings(BaseSettings):
         # Air-gap enforcement must happen before huggingface_hub/transformers
         # are imported anywhere (they read these at import time). config is the
         # first app module imported by main.py, so this is early enough.
+        if self.clio_airgap_mode:
+            self.offline_mode = True
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ["TRANSFORMERS_OFFLINE"] = "1"
+            os.environ["ANONYMIZED_TELEMETRY"] = "false"
+            os.environ["DO_NOT_TRACK"] = "1"
         if self.offline_mode:
             os.environ.setdefault("HF_HUB_OFFLINE", "1")
             os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")

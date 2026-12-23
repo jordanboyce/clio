@@ -190,4 +190,20 @@ describe('Answer evidence review', () => {
     expect(flaggedWrapper.get('[data-testid="answer-check-badge"]').text()).toContain('1 check to review')
     expect(flaggedWrapper.text()).toContain('confidential')
   })
+
+  it('appends a subtle inline [Unverified Synthesis] marker to uncited claims', () => {
+    const wrapper = mount(AnswerEvidence, {
+      props: {
+        content: 'North leads with 96 checkouts [Source 1]. South recorded 420 checkouts without a source.',
+        sources: [{ ...source, citation_id: 'cit_abcd1234abcd1234' }],
+        uncited: [{ sentence: 'South recorded 420 checkouts without a source.', missing: ['420'] }],
+        answer: true,
+      },
+    })
+    const marker = wrapper.find('[data-testid="inline-unverified-synthesis"]')
+    expect(marker.exists()).toBe(true)
+    expect(marker.text()).toBe('[Unverified Synthesis]')
+    const citeBtn = wrapper.find('button.cite-ref')
+    expect(citeBtn.attributes('data-citation-id')).toBe('cit_abcd1234abcd1234')
+  })
 })

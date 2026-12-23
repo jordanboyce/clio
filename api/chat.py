@@ -661,11 +661,46 @@ def _context_entry(i: int, r, page_figures: list | None = None) -> str:
     )
 
 
+def _span_fields_by_chunk(results) -> dict[tuple[str, str], dict]:
+    """Batch-fetch deterministic v4.0 citation span fields per (collection_id, chunk_id).
+
+    Best-effort so mocked or legacy unit tests without a traceability store never break.
+    """
+    by_col: dict[str, list[str]] = {}
+    for r, cid in results:
+        chunk_id = getattr(r, "chunk_id", None)
+        if cid and chunk_id:
+            by_col.setdefault(cid, []).append(str(chunk_id))
+    hydrated: dict[tuple[str, str], dict] = {}
+    for cid, chunk_ids in by_col.items():
+        try:
+            indexer = indexer_manager.get_indexer(cid)
+            spans = indexer.vector_store.metadata_store.traceability.get_spans_by_chunk_ids(chunk_ids)
+        except Exception:
+            continue
+        for chunk_id, sp in spans.items():
+            fields: dict = {}
+            if sp.get("citation_id"):
+                fields["citation_id"] = sp["citation_id"]
+            if sp.get("doc_sha256"):
+                fields["doc_sha256"] = sp["doc_sha256"]
+            if sp.get("revision_label"):
+                fields["revision_label"] = sp["revision_label"]
+            if sp.get("section_path"):
+                fields["section_path"] = sp["section_path"]
+            if sp.get("bbox"):
+                fields["bbox"] = sp["bbox"]
+            if fields:
+                hydrated[(cid, chunk_id)] = fields
+    return hydrated
+
+
 def _source_dicts(results, base_url: str) -> list[dict]:
     label_cache: dict = {}
     page_figures = figures.refs_for_sources(
         base_url, ((cid, r.document_id, r.page_number) for r, cid in results)
     )
+    span_fields = _span_fields_by_chunk(results)
     return [
         {
             "chunk_id": getattr(r, "chunk_id", None),
@@ -685,6 +720,7 @@ def _source_dicts(results, base_url: str) -> list[dict]:
             **({"metadata": r.metadata} if getattr(r, "metadata", None) else {}),
             **_supersede_fields(r),
             **({"instruction_text": mark} if (mark := _instruction_text(r)) else {}),
+            **span_fields.get((cid, str(getattr(r, "chunk_id", "") or "")), {}),
         }
         for r, cid in results
     ]

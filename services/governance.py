@@ -610,6 +610,17 @@ def set_document_superseded(
                  document_id=document_id, target=replaced_by,
                  detail={"filename": old.get("filename"), "replaced_by": new.get("filename"),
                          "note": row.get("superseded_note")})
+    try:
+        from services.adapters import adapter_registry
+
+        store.traceability.mark_revision_superseded(document_id, replaced_by)
+        drift_summary = adapter_registry.notify_document_superseded(
+            collection_id, store, document_id, replaced_by, actor=actor
+        )
+        if drift_summary:
+            row["drift_impact"] = drift_summary
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(f"Supersession drift propagation skipped for {document_id}: {exc}")
     return row
 
 
@@ -629,6 +640,7 @@ def clear_document_superseded(
         actor = get_request_user()
     cleared = store.clear_document_superseded(document_id)
     if cleared:
+        store.traceability.clear_revision_superseded(document_id)
         _invalidate_answers(collection_id)
         audit.record("document.supersede_cleared", actor=actor, collection_id=collection_id,
                      document_id=document_id, target=doc_info.get("superseded_by"),

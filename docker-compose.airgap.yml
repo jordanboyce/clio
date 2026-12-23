@@ -1,0 +1,83 @@
+# Clio — Zero-Egress Air-Gapped Enclave Deployment (Pillar 5)
+#
+# Ready out of the box with the preloaded GHCR BGE GPU image
+# (`ghcr.io/jordanboyce/clio:bge-gpu`), which bakes BAAI/bge-small-en-v1.5,
+# the cross-encoder reranker, and CUDA 12 libraries into /opt/clio/models/fastembed
+# and /opt/hf-cache so ZERO model downloads occur on a restricted workstation.
+#
+# Usage on a workstation or disconnected enclave:
+#   docker compose -f docker-compose.airgap.yml up -d
+#
+# With an NVIDIA GPU (layer docker-compose.gpu.yml):
+#   docker compose -f docker-compose.airgap.yml -f docker-compose.gpu.yml up -d
+#
+# Optional local Ollama sidecar inside the same internal network:
+#   docker compose -f docker-compose.airgap.yml --profile ollama up -d
+
+name: clio-airgap
+
+networks:
+  clio_enclave:
+    driver: bridge
+    internal: true
+  clio_ingress:
+    driver: bridge
+
+services:
+  clio:
+    # Defaults to the preloaded BGE GPU image so embedding/reranker models are
+    # already baked inside the image (/opt/clio/models/fastembed & /opt/hf-cache).
+    # Override CLIO_IMAGE=clio:airgap if loading a custom local tarball instead.
+    image: ${CLIO_IMAGE:-ghcr.io/jordanboyce/clio:bge-gpu}
+    container_name: clio-airgap
+    read_only: false
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8473:8473"
+    networks:
+      - clio_enclave
+      - clio_ingress
+    volumes:
+      - ./data:/app/data
+      # Note: HF_HOME (/opt/hf-cache) and /opt/clio/models/fastembed stay pointed
+      # at the image's baked-in model caches so preloaded :bge-gpu / :bge images
+      # start warm with zero downloads. Mount an external cache only if overriding.
+    environment:
+      - DATA_DIR=/app/data
+      - HOST=0.0.0.0
+      - PORT=8473
+      - BIND_ADDRESS=${BIND_ADDRESS:-127.0.0.1}
+      - CLIO_PROFILE=secure
+      - CLIO_AIRGAP_MODE=true
+      - OFFLINE_MODE=1
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+      - ANONYMIZED_TELEMETRY=false
+      - DO_NOT_TRACK=1
+      - ENABLE_PRA=true
+      - EMBEDDING_PROVIDER=local
+      # EMBEDDING_MODEL intentionally unset so the image's baked default
+      # (BAAI/bge-small-en-v1.5 on :bge-gpu / :bge) applies automatically.
+      - CLIO_AIRGAP_ALLOWED_HOSTS=${CLIO_AIRGAP_ALLOWED_HOSTS:-ollama}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - AUTH_PASSWORD=${AUTH_PASSWORD:-}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+  # Optional local LLM runtime on the internal-only enclave network (zero internet route).
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: clio-airgap-ollama
+    profiles: ["ollama"]
+    networks:
+      - clio_enclave
+    volumes:
+      - ${OLLAMA_MODELS_DIR:-./offline_models/ollama}:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

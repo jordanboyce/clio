@@ -17,9 +17,14 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
-from services.answer_check import check_answer, uncited_claims as find_uncited_claims
+from services.answer_check import (
+    annotate_claim_verification,
+    check_answer,
+    uncited_claims as find_uncited_claims,
+)
 
 SCHEMA_VERSION = "clio.evidence-packet.v1"
+SCHEMA_VERSION_V2 = "clio.evidence-packet.v2"
 
 
 def _iso_utc(timestamp: Optional[str] = None) -> str:
@@ -157,6 +162,26 @@ def verify_packet(packet: Dict[str, Any]) -> Dict[str, Any]:
             "actual": actual,
         }
 
+    schema = str(packet.get("schema") or payload.get("schema") or SCHEMA_VERSION)
+    if schema == SCHEMA_VERSION_V2:
+        out: Dict[str, Any] = {
+            "valid": True,
+            "schema": schema,
+            "bundle_kind": payload.get("bundle_kind"),
+            "digest": actual,
+            "exported_at": payload.get("exported_at"),
+            "audit_chain_valid": (payload.get("audit_chain") or {}).get("valid"),
+        }
+        if payload.get("bundle_kind") == "qa_session":
+            src_list = [s for s in (payload.get("sources") or []) if isinstance(s, dict)]
+            out["rechecked_answer_checks"] = check_answer(str(payload.get("answer") or ""), src_list)
+            out["rechecked_uncited_claims"] = find_uncited_claims(
+                str(payload.get("answer") or ""),
+                src_list,
+                context=str(payload.get("question") or ""),
+            )
+        return out
+
     src_list = [s for s in (payload.get("sources") or []) if isinstance(s, dict)]
     rechecked_cited = check_answer(str(payload.get("answer") or ""), src_list)
     rechecked_uncited = find_uncited_claims(
@@ -176,6 +201,8 @@ def verify_packet(packet: Dict[str, Any]) -> Dict[str, Any]:
 
 def render_markdown(packet: Dict[str, Any]) -> str:
     """Render an Evidence Packet as a clean, audit-ready Markdown document."""
+    if str(packet.get("schema") or "") == SCHEMA_VERSION_V2:
+        return render_bundle_markdown(packet)
     payload = packet["payload"]
     digest = packet["integrity"]["digest"]
     ver = payload["verification"]
@@ -268,3 +295,368 @@ def render_markdown(packet: Dict[str, Any]) -> str:
             lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+# ── v2 Immutable Verification Bundle (Pillar 4) ──────────────────────────
+
+
+def build_verification_bundle(
+    *,
+    bundle_kind: str,
+    collection: str = "default",
+    entity: Optional[Dict[str, Any]] = None,
+    basis_summary: Optional[Dict[str, Any]] = None,
+    links: Optional[Iterable[Dict[str, Any]]] = None,
+    verifications: Optional[Iterable[Dict[str, Any]]] = None,
+    audit_chain: Optional[Dict[str, Any]] = None,
+    question: Optional[str] = None,
+    answer: Optional[str] = None,
+    sources: Optional[Iterable[Dict[str, Any]]] = None,
+    change_impact: Optional[Dict[str, Any]] = None,
+    prompt_model_meta: Optional[Dict[str, Any]] = None,
+    deployment_profile: str = "",
+    clio_version: str = "",
+    exported_by: str = "",
+    exported_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build a canonical SHA-256-sealed v2 verification bundle for NQA-1-style review.
+
+    Supports ``pra_entity_basis``, ``qa_session``, and ``change_impact_screening``.
+    """
+    payload: Dict[str, Any] = {
+        "schema": SCHEMA_VERSION_V2,
+        "bundle_kind": str(bundle_kind),
+        "exported_at": _iso_utc(exported_at),
+        "collection": str(collection or ""),
+        "exported_by": str(exported_by or ""),
+        "deployment_profile": str(deployment_profile or ""),
+        "clio_version": str(clio_version or ""),
+        "prompt_model_meta": dict(prompt_model_meta or {}),
+    }
+
+    if entity is not None:
+        payload["entity"] = entity
+    if basis_summary is not None:
+        payload["basis_summary"] = basis_summary
+    if links is not None:
+        payload["links"] = list(links)
+    if verifications is not None:
+        payload["verifications"] = list(verifications)
+    if audit_chain is not None:
+        payload["audit_chain"] = audit_chain
+    if change_impact is not None:
+        payload["change_impact"] = change_impact
+
+    if bundle_kind == "qa_session" or question is not None or answer is not None:
+        norm_sources = _normalize_sources(sources)
+        q_str = str(question or "")
+        a_str = str(answer or "")
+        payload["question"] = q_str
+        payload["answer"] = a_str
+        payload["sources"] = norm_sources
+        payload["claim_verifications"] = annotate_claim_verification(a_str, norm_sources, context=q_str)
+        payload["answer_checks"] = check_answer(a_str, norm_sources)
+        payload["uncited_claims"] = find_uncited_claims(a_str, norm_sources, context=q_str)
+
+    # Collect classification markings across linked citations or Q&A sources.
+    markings: set[str] = set()
+    for lnk in payload.get("links") or []:
+        cit = lnk.get("citation") or {}
+        if cit.get("classification_tier"):
+            markings.add(str(cit["classification_tier"]))
+    for src in payload.get("sources") or []:
+        for key in ("classification", "sensitivity"):
+            if src.get(key):
+                markings.add(str(src[key]))
+    payload["markings"] = sorted(markings)
+
+    digest = compute_digest(payload)
+    return {
+        "schema": SCHEMA_VERSION_V2,
+        "integrity": {
+            "algorithm": "sha256",
+            "digest": digest,
+        },
+        "payload": payload,
+    }
+
+
+def render_bundle_markdown(packet: Dict[str, Any]) -> str:
+    """Render a v2 verification bundle as audit-ready Markdown."""
+    payload = packet["payload"]
+    digest = packet["integrity"]["digest"]
+    kind = payload.get("bundle_kind", "verification_bundle")
+
+    lines: List[str] = [
+        "# Clio Engineering Verification Bundle",
+        "",
+        "> Immutable, SHA-256-sealed engineering evidence package. Verify hashes and original documents before licensing or safety-basis reliance.",
+        "",
+        "## Bundle Metadata",
+        "",
+        "| Field | Value |",
+        "|---|---|",
+        f"| Schema | `{packet.get('schema', SCHEMA_VERSION_V2)}` |",
+        f"| Bundle kind | `{kind}` |",
+        f"| Exported (UTC) | `{payload.get('exported_at', '')}` |",
+        f"| Collection | `{payload.get('collection', '')}` |",
+        f"| Bundle SHA-256 | `{digest}` |",
+    ]
+    if payload.get("exported_by"):
+        lines.append(f"| Exported by | `{payload['exported_by']}` |")
+    if payload.get("markings"):
+        lines.append(f"| Markings | {', '.join(payload['markings'])} |")
+    meta = payload.get("prompt_model_meta") or {}
+    if meta:
+        meta_bits = [f"{k}={v}" for k, v in sorted(meta.items()) if v]
+        if meta_bits:
+            lines.append(f"| Model / Prompt | `{', '.join(meta_bits)}` |")
+    chain = payload.get("audit_chain")
+    if isinstance(chain, dict):
+        status_str = "VALID" if chain.get("valid") else "INVALID"
+        lines.append(
+            f"| Audit Ledger Chain | **{status_str}** ({chain.get('count', 0)} records, head `{str(chain.get('head_sha256') or 'GENESIS')[:16]}`) |"
+        )
+
+    entity = payload.get("entity")
+    if isinstance(entity, dict):
+        lines += [
+            "",
+            f"## PRA Entity: `{entity.get('native_id', '')}`",
+            "",
+            f"- **Project:** `{entity.get('project_id', '')}`",
+            f"- **Entity type:** `{entity.get('entity_type', '')}`",
+            f"- **Canonical ID:** `{entity.get('canonical_entity_id', '')}`",
+        ]
+        if entity.get("description"):
+            lines.append(f"- **Description:** {entity['description']}")
+        params = []
+        if entity.get("mean_probability") is not None:
+            params.append(f"p = {entity['mean_probability']}")
+        if entity.get("failure_rate") is not None:
+            params.append(f"lambda = {entity['failure_rate']}/h")
+        if entity.get("mission_time_hr") is not None:
+            params.append(f"mission_time = {entity['mission_time_hr']} hr")
+        if entity.get("distribution_type"):
+            params.append(f"dist = {entity['distribution_type']}")
+        if params:
+            lines.append(f"- **Parameters:** `{' | '.join(params)}`")
+        summary = payload.get("basis_summary") or {}
+        if summary:
+            lines.append(
+                f"- **Basis Status:** `{summary.get('status', 'UNKNOWN')}` "
+                f"(verified: {summary.get('verified_count', 0)}, stale: {summary.get('stale_count', 0)}, total links: {summary.get('total_links', 0)})"
+            )
+
+    links = payload.get("links") or []
+    if links:
+        lines += ["", "## Linked Documentary Evidence", ""]
+        for idx, lnk in enumerate(links, start=1):
+            cit = lnk.get("citation") or {}
+            lines.append(
+                f"### {idx}. {cit.get('filename') or cit.get('document_id', '')} (p.{cit.get('page_number', 1)}) — `{lnk.get('lifecycle_state', '')}`"
+            )
+            lines.append(
+                f"- **Citation ID:** `{cit.get('citation_id', '')}` | **Revision:** `{cit.get('revision_label') or 'Rev 1'}` "
+                f"| **Active:** `{cit.get('is_active_revision', True)}` | **Relation:** `{lnk.get('relation_type', '')}`"
+            )
+            if cit.get("doc_sha256"):
+                lines.append(f"- **Document SHA-256:** `{cit['doc_sha256']}`")
+            if cit.get("section_path"):
+                lines.append(f"- **Section:** `{cit['section_path']}`")
+            if lnk.get("verified_by"):
+                lines.append(f"- **Reviewer Sign-Off:** `{lnk['verified_by']}` at `{lnk.get('verified_at', '')}`")
+            if lnk.get("rationale"):
+                lines.append(f"- **Rationale:** {lnk['rationale']}")
+            if lnk.get("stale_warning"):
+                sw = lnk["stale_warning"]
+                lines.append(
+                    f"- **Stale Revision Warning:** Superseded by `{sw.get('superseding_filename') or sw.get('superseding_doc_id')}` "
+                    f"({sw.get('superseding_revision') or 'newer rev'})"
+                )
+            lines.append("")
+            for ex_ln in str(cit.get("excerpt") or "").splitlines() or [""]:
+                lines.append(f"> {ex_ln}")
+            lines.append("")
+
+    if payload.get("question") or payload.get("answer"):
+        lines += [
+            "",
+            "## Question & Verified Synthesis",
+            "",
+            f"**Question:** {payload.get('question', '')}",
+            "",
+            payload.get("answer", ""),
+            "",
+        ]
+        claims = payload.get("claim_verifications") or []
+        if claims:
+            lines += ["### Sentence-Level Claim Binding", ""]
+            for c in claims:
+                cids = ", ".join(c.get("citation_ids") or []) or "none"
+                lines.append(f"- `[{c.get('status')}]` (citations: `{cids}`): {c.get('sentence', '')}")
+            lines.append("")
+
+    verifications = payload.get("verifications") or []
+    if verifications:
+        lines += ["", "## Immutable Verification Sign-Off Ledger (Hash-Chained)", ""]
+        lines += ["| Seq | State | Reviewer | Role | Recorded (UTC) | Record SHA-256 |", "|---|---|---|---|---|---|"]
+        for v in verifications:
+            lines.append(
+                f"| #{v.get('sequence_num', '')} | `{v.get('new_state', '')}` | `{v.get('reviewer_id', '')}` "
+                f"| `{v.get('reviewer_role') or ''}` | `{v.get('recorded_at', '')}` | `{str(v.get('record_sha256') or '')[:16]}` |"
+            )
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _pdf_escape(text: str) -> str:
+    # Keep PDF Type1 WinAnsi safe ASCII text so offline rendering never fails on Unicode symbols.
+    safe = (
+        str(text or "")
+        .replace("\u2014", "--")
+        .replace("\u2013", "-")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2026", "...")
+        .replace("\u00b7", " | ")
+        .replace("\u2192", "->")
+    )
+    safe = safe.encode("ascii", "replace").decode("ascii")
+    return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _wrap_ascii(text: str, width: int) -> List[str]:
+    out: List[str] = []
+    for raw_line in str(text or "").splitlines() or [""]:
+        line = raw_line.rstrip()
+        if not line:
+            out.append("")
+            continue
+        while len(line) > width:
+            cut = line.rfind(" ", 0, width)
+            if cut <= 0:
+                cut = width
+            out.append(line[:cut].rstrip())
+            line = line[cut:].lstrip()
+        out.append(line)
+    return out
+
+
+def render_bundle_pdf(packet: Dict[str, Any]) -> bytes:
+    """Render an Evidence Packet (v1 or v2) into a self-contained offline PDF 1.4 document.
+
+    Pure Python standard library only (Type1 Helvetica / Helvetica-Bold / Courier);
+    zero external binaries, fonts, or network calls so it works inside strict air-gap enclaves.
+    """
+    md_text = render_markdown(packet)
+    digest = str((packet.get("integrity") or {}).get("digest") or "")
+
+    # Convert Markdown lines into typed (font, size, text) rows for clean PDF layout.
+    styled_rows: List[tuple[str, int, str]] = []
+    for raw in md_text.splitlines():
+        s = raw.strip()
+        if s.startswith("# "):
+            styled_rows.append(("F2", 15, s[2:].strip()))
+            styled_rows.append(("F1", 6, ""))
+        elif s.startswith("## "):
+            styled_rows.append(("F1", 6, ""))
+            styled_rows.append(("F2", 12, s[3:].strip()))
+        elif s.startswith("### "):
+            styled_rows.append(("F1", 4, ""))
+            styled_rows.append(("F2", 10, s[4:].strip()))
+        elif s.startswith("|---"):
+            continue
+        elif s.startswith("|") and s.endswith("|"):
+            cells = [c.strip().replace("`", "").replace("**", "") for c in s.strip("|").split("|")]
+            row_txt = "  |  ".join(cells)
+            for wl in _wrap_ascii(row_txt, 88):
+                styled_rows.append(("F3", 8, wl))
+        elif s.startswith("> "):
+            body = s[2:].replace("`", "").replace("**", "")
+            for wl in _wrap_ascii(body, 86):
+                styled_rows.append(("F3", 8, "  " + wl))
+        elif not s:
+            styled_rows.append(("F1", 6, ""))
+        else:
+            clean = s.replace("`", "").replace("**", "")
+            for wl in _wrap_ascii(clean, 92):
+                styled_rows.append(("F1", 9, wl))
+
+    # Paginate on US Letter (612 x 792 pt), margins 48 pt, footer at y=30 pt.
+    pages_ops: List[List[str]] = []
+    cur_ops: List[str] = []
+    y = 744
+    min_y = 54
+
+    for font, size, text in styled_rows:
+        line_h = size + 4
+        if y - line_h < min_y:
+            pages_ops.append(cur_ops)
+            cur_ops = []
+            y = 744
+        if text:
+            cur_ops.append(f"BT /{font} {size} Tf 48 {y} Td ({_pdf_escape(text)}) Tj ET")
+        y -= line_h
+    if cur_ops or not pages_ops:
+        pages_ops.append(cur_ops)
+
+    total_pages = len(pages_ops)
+    for idx, ops in enumerate(pages_ops, start=1):
+        footer = f"Clio Verification Bundle  |  SHA-256: {digest[:24]}...  |  Page {idx} of {total_pages}"
+        ops.append(f"BT /F3 7 Tf 48 28 Td ({_pdf_escape(footer)}) Tj ET")
+
+    # Assemble minimal, spec-compliant PDF 1.4 object table.
+    # 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Courier,
+    # followed by pairs of (Content stream, Page dict).
+    objects: List[bytes] = []
+    page_obj_nums: List[int] = []
+    base_obj = 6
+    for i in range(total_pages):
+        page_obj_nums.append(base_obj + i * 2 + 1)
+
+    kids_str = " ".join(f"{n} 0 R" for n in page_obj_nums)
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objects.append(f"<< /Type /Pages /Kids [ {kids_str} ] /Count {total_pages} >>".encode("ascii"))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+
+    for i, ops in enumerate(pages_ops):
+        content_num = base_obj + i * 2
+        stream_bytes = ("\n".join(ops) + "\n").encode("ascii")
+        objects.append(
+            f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"endstream"
+        )
+        page_dict = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> "
+            f"/Contents {content_num} 0 R >>"
+        ).encode("ascii")
+        objects.append(page_dict)
+
+    buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: List[int] = [0]
+    for obj_num, body in enumerate(objects, start=1):
+        offsets.append(len(buf))
+        buf.extend(f"{obj_num} 0 obj\n".encode("ascii"))
+        buf.extend(body)
+        buf.extend(b"\nendobj\n")
+
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    buf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(buf)
+

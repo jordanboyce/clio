@@ -5,6 +5,7 @@
 # How to run it
 docker-compose.onprem.yml
 docker-compose.hardened.yml
+docker-compose.airgap.yml
 docker-compose.proxy.yml
 docker-compose.gpu.yml
 docker/nginx/clio.conf.template
@@ -12,6 +13,12 @@ docker/nginx/clio.conf.template
 
 # How to check it
 scripts/check_deployment.sh
+
+# SAPHIRE desktop bridge (clio:// deep links & SAPHIRE 9 upgrade guide)
+scripts/saphire_bridge/clio_uri_handler.py
+scripts/saphire_bridge/register_clio_protocol.ps1
+scripts/saphire_bridge/clio-uri.desktop
+scripts/saphire_bridge/README.md
 
 # The guides, with the ones they link to
 docs/ENTERPRISE.md

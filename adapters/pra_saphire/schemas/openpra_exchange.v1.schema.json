@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clio.local/schemas/openpra-exchange.v1.json",
+  "title": "Clio OpenPRA / SAPHIRE Model Exchange",
+  "type": "object",
+  "required": ["schema_version", "project_id", "model_name", "source_format", "entities"],
+  "properties": {
+    "schema_version": { "const": "openpra-exchange.v1" },
+    "project_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+    "model_name": { "type": "string" },
+    "model_revision": { "type": "string" },
+    "description": { "type": "string" },
+    "source_format": { "enum": ["saphire-mard", "open-psa-mef", "openpra-json"] },
+    "source_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "quantification_notice": { "type": "string" },
+    "entities": {
+      "type": "object",
+      "properties": {
+        "initiating_events": { "type": "array", "items": { "$ref": "#/$defs/BasicOrInitiatingEvent" } },
+        "basic_events": { "type": "array", "items": { "$ref": "#/$defs/BasicOrInitiatingEvent" } },
+        "house_events": { "type": "array", "items": { "$ref": "#/$defs/HouseEvent" } },
+        "fault_trees": { "type": "array", "items": { "$ref": "#/$defs/FaultTree" } },
+        "event_trees": { "type": "array", "items": { "$ref": "#/$defs/EventTree" } },
+        "end_states": { "type": "object", "additionalProperties": { "type": "string" } },
+        "ccf_groups": { "type": "array", "items": { "$ref": "#/$defs/CCFGroup" } },
+        "minimal_cut_sets": { "type": "array", "items": { "$ref": "#/$defs/MinimalCutSet" } }
+      }
+    }
+  },
+  "$defs": {
+    "BasicOrInitiatingEvent": {
+      "type": "object",
+      "required": ["native_id"],
+      "properties": {
+        "native_id": { "type": "string" },
+        "entity_type": { "enum": ["InitiatingEvent", "BasicEvent", "HouseEvent", "HumanErrorEvent"] },
+        "description": { "type": "string" },
+        "system_tag": { "type": ["string", "null"] },
+        "component_tag": { "type": ["string", "null"] },
+        "failure_mode": { "type": ["string", "null"] },
+        "calc_type": { "type": ["string", "null"] },
+        "mean_probability": { "type": ["number", "null"], "minimum": 0 },
+        "failure_rate_per_hr": { "type": ["number", "null"], "minimum": 0 },
+        "mission_time_hr": { "type": ["number", "null"], "minimum": 0 },
+        "distribution": {
+          "type": ["object", "null"],
+          "properties": {
+            "type": { "type": "string" },
+            "params": { "type": "object" }
+          }
+        },
+        "ccf_group_id": { "type": ["string", "null"] },
+        "hep_method": { "type": ["string", "null"] },
+        "attributes": { "type": "object" }
+      }
+    },
+    "HouseEvent": {
+      "type": "object",
+      "required": ["native_id"],
+      "properties": {
+        "native_id": { "type": "string" },
+        "state": { "type": "boolean" },
+        "description": { "type": "string" }
+      }
+    },
+    "FaultTree": {
+      "type": "object",
+      "required": ["native_id", "gates"],
+      "properties": {
+        "native_id": { "type": "string" },
+        "description": { "type": "string" },
+        "top_gate": { "type": ["string", "null"] },
+        "gates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["native_id", "gate_type", "inputs"],
+            "properties": {
+              "native_id": { "type": "string" },
+              "gate_type": { "enum": ["and", "or", "atleast", "not", "xor", "nand", "nor", "transfer", "other"] },
+              "k": { "type": ["integer", "null"] },
+              "inputs": { "type": "array", "items": { "type": "string" } },
+              "description": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "EventTree": {
+      "type": "object",
+      "required": ["native_id", "sequences"],
+      "properties": {
+        "native_id": { "type": "string" },
+        "description": { "type": "string" },
+        "initiating_event": { "type": ["string", "null"] },
+        "functional_events": { "type": "array", "items": { "type": "string" } },
+        "sequences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["native_id"],
+            "properties": {
+              "native_id": { "type": "string" },
+              "path": { "type": "array", "items": { "type": "object" } },
+              "logic": { "type": "array", "items": { "type": "string" } },
+              "end_state": { "type": ["string", "null"] },
+              "transfer": { "type": ["string", "null"] },
+              "frequency": { "type": ["number", "null"] },
+              "description": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "CCFGroup": {
+      "type": "object",
+      "required": ["native_id", "model_type", "member_events"],
+      "properties": {
+        "native_id": { "type": "string" },
+        "model_type": { "type": "string" },
+        "parameters": { "type": "object" },
+        "member_events": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" }
+      }
+    },
+    "MinimalCutSet": {
+      "type": "object",
+      "required": ["context", "events"],
+      "properties": {
+        "context": { "type": "string" },
+        "kind": { "enum": ["fault_tree", "sequence", "end_state"] },
+        "event_tree": { "type": ["string", "null"] },
+        "rank": { "type": "integer", "minimum": 1 },
+        "events": { "type": "array", "items": { "type": "string" } },
+        "probability": { "type": ["number", "null"] },
+        "share": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

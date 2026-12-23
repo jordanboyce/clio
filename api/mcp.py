@@ -33,6 +33,9 @@ class MCPTokenRequest(BaseModel):
     allowlist: StrictBool = False
     # Lets agents replace a source a person uploaded. Needs can_write.
     can_overwrite_uploads: StrictBool = False
+    # In-enclave trust + hierarchical classification ceiling for air-gapped desktop/agent integrations.
+    enclave_trusted: StrictBool = False
+    classification_ceiling: str = Field("PUBLIC", max_length=40)
 
 
 @router.get(
@@ -231,11 +234,22 @@ async def create_mcp_token(body: MCPTokenRequest, user_id: Optional[str] = Depen
         if cid and cid not in scope:
             scope.append(cid)
 
+    if body.enclave_trusted:
+        from services import admins
+        from config import settings as _settings
+        if _settings.private_collections and user_id and not admins.is_admin(user_id):
+            raise HTTPException(
+                status_code=403,
+                detail="Only an administrator may mint an enclave-trusted MCP token.",
+            )
+
     try:
         record = mcp_tokens.generate_token(
             user_id, name, collection_scope=scope or None, can_write=can_write,
             expires_in_days=body.expires_in_days, allowlist=body.allowlist,
             can_overwrite_uploads=body.can_overwrite_uploads,
+            enclave_trusted=bool(body.enclave_trusted),
+            classification_ceiling=body.classification_ceiling,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -243,7 +257,9 @@ async def create_mcp_token(body: MCPTokenRequest, user_id: Optional[str] = Depen
                  detail={"name": record.get("name"), "collection_scope": scope or None,
                          "can_write": can_write, "expires_at": record.get("expires_at"),
                          "allowlist": bool(body.allowlist),
-                         "can_overwrite_uploads": bool(body.can_overwrite_uploads)})
+                         "can_overwrite_uploads": bool(body.can_overwrite_uploads),
+                         "enclave_trusted": bool(record.get("enclave_trusted")),
+                         "classification_ceiling": record.get("classification_ceiling")})
     return record
 
 

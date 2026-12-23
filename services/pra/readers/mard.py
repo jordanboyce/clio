@@ -34,10 +34,13 @@ from services.pra.readers.base import (PraFormatError, Source, WarningLog, check
 SOURCE_FORMAT = "saphire-mard"
 
 # The kinds this reader understands, by extension (upper case, no dot).
-READ_KINDS = ("FTL", "BEI", "BED", "FTD", "GTD", "ETL", "ETD", "ESD", "SQL", "SQC", "FTC", "ESC")
+READ_KINDS = (
+    "FTL", "BEI", "BED", "FTD", "GTD", "ETL", "ETD", "ESD", "END",
+    "BEA", "BEG", "BEH", "SQL", "SQC", "FTC", "ESC", "CSD",
+)
 # MAR-D kinds a SAPHIRE export also carries, accepted and listed as not read.
 OTHER_KINDS = frozenset({
-    "BEA", "BEC", "BECAT", "BECATW", "BECW", "BEDA", "BEG", "BEH", "BEMD", "BEMDA", "BEMT", "BEN",
+    "BEC", "BECAT", "BECATW", "BECW", "BEDA", "BEMD", "BEMDA", "BEMT", "BEN",
     "BER", "BERN", "BERW", "BET", "EGD", "EGI", "ESI", "EST", "ETA", "ETP", "ETR", "ETT", "ETY",
     "FAA", "FAC", "FAD", "FAL", "FAO", "FAS", "FAT", "FAU", "FAY", "FTA", "FTT", "FTY", "GTA",
     "HID", "MTD", "PHD", "SQA", "SQD", "SQP", "SQY", "MARD",
@@ -139,7 +142,7 @@ def looks_like_mard(text: str, kind: str = "") -> bool:
         return True
     # Cut set files: "PROJECT, TREE,RANDOM/CD" (or "PROJECT, TREE, SEQUENCE," and
     # "RANDOM/CD") and then "=" on a line of its own.
-    return (kind in ("SQC", "FTC", "ESC") and "," in first
+    return (kind in ("SQC", "FTC", "ESC", "CSD") and "," in first
             and any(line.strip().endswith("=") for line in meaningful[1:3]))
 
 
@@ -296,8 +299,8 @@ class _Builder:
     # ── descriptions ───────────────────────────────────────────────────
 
     def descriptions_file(self, kind: str, text: str) -> None:
-        trailing = {"BED": 1, "GTD": 2, "FTD": 3, "ETD": 2, "ESD": 2}[kind]
-        target = self.model.end_states if kind == "ESD" else self.descriptions[kind]
+        trailing = {"BED": 1, "GTD": 2, "FTD": 3, "ETD": 2, "ESD": 2, "END": 2}[kind]
+        target = self.model.end_states if kind in ("ESD", "END") else self.descriptions[kind]
         for line in _lines(text):
             if _is_comment(line) or line.strip().upper().startswith("^EOS") or self.header(line):
                 continue
@@ -309,6 +312,99 @@ class _Builder:
             else:
                 description = fields[1]
             target[fields[0]] = _clean(description)
+
+    def _ensure_basic_event(self, name: str) -> BasicEvent:
+        ev = self.model.basic_events.get(name) or self.model.initiating_events.get(name)
+        if ev is None:
+            ev = self.model.basic_events[name] = BasicEvent(name)
+        return ev
+
+    def bea(self, text: str) -> None:
+        """Basic event attributes (.BEA): Name, System, Component, FailureMode, Train, Location..."""
+        columns = ["name", "system_tag", "component_tag", "failure_mode", "train", "location"]
+        for line in _lines(text):
+            s = line.strip()
+            if not s or s.upper().startswith("^EOS") or self.header(line):
+                continue
+            if s.startswith("*"):
+                hdr = [re.sub(r"[^a-z0-9_]", "", f.strip().lower().replace(" ", "_")) for f in s.lstrip("*").split(",")]
+                if hdr and "name" in hdr[0]:
+                    columns = hdr
+                continue
+            fields = _split_fields(line)
+            if len(fields) < 2 or not fields[0]:
+                continue
+            ev = self._ensure_basic_event(fields[0])
+            # Support both columnar (.BEA table) and key-value (Name, Key, Value) formats
+            if len(fields) == 3 and fields[1].lower() in (
+                "system", "system_tag", "component", "component_tag", "failure_mode", "train", "location"
+            ):
+                k = fields[1].lower()
+                key_map = {"system": "system_tag", "component": "component_tag"}
+                ev.attributes[key_map.get(k, k)] = _clean(fields[2])
+            else:
+                row = dict(zip(columns, fields))
+                for src, dst in (
+                    ("system", "system_tag"),
+                    ("system_tag", "system_tag"),
+                    ("component", "component_tag"),
+                    ("component_tag", "component_tag"),
+                    ("failuremode", "failure_mode"),
+                    ("failure_mode", "failure_mode"),
+                    ("train", "train"),
+                    ("location", "location"),
+                ):
+                    val = _clean(row.get(src, ""))
+                    if val:
+                        ev.attributes[dst] = val
+
+    def beg(self, text: str) -> None:
+        """Common-Cause Failure (CCF) groups (.BEG): GroupName, ModelType, Params..., Members..."""
+        for line in _lines(text):
+            s = line.strip()
+            if _is_comment(line) or s.upper().startswith("^EOS") or self.header(line):
+                continue
+            fields = _split_fields(line)
+            if len(fields) < 2 or not fields[0]:
+                continue
+            group_id = fields[0]
+            model_type = _clean(fields[1]) or "alpha_factor"
+            members = [f.strip() for f in fields[2:] if f.strip() and not _number(f)]
+            params = [f.strip() for f in fields[2:] if f.strip() and _number(f) is not None]
+            grp_ev = self._ensure_basic_event(group_id)
+            grp_ev.calc_type = grp_ev.calc_type or "R"
+            grp_ev.attributes["is_ccf_group"] = True
+            grp_ev.attributes["ccf_model"] = model_type
+            grp_ev.attributes["ccf_members"] = members
+            if params:
+                grp_ev.attributes["ccf_params"] = [float(p) for p in params]
+            for member in members:
+                mev = self._ensure_basic_event(member)
+                mev.attributes["ccf_group_id"] = group_id
+                mev.attributes["ccf_model"] = model_type
+
+    def beh(self, text: str) -> None:
+        """Human Reliability / SPAR-H attributes (.BEH): Name, Method, PSF fields..."""
+        columns = ["name", "hep_method", "available_time", "stress", "complexity", "procedures", "ergonomics"]
+        for line in _lines(text):
+            s = line.strip()
+            if not s or s.upper().startswith("^EOS") or self.header(line):
+                continue
+            if s.startswith("*"):
+                hdr = [re.sub(r"[^a-z0-9_]", "", f.strip().lower().replace(" ", "_")) for f in s.lstrip("*").split(",")]
+                if hdr and "name" in hdr[0]:
+                    columns = hdr
+                continue
+            fields = _split_fields(line)
+            if len(fields) < 2 or not fields[0]:
+                continue
+            ev = self._ensure_basic_event(fields[0])
+            ev.calc_type = ev.calc_type or "X"
+            row = dict(zip(columns, fields))
+            ev.attributes["hep_method"] = _clean(row.get("hep_method") or row.get("method") or "SPAR-H")
+            psfs = {k: _clean(v) for k, v in row.items() if k not in ("name", "hep_method", "method") and _clean(v)}
+            if psfs:
+                ev.attributes["hra_psf"] = psfs
 
     # ── event trees ────────────────────────────────────────────────────
 
@@ -467,7 +563,11 @@ class _Builder:
             else:
                 if len(header) < 2:
                     continue
-                entry = CutSetList(header[1], kind="fault_tree" if kind == "FTC" else "end_state")
+                if kind == "CSD":
+                    cs_kind = "fault_tree" if header[1] in self.model.fault_trees else "end_state"
+                else:
+                    cs_kind = "fault_tree" if kind == "FTC" else "end_state"
+                entry = CutSetList(header[1], kind=cs_kind)
             entry.cut_sets = self._products(body)
             self.model.cut_sets.append(entry)
 
@@ -616,8 +716,14 @@ def read_mard(sources: List[Source]) -> PraModel:
             builder.ftl(text)
         elif kind == "BEI":
             builder.bei(text)
-        elif kind in ("BED", "GTD", "FTD", "ETD", "ESD"):
+        elif kind in ("BED", "GTD", "FTD", "ETD", "ESD", "END"):
             builder.descriptions_file(kind, text)
+        elif kind == "BEA":
+            builder.bea(text)
+        elif kind == "BEG":
+            builder.beg(text)
+        elif kind == "BEH":
+            builder.beh(text)
         elif kind == "ETL":
             builder.etl(text)
         elif kind == "SQL":

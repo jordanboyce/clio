@@ -37,3 +37,38 @@ export function routeHash(tab, view = null, collection = null) {
   if (tab === 'research' && view && view !== 'library' && LIBRARY_URL[view]) return `#/${name}/${LIBRARY_URL[view]}${where}`
   return `#/${name}${where}`
 }
+
+/** Parse a SAPHIRE/workbench deep-link pathname such as
+ * "/workbench/pra/G-PWR/event/AFW-MDP-A-FS?c=default&citation=cit_..."
+ * (also accepts hash-prefixed "#/workbench/pra/..."). Returns null if not a workbench path. */
+export function parseWorkbenchPath(pathname, search = '') {
+  const rawPath = String(pathname || '').replace(/^#/, '')
+  const [pathOnly, embeddedQuery = ''] = rawPath.split('?', 2)
+  const parts = pathOnly.split('/').filter(Boolean)
+  if (parts.length < 3 || parts[0] !== 'workbench' || parts[1] !== 'pra') return null
+  const project = decodeURIComponent(parts[2])
+  let eventId = null
+  let faultTree = null
+  if (parts[3] === 'event' && parts[4]) {
+    eventId = decodeURIComponent(parts.slice(4).join('/'))
+  } else if (parts[3] === 'tree' && parts[4]) {
+    faultTree = decodeURIComponent(parts.slice(4).join('/'))
+  }
+  const params = new URLSearchParams(search || embeddedQuery || '')
+  const collectionId = params.get('c') || params.get('collection_id') || 'default'
+  const citationId = params.get('citation') || null
+  return { project, eventId, faultTree, collectionId, citationId }
+}
+
+/** Build a canonical workbench deep-link URL for SAPHIRE / browser navigation. */
+export function workbenchPath({ project, eventId = null, collectionId = 'default', citationId = null } = {}) {
+  if (!project) return '/workbench/pra'
+  let path = `/workbench/pra/${encodeURIComponent(project)}`
+  if (eventId) path += `/event/${encodeURIComponent(eventId)}`
+  const params = new URLSearchParams()
+  if (collectionId) params.set('c', collectionId)
+  if (citationId) params.set('citation', citationId)
+  const qs = params.toString()
+  return qs ? `${path}?${qs}` : path
+}
+

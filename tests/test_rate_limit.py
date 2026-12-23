@@ -77,7 +77,7 @@ def test_every_route_with_a_cost_is_classified():
     fails here. Exempt: probes, docs and well-known metadata."""
     import main
 
-    exempt = ("/health", "/livez", "/readyz", "/docs", "/metrics", "/openapi.json", "/", "/.well-known/")
+    exempt = ("/health", "/livez", "/readyz", "/docs", "/metrics", "/openapi.json", "/", "/workbench/{path:path}", "/.well-known/")
     unlimited = [
         route.path for route in main.app.routes
         if getattr(route, "methods", None)

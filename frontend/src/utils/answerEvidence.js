@@ -92,7 +92,19 @@ function unsupportedNote(failure) {
   return note
 }
 
-export function renderEvidenceMarkdown(text, sources = [], checks = []) {
+function unverifiedSynthesisNote(claim) {
+  const badge = document.createElement('span')
+  badge.className = 'inline-unverified-synthesis text-warning/90 text-[11px] font-mono ms-1 whitespace-nowrap'
+  badge.dataset.testid = 'inline-unverified-synthesis'
+  const what = (claim.missing || []).join(', ')
+  badge.title = what
+    ? `Uncited specifics not found in retrieved passages: ${what}`
+    : 'Uncited claim not directly bound to a retrieved passage'
+  badge.textContent = '[Unverified Synthesis]'
+  return badge
+}
+
+export function renderEvidenceMarkdown(text, sources = [], checks = [], uncited = []) {
   const failed = new Map((checks || []).map(f => [f.group, f]))
   let group = -1
   const root = document.createElement('div')
@@ -136,7 +148,9 @@ export function renderEvidenceMarkdown(text, sources = [], checks = []) {
           button.type = 'button'
           button.className = 'cite-ref'
           button.dataset.sourceNumber = String(number)
-          button.setAttribute('aria-label', `Review source ${number}: ${sources[number - 1].filename}`)
+          const src = sources[number - 1]
+          if (src?.citation_id) button.dataset.citationId = String(src.citation_id)
+          button.setAttribute('aria-label', `Review source ${number}: ${src.filename}`)
           if (numbers.length === 1 && match[0] !== `[Source ${number}]`) button.title = match[0]
           button.textContent = `[Source ${number}]`
           return button
@@ -166,6 +180,47 @@ export function renderEvidenceMarkdown(text, sources = [], checks = []) {
       node.replaceWith(fragment)
     }
   }
+
+  // Pillar 4: quietly tag uncited sentences that state specifics absent from
+  // evidence with a subtle inline [Unverified Synthesis] marker.
+  const uncitedList = (uncited || []).filter(u => u && typeof u.sentence === 'string' && u.sentence.trim())
+  if (uncitedList.length) {
+    const remaining = [...uncitedList]
+    const proseWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const proseNodes = []
+    while (proseWalker.nextNode()) proseNodes.push(proseWalker.currentNode)
+    for (const node of proseNodes) {
+      if (!remaining.length) break
+      if (node.parentElement?.closest('a, code, pre, button, .inline-unverified-synthesis')) continue
+      const content = node.textContent || ''
+      if (!content.trim()) continue
+      // Find earliest matching uncited sentence in this text node.
+      const hits = []
+      for (let i = remaining.length - 1; i >= 0; i -= 1) {
+        const claim = remaining[i]
+        const needle = claim.sentence.replace(/…$/, '').trim()
+        if (!needle) continue
+        const idx = content.indexOf(needle)
+        if (idx !== -1) {
+          hits.push({ idx, end: idx + needle.length, claim })
+          remaining.splice(i, 1)
+        }
+      }
+      if (!hits.length) continue
+      hits.sort((a, b) => a.idx - b.idx)
+      const frag = document.createDocumentFragment()
+      let cursor = 0
+      for (const hit of hits) {
+        if (hit.end < cursor) continue
+        frag.append(content.slice(cursor, hit.end))
+        frag.append(unverifiedSynthesisNote(hit.claim))
+        cursor = hit.end
+      }
+      frag.append(content.slice(cursor))
+      node.replaceWith(frag)
+    }
+  }
+
   for (const link of root.querySelectorAll('a')) {
     link.target = '_blank'
     link.rel = 'noopener noreferrer'

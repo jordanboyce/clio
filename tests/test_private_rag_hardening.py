@@ -43,7 +43,7 @@ def test_mcp_tools_advertise_read_and_write_semantics():
     tools = asyncio.run(mcp_server._clio_mcp.list_tools())
     assert tools
     writers = {"write_document", "create_document", "append_to_document", "reindex_document",
-               "update_document_metadata"}
+               "update_document_metadata", "record_verified_trace"}
     for tool in tools:
         assert tool.annotations is not None
         assert tool.annotations.readOnlyHint is (tool.name not in writers)

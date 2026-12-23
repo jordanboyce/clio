@@ -176,9 +176,14 @@ const html = ref('')
 let renderTimer = null
 const render = () => {
   renderTimer = null
-  html.value = renderEvidenceMarkdown(props.content, props.sources, props.streaming ? [] : props.checks)
+  html.value = renderEvidenceMarkdown(
+    props.content,
+    props.sources,
+    props.streaming ? [] : props.checks,
+    props.streaming ? [] : props.uncited,
+  )
 }
-watch(() => [props.content, props.sources, props.streaming, props.checks], () => {
+watch(() => [props.content, props.sources, props.streaming, props.checks, props.uncited], () => {
   if (!props.streaming || !html.value) {
     clearTimeout(renderTimer)
     render()

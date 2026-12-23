@@ -18,6 +18,15 @@
             {{ tool.format }}<span v-if="model?.source_files?.length" :title="filesTitle"> · {{ plural(model.source_files.length, 'file') }}</span><span v-if="model?.filename"> · {{ model.filename }}</span>
           </p>
         </div>
+        <button
+          v-if="model?.name"
+          type="button"
+          class="btn btn-xs btn-primary shrink-0"
+          data-testid="pra-open-workbench"
+          @click="openWorkbench"
+        >
+          Evidence Workbench
+        </button>
       </div>
       <template v-if="model">
         <p class="text-xs text-base-content/65 tabular-nums" :class="reading ? '@max-4xl:hidden' : ''" data-testid="pra-counts">{{ countsLine(model.counts) }}</p>
@@ -224,7 +233,16 @@ const props = defineProps({
   // What the back arrow returns to ("Ask"), for its label.
   returnLabel: { type: String, default: '' },
 })
-defineEmits(['close'])
+const emit = defineEmits(['close', 'open-workbench'])
+
+function openWorkbench() {
+  if (!model.value?.name) return
+  emit('open-workbench', {
+    project: model.value.name,
+    collectionId: props.collectionId,
+    eventId: eventName.value || '',
+  })
+}
 
 const closeLabel = computed(() => (props.returnLabel ? `Back to ${props.returnLabel}` : 'Close the model'))
 

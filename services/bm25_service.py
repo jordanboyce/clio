@@ -57,7 +57,8 @@ _DIGIT_RE = re.compile(r'\d')
 # rebuilt from the stored chunk text the next time its collection opens
 # (see VectorStore._rebuild_bm25).
 # 3: identifiers are also indexed as one joined word.
-TOKENIZER_VERSION = 3
+# 4: multi-column FTS5 (text, section_tokens, identifier_tokens) with exact lexical weights.
+TOKENIZER_VERSION = 4
 
 # SQLite's default host-parameter limit is 999; stay under it for IN (...).
 _IN_CLAUSE_BATCH = 900
@@ -151,13 +152,18 @@ class BM25Index:
     def _create_fts_tables(conn: sqlite3.Connection) -> None:
         conn.execute("""
             CREATE VIRTUAL TABLE IF NOT EXISTS bm25_fts
-            USING fts5(text, tokenize='unicode61')
+            USING fts5(text, section_tokens, identifier_tokens, tokenize='unicode61')
         """)
         # Vocabulary view for stats (one row per distinct term)
         conn.execute("""
             CREATE VIRTUAL TABLE IF NOT EXISTS bm25_fts_vocab
             USING fts5vocab(bm25_fts, 'row')
         """)
+
+    @staticmethod
+    def _has_weighted_columns(conn: sqlite3.Connection) -> bool:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(bm25_fts)").fetchall()}
+        return "section_tokens" in cols and "identifier_tokens" in cols
 
     def _empty_tables(self, conn: sqlite3.Connection) -> None:
         """Remove every row, inside a transaction the caller has begun.
@@ -282,11 +288,19 @@ class BM25Index:
             deleted += len(rowids)
         return deleted
 
-    def _insert_documents(self, conn: sqlite3.Connection, documents: List[Tuple[str, str]]):
-        """Tokenize and insert (chunk_id, text) pairs, replacing existing chunk_ids."""
-        chunk_ids = [chunk_id for chunk_id, _ in documents]
+    def _insert_documents(self, conn: sqlite3.Connection, documents: List[Tuple]):
+        """Tokenize and insert ``(chunk_id, text)`` or ``(chunk_id, text, section_path, identifiers)`` tuples."""
+        from services.adapters import adapter_registry
+
+        chunk_ids = [item[0] for item in documents]
         self._delete_chunks(conn, chunk_ids)
-        for chunk_id, text in documents:
+        weighted = self._has_weighted_columns(conn)
+        for item in documents:
+            chunk_id = item[0]
+            text = item[1]
+            section_path = item[2] if len(item) > 2 else None
+            explicit_ids = item[3] if len(item) > 3 else None
+
             tokens = self._index_terms(text)
             if not tokens:
                 continue
@@ -294,29 +308,54 @@ class BM25Index:
                 "INSERT INTO bm25_docs (chunk_id, doc_length) VALUES (?, ?)",
                 (chunk_id, len(tokens)),
             )
-            conn.execute(
-                "INSERT INTO bm25_fts (rowid, text) VALUES (?, ?)",
-                (cursor.lastrowid, " ".join(tokens)),
-            )
+            if weighted:
+                if section_path is None:
+                    section_path = adapter_registry.infer_section_path(text)
+                tags = list(explicit_ids) if explicit_ids is not None else adapter_registry.extract_all_tags(text)
+                sec_toks = self._index_terms(section_path) if section_path else []
+                id_toks = self._index_terms(" ".join(tags)) if tags else []
+                conn.execute(
+                    "INSERT INTO bm25_fts (rowid, text, section_tokens, identifier_tokens) VALUES (?, ?, ?, ?)",
+                    (cursor.lastrowid, " ".join(tokens), " ".join(sec_toks), " ".join(id_toks)),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO bm25_fts (rowid, text) VALUES (?, ?)",
+                    (cursor.lastrowid, " ".join(tokens)),
+                )
 
-    def add_document(self, chunk_id: str, text: str):
+    def add_document(
+        self,
+        chunk_id: str,
+        text: str,
+        *,
+        section_path: Optional[str] = None,
+        identifiers: Optional[Iterable[str]] = None,
+    ):
         """
         Add a document/chunk to the BM25 index (replaces any existing entry).
 
         Args:
             chunk_id: Unique identifier for the chunk
             text: Text content to index
+            section_path: Optional canonical section hierarchy for weighted boost
+            identifiers: Optional extracted domain identifiers for exact lexical boost
         """
+        entry = (
+            (chunk_id, text, section_path, list(identifiers) if identifiers is not None else None)
+            if (section_path is not None or identifiers is not None)
+            else (chunk_id, text)
+        )
         with self._connect() as conn:
-            self._insert_documents(conn, [(chunk_id, text)])
+            self._insert_documents(conn, [entry])
             conn.commit()
 
-    def add_documents_batch(self, documents: List[Tuple[str, str]]):
+    def add_documents_batch(self, documents: List[Tuple]):
         """
         Add multiple documents to the index in a batch.
 
         Args:
-            documents: List of (chunk_id, text) tuples
+            documents: List of ``(chunk_id, text)`` or ``(chunk_id, text, section_path, identifiers)`` tuples
         """
         with self._connect() as conn:
             self._insert_documents(conn, documents)
@@ -350,19 +389,9 @@ class BM25Index:
         Search the index using FTS5's built-in BM25 scoring.
 
         Documents matching ANY query term are scored (OR semantics, matching
-        the previous implementation).
-
-        Args:
-            query: Search query
-            top_k: Number of results to return
-            allowed_chunk_ids: Search only these chunks (a metadata filter).
-                The restriction is applied inside the query, before the
-                limit (B5); it used to be applied in Python to every match
-                in the collection.
-
-        Returns:
-            List of (chunk_id, score) tuples, sorted by score descending.
-            Scores are positive (negated FTS5 rank; higher = better).
+        the previous implementation). When the v4 multi-column table is active,
+        section headings (2.5x) and extracted technical identifiers (4.0x)
+        receive deterministic lexical boost alongside body text (1.0x).
         """
         query_terms = self._index_terms(query)
         if not query_terms:
@@ -377,6 +406,7 @@ class BM25Index:
             if not allowed:
                 return []
             with self._connect() as conn:
+                rank_expr = "bm25(bm25_fts, 1.0, 2.5, 4.0)" if self._has_weighted_columns(conn) else "bm25(bm25_fts)"
                 conn.execute("CREATE TEMP TABLE IF NOT EXISTS allowed_chunks (chunk_id TEXT PRIMARY KEY)")
                 conn.execute("DELETE FROM temp.allowed_chunks")
                 conn.executemany("INSERT OR IGNORE INTO temp.allowed_chunks (chunk_id) VALUES (?)",
@@ -384,25 +414,26 @@ class BM25Index:
                 # A join, not "rowid IN (subquery)": FTS5 cannot use the
                 # latter and re-evaluates it (12 s for 2,000 allowed chunks
                 # in a 200,000-chunk index, against 0.15 s this way).
-                rows = conn.execute("""
-                    SELECT d.chunk_id, -bm25(bm25_fts) AS score
+                rows = conn.execute(f"""
+                    SELECT d.chunk_id, -{rank_expr} AS score
                     FROM bm25_fts
                     JOIN bm25_docs d ON d.id = bm25_fts.rowid
                     JOIN temp.allowed_chunks a ON a.chunk_id = d.chunk_id
                     WHERE bm25_fts MATCH ?
-                    ORDER BY bm25(bm25_fts)
+                    ORDER BY {rank_expr}
                     LIMIT ?
                 """, (match_expr, max(1, int(top_k)))).fetchall()
                 conn.execute("DROP TABLE temp.allowed_chunks")
             return [(chunk_id, float(score)) for chunk_id, score in rows]
 
         with self._connect() as conn:
-            rows = conn.execute("""
-                SELECT d.chunk_id, -bm25(bm25_fts) AS score
+            rank_expr = "bm25(bm25_fts, 1.0, 2.5, 4.0)" if self._has_weighted_columns(conn) else "bm25(bm25_fts)"
+            rows = conn.execute(f"""
+                SELECT d.chunk_id, -{rank_expr} AS score
                 FROM bm25_fts
                 JOIN bm25_docs d ON d.id = bm25_fts.rowid
                 WHERE bm25_fts MATCH ?
-                ORDER BY bm25(bm25_fts)
+                ORDER BY {rank_expr}
                 LIMIT ?
             """, (match_expr, max(1, int(top_k)))).fetchall()
 

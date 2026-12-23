@@ -200,6 +200,16 @@ def _strip_documents(db_path: Path, document_ids: Iterable[str]) -> List[int]:
             except sqlite3.OperationalError:
                 pass  # pre-3.9 database without figures
             try:
+                from services.traceability_store import delete_traceability_for_documents
+
+                delete_traceability_for_documents(conn, ids)
+            except sqlite3.OperationalError:
+                pass  # pre-4.0 database without traceability tables
+            try:
+                conn.execute(f"DELETE FROM pra_entities WHERE source_document_id IN ({marks})", ids)
+            except sqlite3.OperationalError:
+                pass
+            try:
                 tables = [r[0] for r in conn.execute(
                     f"SELECT table_name FROM csv_schemas WHERE document_id IN ({marks})", ids)]
                 for table in tables:
@@ -208,6 +218,17 @@ def _strip_documents(db_path: Path, document_ids: Iterable[str]) -> List[int]:
                 conn.execute(f"DELETE FROM csv_schemas WHERE document_id IN ({marks})", ids)
             except sqlite3.OperationalError:
                 pass  # no structured tables in this collection
+        # Also remove any orphan v4.0 traceability rows referencing documents not in `documents`.
+        for tbl, col in (
+            ("entity_evidence_links", "source_document_id"),
+            ("citation_spans", "document_id"),
+            ("document_revisions", "document_id"),
+            ("pra_entities", "source_document_id"),
+        ):
+            try:
+                conn.execute(f"DELETE FROM {tbl} WHERE {col} IS NOT NULL AND {col} NOT IN (SELECT document_id FROM documents)")
+            except sqlite3.OperationalError:
+                pass
         prune_orphan_rows(conn)
         prune_orphan_jobs(conn)
         try:

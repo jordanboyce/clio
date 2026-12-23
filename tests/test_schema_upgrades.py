@@ -34,13 +34,13 @@ def test_a_collection_database_from_a_newer_clio_is_refused_and_left_alone(tmp_p
     db = tmp_path / "newer" / "indexes" / "metadata.db"
     db.parent.mkdir(parents=True)
     MetadataStore(db)
-    _stamp(db, "4.0")
+    _stamp(db, "5.0")
 
     with pytest.raises(NewerSchemaError) as refused:
         MetadataStore(db)
 
-    assert "schema 4.0" in str(refused.value) and f"up to schema {SCHEMA_VERSION}" in str(refused.value)
-    assert read_version(db) == "4.0"
+    assert "schema 5.0" in str(refused.value) and f"up to schema {SCHEMA_VERSION}" in str(refused.value)
+    assert read_version(db) == "5.0"
 
 
 def test_an_older_collection_database_is_copied_aside_then_migrated(tmp_path):

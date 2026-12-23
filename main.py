@@ -48,6 +48,7 @@ from api import (
     sharing,
     system,
     tasks,
+    workbench,
 )
 
 log_format.configure(settings.log_format, settings.log_level)
@@ -262,6 +263,9 @@ async def lifespan(app: FastAPI):
     """Application lifespan manager - initialize and cleanup services."""
     async with mcp_server_lifespan():
         logger.info("Initializing Clio API...")
+        from services import airgap as _airgap
+
+        _airgap.activate_if_enabled(settings)
         _refuse_newer_databases()
         _log_renamed_settings()
         _size_worker_pools()
@@ -867,6 +871,9 @@ async def require_auth(request, call_next):
             # And its name, which is who a note says wrote it (D2): two
             # agents on tokens one person made are still two authors.
             request.state.mcp_token_name = token_record.get("name")
+            # Enclave trust & classification ceiling (Sprint 2 lattice policy).
+            request.state.mcp_enclave_trusted = bool(token_record.get("enclave_trusted"))
+            request.state.mcp_classification_ceiling = str(token_record.get("classification_ceiling") or "PUBLIC").upper()
             # Any MCP rate budget is per token, not per identity or IP.
             request.state.rate_limit_key = f"mcp-token:{token_record.get('id')}"
             return await _call_with_user_context(request, call_next)
@@ -1004,7 +1011,7 @@ async def _call_with_user_context(request, call_next):
         reset_request_groups(groups_token)
         reset_request_identity(identity_token)
 
-for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, finance, tasks, bootstrap, llamacpp):
+for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, finance, tasks, bootstrap, llamacpp, workbench):
     app.include_router(module.router)
 
 
@@ -1090,6 +1097,12 @@ async def prometheus_metrics():
 @app.get("/", response_class=HTMLResponse, tags=["ui"], include_in_schema=False)
 async def web_interface():
     """Serve the web interface."""
+    return _spa_response()
+
+
+@app.get("/workbench/{path:path}", response_class=HTMLResponse, tags=["ui"], include_in_schema=False)
+async def workbench_deep_link(path: str):
+    """Serve the Vue SPA for SAPHIRE and engineering workbench deep links."""
     return _spa_response()
 
 

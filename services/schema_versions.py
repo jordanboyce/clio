@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Optional, Tuple
 
-METADATA_SCHEMA_VERSION = "3.9"
+METADATA_SCHEMA_VERSION = "4.0"
 APP_DB_SCHEMA_VERSION = 1
 
 SNAPSHOT_DIR = "pre-upgrade"

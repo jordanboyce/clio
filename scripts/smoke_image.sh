@@ -106,9 +106,13 @@ echo "   mode=$mode top=$top reranked=$reranked"
 [ "$mode" = "semantic" ] || fail "search fell back to $mode: the embedding model did not run"
 [ "$top" = "smoke.docx" ] || fail "semantic search did not find the DOCX first (got '$top')"
 
-echo "== PRA API"
+echo "== PRA & Engineering Workbench API"
 body="$(api GET '/api/pra/models?collection_id=default')"
 echo "$body" | json 'd["models"][0]["source_format"]' | grep -qx pra-mef || fail "PRA model not listed: $body"
+wb_body="$(api GET '/api/workbench/pra/projects?collection_id=default')"
+echo "$wb_body" | json 'len(d.get("projects", []))' | grep -qx 1 || fail "Workbench PRA project not synced: $wb_body"
+ag_body="$(api GET '/api/workbench/airgap/status')"
+echo "$ag_body" | json 'len(d.get("checks", [])) >= 4' | grep -qx True || fail "Workbench airgap status failed: $ag_body"
 
 echo "== log"
 if docker logs "$NAME" 2>&1 | grep -q "Traceback"; then

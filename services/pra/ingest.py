@@ -17,7 +17,7 @@ from services.pra.model import PraModel
 
 logger = logging.getLogger(__name__)
 
-PRA_SOURCE_FORMATS = ("pra-mef", "pra-mard")
+PRA_SOURCE_FORMATS = ("pra-mef", "pra-mard", "pra-openpra")
 
 
 def is_pra_document_info(doc_info: Optional[dict]) -> bool:

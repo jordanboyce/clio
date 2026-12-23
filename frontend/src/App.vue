@@ -268,9 +268,21 @@
       <!-- Main panel -->
       <main id="main-content" ref="mainPanel" class="flex-1 flex flex-col overflow-hidden min-w-0">
 
+        <!-- Split-Pane Engineering Workbench (Pillar 6): PRA-to-Evidence traceability -->
+        <div v-if="ui.workbench" class="flex-1 min-h-0 overflow-hidden" data-testid="workbench-host">
+          <EngineeringWorkbench
+            :key="`${ui.workbench.collectionId}:${ui.workbench.project}:${ui.workbench.openedAt}`"
+            :collection-id="ui.workbench.collectionId"
+            :initial-project="ui.workbench.project"
+            :initial-event-id="ui.workbench.eventId"
+            :initial-citation-id="ui.workbench.citationId"
+            @close="ui.closeWorkbench()"
+          />
+        </div>
+
         <!-- A PRA model opened as a source: its viewer takes the main panel
              until closed; the tab underneath keeps its state (v-show). -->
-        <div v-if="ui.praViewer" class="flex-1 min-h-0 overflow-hidden" data-testid="pra-viewer-host">
+        <div v-else-if="ui.praViewer" class="flex-1 min-h-0 overflow-hidden" data-testid="pra-viewer-host">
           <PraViewer
             :key="`${ui.praViewer.collectionId}:${ui.praViewer.documentId}:${ui.praViewer.openedAt}`"
             :document-id="ui.praViewer.documentId"
@@ -279,12 +291,13 @@
             :focus="ui.praViewer.focus"
             :return-label="activeTabLabel"
             @close="ui.closePra()"
+            @open-workbench="(payload) => ui.openWorkbench(payload)"
           />
         </div>
 
         <!-- Tab content -->
         <div
-          v-show="!ui.praViewer"
+          v-show="!ui.praViewer && !ui.workbench"
           class="flex-1 min-h-0"
           :class="activeTab === 'chat' ? 'overflow-hidden p-0' : 'overflow-y-auto'"
         >
@@ -1222,7 +1235,7 @@
          exist or this is a non-admin of a shared deployment. It hangs under
          the header's Connect a model, clear of the toasts at the bottom. -->
     <div
-      v-if="showSetupCard && !showOnboarding"
+      v-if="showSetupCard && !showOnboarding && !ui.workbench"
       class="fixed top-14 right-4 z-[90] w-[22rem] max-w-[calc(100vw-2rem)] rounded-box bg-base-100 shadow-lg ring-1 ring-base-content/10 p-3 text-sm"
       role="region"
       aria-label="Set up answers"
@@ -1292,7 +1305,7 @@ import SourcesSidebar from './components/SourcesSidebar.vue'
 import WorkspaceNav from './components/WorkspaceNav.vue'
 import AppRibbon from './components/AppRibbon.vue'
 import { RIBBON_ITEMS, moreItems, resolveTab, ribbonItems, visibleItems } from './utils/ribbon.js'
-import { parseRoute, routeHash } from './utils/route.js'
+import { parseRoute, parseWorkbenchPath, routeHash } from './utils/route.js'
 import { pageTitle, titleParts } from './utils/pageTitle.js'
 import PageHeader from './components/PageHeader.vue'
 import { fitPanel, panelBudget, readWidth } from './utils/panels.js'
@@ -1333,6 +1346,7 @@ const AcceptableUseModal = lazyView(() => import('./components/AcceptableUseModa
 // The PRA model viewer (fault trees, event trees, cut sets) opens from a PRA
 // source; most collections never hold one, so it ships in its own chunk.
 const PraViewer = lazyView(() => import('./components/PraViewer.vue'), { name: 'the model' })
+const EngineeringWorkbench = lazyView(() => import('./components/workbench/EngineeringWorkbench.vue'), { name: 'the workbench' })
 import { SENSITIVITY_HELP, classificationInfo, classificationTitle, labelBadgeClass, showLabel } from './utils/governance'
 import ClassificationBadge from './components/ClassificationBadge.vue'
 import { countOf, formatBytes, describeStorage } from './utils/format'
@@ -1602,7 +1616,7 @@ const isWorkspaceView = computed(() => ['chat', 'search'].includes(activeTab.val
 // The Sources panel follows the selection: wherever selected sources scope
 // the work (Ask, Find, Library, Reports), the panel is there to change it.
 const SOURCES_TABS = ['chat', 'search', 'research', 'generate']
-const hasSourcesPanel = computed(() => SOURCES_TABS.includes(activeTab.value))
+const hasSourcesPanel = computed(() => SOURCES_TABS.includes(activeTab.value) && !ui.workbench)
 // A model opened from the sources overlay (phones, narrow windows) shows at once.
 watch(() => ui.praViewer, (open) => {
   if (open && isCompact.value) {
@@ -2004,6 +2018,7 @@ const switchTab = (tabName) => {
   activeTab.value = resolveTab(tabName) || tabName
   // Going anywhere from the ribbon, the tab bar or a shortcut leaves an open model.
   ui.closePra()
+  ui.closeWorkbench()
 }
 
 // U8: the open view is the URL. A change of view is a new history entry, so
@@ -2590,7 +2605,17 @@ onMounted(async () => {
     const cfgResp = await http.get('/api/config')
     chatTabEnabled.value = cfgResp.data.enable_chat_tab ?? true
     setPraEnabled(cfgResp.data.enable_pra ?? false)
-    if (!praOn.value) ui.closePra()  // a ?pra= link opened before this was known
+    if (!praOn.value) {
+      ui.closePra()  // a ?pra= link opened before this was known
+      ui.closeWorkbench()
+    } else {
+      const wbLink =
+        parseWorkbenchPath(window.location.pathname, window.location.search) ||
+        parseWorkbenchPath(window.location.hash)
+      if (wbLink) {
+        ui.openWorkbench(wbLink)
+      }
+    }
     if (!chatTabEnabled.value) showOnboarding.value = false
     if (!chatTabEnabled.value && activeTab.value === 'chat') {
       activeTab.value = 'search'

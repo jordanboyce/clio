@@ -150,7 +150,7 @@ def test_a_backup_from_a_newer_clio_is_not_restored(data, tmp_path):
     with pytest.raises(SystemExit) as refused:
         backup.restore(out, tmp_path / "restored", force=False)
 
-    assert "schema 9.0" in str(refused.value) and "reads up to 3.9" in str(refused.value)
+    assert "schema 9.0" in str(refused.value) and "reads up to 4.0" in str(refused.value)
     assert not (tmp_path / "restored").exists()
 
 

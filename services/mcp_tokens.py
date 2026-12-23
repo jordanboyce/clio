@@ -65,6 +65,8 @@ def generate_token(
     expires_in_days: Optional[int] = None,
     allowlist: bool = False,
     can_overwrite_uploads: bool = False,
+    enclave_trusted: bool = False,
+    classification_ceiling: str = "PUBLIC",
 ) -> Dict[str, Any]:
     """Create and persist a new token. Returns it WITH the plaintext — once.
 
@@ -92,8 +94,15 @@ def generate_token(
     person uploaded. Without it they may create notes, edit their own, and
     append to anything, but a replace of an upload is refused, because it
     keeps no copy of the person's version. It requires ``can_write``.
+
+    ``enclave_trusted`` marks a token minted for an in-enclave desktop/agent
+    client (such as SAPHIRE inside an air-gapped network). Untrusted tokens
+    remain strictly clamped to ``PUBLIC`` and cannot access ``local_only``
+    collections. Trusted tokens are capped at ``classification_ceiling``
+    (``PUBLIC``, ``PROPRIETARY``, ``EXPORT_CONTROLLED_810``, ``SAFEGUARDS``).
     """
     from services.app_database import app_db
+    from services.traceability_store import CLASSIFICATION_RANKS
 
     name = (name or "").strip() or "Unnamed device"
     plaintext = f"{TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
@@ -102,6 +111,15 @@ def generate_token(
         raise ValueError("An allowlisted token needs at least one collection in its scope.")
     if can_overwrite_uploads and not can_write:
         raise ValueError("A token may only replace uploads if it may write: set can_write too.")
+
+    raw_ceiling = str(classification_ceiling or "PUBLIC").strip().upper()
+    if raw_ceiling not in CLASSIFICATION_RANKS:
+        allowed = ", ".join(CLASSIFICATION_RANKS.keys())
+        raise ValueError(f"classification_ceiling must be one of: {allowed}.")
+    if not enclave_trusted and raw_ceiling != "PUBLIC":
+        raise ValueError("classification_ceiling above PUBLIC requires enclave_trusted=True.")
+    effective_ceiling = raw_ceiling if enclave_trusted else "PUBLIC"
+
     cap = max_lifetime_days()
     longest = cap or MAX_EXPIRY_DAYS
     days = cap or None
@@ -121,6 +139,8 @@ def generate_token(
         expires_at=expires_at,
         allowlist=bool(allowlist),
         can_overwrite_uploads=bool(can_overwrite_uploads),
+        enclave_trusted=bool(enclave_trusted),
+        classification_ceiling=effective_ceiling,
     )
     record["token"] = plaintext
     return record

@@ -43,6 +43,20 @@ export const useUiStore = defineStore('ui', () => {
     praViewer.value = null
   }
 
+  // Split-Pane Engineering Workbench (EngineeringWorkbench.vue) for PRA-to-Evidence traceability.
+  const workbench = ref(null)
+  function openWorkbench({ project = '', eventId = '', citationId = '', collectionId = 'default' } = {}) {
+    if (!praOn.value) return
+    praViewer.value = null
+    workbench.value = { project, eventId, citationId, collectionId, openedAt: Date.now() }
+  }
+  function closeWorkbench() {
+    workbench.value = null
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/workbench/')) {
+      window.history.replaceState({}, '', '/')
+    }
+  }
+
   // A request to open Settings on one section ({ id, at }): any view can
   // ask, App.vue switches to Settings and the section scrolls into view.
   // "Connect a model" always lands on the providers (C3).
@@ -128,5 +142,5 @@ export const useUiStore = defineStore('ui', () => {
     return notify(message, 'error', { duration: 6000 })
   }
 
-  return { toasts, offline, authRequired, confirmRequest, confirm, settleConfirm, manualCopy, viewRequest, openView, graphHighlightFind, openGraph, exportRequest, openExport, highlightAddSources, sourcesVersion, sourcesChanged, researchView, praViewer, openPra, closePra, notify, dismiss, toastError, settingsRequest, openSettings, connectModel }
+  return { toasts, offline, authRequired, confirmRequest, confirm, settleConfirm, manualCopy, viewRequest, openView, graphHighlightFind, openGraph, exportRequest, openExport, highlightAddSources, sourcesVersion, sourcesChanged, researchView, praViewer, openPra, closePra, workbench, openWorkbench, closeWorkbench, notify, dismiss, toastError, settingsRequest, openSettings, connectModel }
 })

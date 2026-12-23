@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Clio Engineering Workbench URI Handler
+Comment=Open SAPHIRE PRA deep links (clio://) in Clio
+Exec=python3 /opt/clio/saphire_bridge/clio_uri_handler.py %u
+Type=Application
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/clio;
