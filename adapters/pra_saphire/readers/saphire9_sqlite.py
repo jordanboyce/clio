@@ -39,7 +39,7 @@ from services.pra.readers.base import PraFormatError, Source, check_size
 
 SOURCE_FORMAT = "saphire9-sqlite"
 SQLITE_MAGIC = b"SQLite format 3\x00"
-SQLITE_EXTENSIONS = frozenset({".sqlite", ".sqlite3", ".db", ".saphire"})
+SQLITE_EXTENSIONS = frozenset({".saph", ".saphire", ".sqlite", ".sqlite3", ".db"})
 
 # Tables characteristic of Clio's own internal SQLite DBs — never sniff as PRA projects.
 _CLIO_INTERNAL_TABLES = frozenset({

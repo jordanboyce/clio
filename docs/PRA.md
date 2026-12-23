@@ -38,7 +38,7 @@ file added while it was off becomes a model only when it is indexed again
 |---|---|---|
 | Open-PSA Model Exchange Format (XFTA, SCRAM, RiskSpectrum and other tools that export MEF) | The MEF `.xml` file(s); `.opsa`, `.mef` and `.opsa-mef` are read too. Several files of one model (a model split across files, a report beside it) go in one `.zip` | Supported |
 | SAPHIRE 8 (MAR-D) | Its MAR-D export (NUREG/CR-7039 Volume 7): `.FTL`, `.BEI`, `.BED`, `.BEA`, `.BEG` (CCF groups), `.BEH` (SPAR-H/HRA), `.ETL`, `.END`, `.CSD`, `.FTC`, `.SQC`, `.ESC` files, one at a time or zipped together | Supported |
-| SAPHIRE 9 (SQLite) | Read-only SQLite project files (`.sqlite`, `.sqlite3`, `.db`, `.saphire`), with optional `CLIO_SAPHIRE9_SCHEMA_MAP` mapping override and 8 → 9 upgrade-safe canonical entity IDs | Supported |
+| SAPHIRE 9 (SQLite) | Read-only `.saph` SQLite project files (also `.saphire`, `.sqlite`, `.sqlite3`, `.db`), with optional `CLIO_SAPHIRE9_SCHEMA_MAP` mapping override and 8 → 9 upgrade-safe canonical entity IDs | Supported |
 | OpenPRA JSON | `openpra-exchange.v1` JSON exchange files (content-sniffed so ordinary JSON files stay unaffected) | Supported |
 | CAFTA | Convert it to SAPHIRE (caf2sap) and upload the MAR-D export, or upload MEF where your CAFTA toolchain exports it | Through SAPHIRE or MEF |
 | CAFTA native `.caf`, `.rr` | | Not yet: the formats are proprietary and undocumented. Sample files are needed before a reader can be written |

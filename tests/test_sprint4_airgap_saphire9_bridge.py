@@ -207,8 +207,8 @@ def test_saphire9_sqlite_reader_and_saphire8_to_9_upgrade_preserves_verified_tra
     assert looks_like_saphire9_sqlite_path(unrelated_db) is False
     assert is_pra_file(unrelated_db) is False
 
-    # 2. SAPHIRE 9 SQLite project IS sniffed and parsed read-only
-    s9_path = _make_saphire9_sqlite_project(tmp_path / "DEMO-PWR.saphire", project_name="DEMO-PWR", afw_prob=1.09e-3)
+    # 2. SAPHIRE 9 SQLite project (.saph) IS sniffed and parsed read-only
+    s9_path = _make_saphire9_sqlite_project(tmp_path / "DEMO-PWR.saph", project_name="DEMO-PWR", afw_prob=1.09e-3)
     assert looks_like_saphire9_sqlite_path(s9_path) is True
     assert is_pra_file(s9_path) is True
     model = read_pra_file(s9_path)
@@ -220,7 +220,7 @@ def test_saphire9_sqlite_reader_and_saphire8_to_9_upgrade_preserves_verified_tra
     assert "LOOP-ET" in model.event_trees
     assert model.basic_events["AFW-MDP-A-FS"].probability == pytest.approx(1.09e-3)
 
-    # 3. End-to-end SAPHIRE 8 (MAR-D) -> SAPHIRE 9 (SQLite) upgrade preserves verified NQA-1 links!
+    # 3. End-to-end SAPHIRE 8 (MAR-D) -> SAPHIRE 9 (.saph SQLite) upgrade preserves verified NQA-1 links!
     index_dir = tmp_path / "indexes"
     docs_dir = tmp_path / "documents"
     index_dir.mkdir()
@@ -256,8 +256,8 @@ def test_saphire9_sqlite_reader_and_saphire8_to_9_upgrade_preserves_verified_tra
         collection_id="default",
     )
 
-    # Now ingest the upgraded SAPHIRE 9 SQLite project for the same DEMO-PWR plant
-    s9_in_docs = _make_saphire9_sqlite_project(docs_dir / "DEMO-PWR_v9.saphire", project_name="DEMO-PWR", afw_prob=1.09e-3)
+    # Now ingest the upgraded SAPHIRE 9 SQLite project (.saph) for the same DEMO-PWR plant
+    s9_in_docs = _make_saphire9_sqlite_project(docs_dir / "DEMO-PWR_v9.saph", project_name="DEMO-PWR", afw_prob=1.09e-3)
     indexer.index_document(document_path=s9_in_docs, filename=s9_in_docs.name, collection_id="default")
 
     # Lookup basis after upgrade: updated SAPHIRE 9 parameter (1.09E-03) + EXISTING VERIFIED LINK preserved!

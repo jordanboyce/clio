@@ -44,7 +44,7 @@ __all__ = [
 MARD_EXTENSIONS = frozenset("." + k.lower() for k in READ_KINDS)
 MEF_EXTENSIONS = frozenset({".xml", ".opsa", ".mef", ".opsa-mef"})
 OPENPRA_EXTENSIONS = frozenset({".json"})
-SAPHIRE9_SQLITE_EXTENSIONS = frozenset({".sqlite", ".sqlite3", ".db", ".saphire"})
+SAPHIRE9_SQLITE_EXTENSIONS = frozenset({".saph", ".saphire", ".sqlite", ".sqlite3", ".db"})
 # Accepted by name alone at an upload gate; the reader checks the content.
 NAMED_EXTENSIONS = (MARD_EXTENSIONS - {".sql"}) | {".opsa", ".mef", ".opsa-mef"}
 # Something else unless the content says PRA.
