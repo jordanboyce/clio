@@ -24,6 +24,7 @@ scripts/saphire_bridge/README.md
 docs/ENTERPRISE.md
 docs/ONPREM.md
 docs/AIRGAP.md
+docs/NRC_SAPHIRE_USE_CASE.md
 docs/IDENTITY.md
 docs/SECURE_PROFILE.md
 docs/CLASSIFICATION.md

@@ -1,5 +1,10 @@
 # PRA models
 
+> Looking for the end-to-end nuclear licensing & PRA traceability workflow
+> (Engineering Workbench, stale-revision drift alerts, 10 CFR 50.59/50.69
+> screening, verification bundles, and desktop `clio://` integration)? See
+> **[Clio with NRC Regulatory Tools & SAPHIRE](NRC_SAPHIRE_USE_CASE.md)**.
+
 Clio reads probabilistic risk assessment (PRA) models: fault trees, event
 trees, basic events and the cut sets a tool computed. A model becomes one
 source in a collection, and that source answers two kinds of question:
@@ -32,7 +37,9 @@ file added while it was off becomes a model only when it is indexed again
 | Tool | How to bring the model | Status |
 |---|---|---|
 | Open-PSA Model Exchange Format (XFTA, SCRAM, RiskSpectrum and other tools that export MEF) | The MEF `.xml` file(s); `.opsa`, `.mef` and `.opsa-mef` are read too. Several files of one model (a model split across files, a report beside it) go in one `.zip` | Supported |
-| SAPHIRE | Its MAR-D export (NUREG/CR-7039 Volume 7): the project's `.FTL`, `.BEI`, `.BED`, `.ETL`, ... files, one at a time or zipped together | Supported |
+| SAPHIRE 8 (MAR-D) | Its MAR-D export (NUREG/CR-7039 Volume 7): `.FTL`, `.BEI`, `.BED`, `.BEA`, `.BEG` (CCF groups), `.BEH` (SPAR-H/HRA), `.ETL`, `.END`, `.CSD`, `.FTC`, `.SQC`, `.ESC` files, one at a time or zipped together | Supported |
+| SAPHIRE 9 (SQLite) | Read-only SQLite project files (`.sqlite`, `.sqlite3`, `.db`, `.saphire`), with optional `CLIO_SAPHIRE9_SCHEMA_MAP` mapping override and 8 → 9 upgrade-safe canonical entity IDs | Supported |
+| OpenPRA JSON | `openpra-exchange.v1` JSON exchange files (content-sniffed so ordinary JSON files stay unaffected) | Supported |
 | CAFTA | Convert it to SAPHIRE (caf2sap) and upload the MAR-D export, or upload MEF where your CAFTA toolchain exports it | Through SAPHIRE or MEF |
 | CAFTA native `.caf`, `.rr` | | Not yet: the formats are proprietary and undocumented. Sample files are needed before a reader can be written |
 
