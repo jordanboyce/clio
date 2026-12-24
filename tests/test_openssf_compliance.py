@@ -213,6 +213,8 @@ def test_clusterfuzzlite_harness_handles_adversarial_inputs():
 
     samples = [
         b"",
+        b"U:",
+        b"C:..",
         b"../../../etc/passwd",
         b"..\\..\\Windows\\System32\\CON.txt",
         b"Q:notes.txt\x00.pdf",

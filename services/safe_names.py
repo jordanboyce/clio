@@ -61,6 +61,12 @@ def safe_upload_name(raw: str, *, windows: bool | None = None) -> str:
     name = "".join("_" if ord(ch) < 32 or ord(ch) == 127 else ch for ch in name)
     if name in ("..", ".") or name.startswith(".."):
         name = name.replace("..", "_")
+    if PureWindowsPath(name).drive:
+        # Neutralize drive prefixes like "U:" or "Q:notes.txt" on every OS so
+        # stored_name() (which parses PureWindowsPath) never rejects or alters
+        # an accepted upload name. Ordinary colons ("Chapter 1: Scope?.md")
+        # have no drive prefix and stay untouched on POSIX.
+        name = name[0] + "_" + name[2:]
     if windows:
         name = _WINDOWS_FORBIDDEN.sub("_", name).rstrip(" .")
         if name.split(".")[0].strip().upper() in _WINDOWS_RESERVED:
@@ -68,6 +74,8 @@ def safe_upload_name(raw: str, *, windows: bool | None = None) -> str:
     name = _shorten(name).strip()
     if not name or name in (".", ".."):
         raise ValueError("The file has no usable name.")
+    # Final invariant: any returned name must resolve cleanly through stored_name().
+    stored_name(name)
     return name
 
 
