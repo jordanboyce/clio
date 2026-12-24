@@ -237,15 +237,6 @@ jobs:
           sarif_file: "trivy-${{ matrix.variant }}.sarif"
           category: "trivy-${{ matrix.variant }}"
 
-      - name: Generate CycloneDX SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: "${{ steps.names.outputs.repo }}@${{ steps.build.outputs.digest }}"
-          format: cyclonedx-json
-          output-file: "release-meta/clio-${{ matrix.variant }}.cdx.json"
-          upload-artifact: false
-          upload-release-assets: false
-
       - name: Extract BuildKit SPDX SBOM and record digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -256,6 +247,15 @@ jobs:
           mkdir -p release-meta
           docker buildx imagetools inspect "${REPO}@${DIGEST}" --format '{{json .SBOM}}' > "release-meta/clio-${VARIANT}.spdx.json"
           printf '%s  %s@%s\n' "${VARIANT}" "${REPO}" "${DIGEST}" > "release-meta/digest-${VARIANT}.txt"
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: "${{ steps.names.outputs.repo }}@${{ steps.build.outputs.digest }}"
+          format: cyclonedx-json
+          output-file: "release-meta/clio-${{ matrix.variant }}.cdx.json"
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Tag the image
         env:
