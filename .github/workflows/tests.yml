@@ -10,6 +10,8 @@ name: Tests
 on:
   push:
     branches: [master]
+  pull_request:
+    branches: [master]
   workflow_dispatch:
   # The publish workflow runs this first, on the tagged commit, and builds
   # nothing unless it passes (E1).
@@ -23,7 +25,7 @@ concurrency:
   # `github.workflow`; a separate one keeps a push to master from cancelling
   # the run a release waits on.
   group: tests-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   backend:
@@ -31,7 +33,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_PASSWORD: clio_test
           POSTGRES_DB: clio_test

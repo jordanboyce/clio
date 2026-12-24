@@ -4,6 +4,8 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Container image](https://img.shields.io/badge/ghcr.io-jordanboyce%2Fclio-24292f?logo=docker&logoColor=white)](https://github.com/jordanboyce/clio/pkgs/container/clio)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jordanboyce/clio/badge)](https://scorecard.dev/viewer/?uri=github.com/jordanboyce/clio)
+[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](docs/OPENSSF.md)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)
 
 Clio indexes your documents on your own infrastructure and answers questions

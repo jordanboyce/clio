@@ -13,7 +13,7 @@
 
 # ── Stage 1: build the Vue frontend ──
 # (debian-based node image: the pinned rollup/esbuild natives are glibc builds)
-FROM node:24-bookworm-slim AS frontend
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
 # Include this stage in the image's SBOM. Its JavaScript ends up bundled into the
 # final image, where a scan of that image alone cannot see which packages it came from.
 ARG BUILDKIT_SBOM_SCAN_STAGE=true
@@ -55,7 +55,7 @@ RUN CLIO_VERSION=${APP_VERSION} CLIO_VCS_REF=${VCS_REF} npm run build
 # stages share a base image and Python version, so the paths inside it stay
 # valid. This keeps build-essential (~250 MB) out of what we ship while
 # preserving the dependency layer cache.
-FROM python:3.13-slim AS deps
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS deps
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -167,7 +167,7 @@ RUN use_gpu="$GPU"; \
        fi
 
 # ── Stage 3: runtime ──
-FROM python:3.13-slim AS runtime
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS runtime
 
 WORKDIR /app
 

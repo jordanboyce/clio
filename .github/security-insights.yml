@@ -1,0 +1,189 @@
+# OpenSSF Security Insights v2.2.0 — machine-readable security posture for Clio.
+# Schema: https://github.com/ossf/security-insights/blob/v2.2.0/spec/schema.cue
+header:
+  schema-version: 2.2.0
+  last-updated: "2026-12-24"
+  last-reviewed: "2026-12-24"
+  url: https://raw.githubusercontent.com/jordanboyce/clio/master/.github/security-insights.yml
+  comment: >-
+    Machine-readable security posture aligned with OpenSSF Scorecard, OpenSSF
+    OSPS Baseline v2026, SLSA Build Level 3, Sigstore, and OpenVEX.
+
+project:
+  name: Clio
+  homepage: https://github.com/jordanboyce/clio
+  roadmap: https://github.com/jordanboyce/clio/blob/master/docs/ROADMAP.md
+  administrators:
+    - name: Jordan Boyce
+      primary: true
+      social: https://github.com/jordanboyce
+  repositories:
+    - name: clio
+      url: https://github.com/jordanboyce/clio
+      comment: >-
+        Core Clio backend, Vue frontend, air-gap/hardened container image,
+        ceiling-gated .clio-pack compiler, and domain adapters.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/jordanboyce/clio/blob/master/SECURITY.md
+    contact:
+      name: Jordan Boyce
+      primary: true
+      social: https://github.com/jordanboyce
+    comment: >-
+      Report vulnerabilities privately via GitHub Security Advisories at
+      https://github.com/jordanboyce/clio/security/advisories/new.
+    in-scope:
+      - Clio FastAPI backend and REST/MCP APIs
+      - Vue frontend and static export bundle
+      - Ceiling-gated .clio-pack compiler and Leakage Pre-Flight validator
+      - Container image build, entrypoint, and hardened runtime configuration
+    out-of-scope:
+      - Upstream third-party LLM providers configured by operators
+      - Host OS, reverse proxy, or IdP misconfigurations outside Clio
+  documentation:
+    design: https://github.com/jordanboyce/clio/blob/master/docs/ARCHITECTURE.md
+    detailed-guide: https://github.com/jordanboyce/clio/blob/master/docs/ENTERPRISE.md
+    quickstart-guide: https://github.com/jordanboyce/clio/blob/master/README.md
+    release-process: https://github.com/jordanboyce/clio/blob/master/.github/workflows/docker-publish.yml
+    support-policy: https://github.com/jordanboyce/clio/blob/master/SECURITY.md
+    signature-verification: https://github.com/jordanboyce/clio/blob/master/docs/OPENSSF.md
+
+repository:
+  status: active
+  url: https://github.com/jordanboyce/clio
+  accepts-change-request: false
+  accepts-automated-change-request: true
+  bug-fixes-only: false
+  no-third-party-packages: false
+  core-team:
+    - name: Jordan Boyce
+      primary: true
+      social: https://github.com/jordanboyce
+  license:
+    url: https://github.com/jordanboyce/clio/blob/master/LICENSE
+    expression: MIT
+  documentation:
+    contributing-guide: https://github.com/jordanboyce/clio/blob/master/CONTRIBUTING.md
+    dependency-management-policy: https://github.com/jordanboyce/clio/blob/master/.github/dependabot.yml
+    security-policy: https://github.com/jordanboyce/clio/blob/master/SECURITY.md
+  release:
+    automated-pipeline: true
+    changelog: https://github.com/jordanboyce/clio/releases/tag/{version}
+    distribution-points:
+      - uri: oci://ghcr.io/jordanboyce/clio
+        comment: Official multi-variant container images (full, slim, bge, bge-slim, gpu) signed with Sigstore Cosign.
+      - uri: https://github.com/jordanboyce/clio/releases
+        comment: Official GitHub Releases containing immutable image digests, SPDX+CycloneDX SBOM archives, OpenVEX, and Cosign-signed SHA-256 checksums.
+    attestations:
+      - name: SLSA Build Level 3 Provenance
+        location: https://github.com/jordanboyce/clio/attestations
+        predicate-uri: https://slsa.dev/provenance/v1
+        comment: Generated via actions/attest-build-provenance and BuildKit provenance=max; verifiable via gh attestation verify and scripts/verify_image.sh.
+      - name: CycloneDX SBOM Attestation
+        location: https://github.com/jordanboyce/clio/attestations
+        predicate-uri: https://cyclonedx.org/bom
+        comment: Generated via anchore/sbom-action (Syft) and attested via actions/attest-sbom on every published image digest.
+      - name: SPDX SBOM OCI Attachment
+        location: https://github.com/jordanboyce/clio/pkgs/container/clio
+        predicate-uri: https://spdx.dev/Document
+        comment: Attached directly to each multi-stage OCI image index via BuildKit sbom=true (including the frontend build stage).
+      - name: OpenVEX Vulnerability Exploitability Statements
+        location: https://github.com/jordanboyce/clio/blob/master/.openvex.json
+        predicate-uri: https://openvex.dev/ns/v0.2.0
+        comment: Machine-readable not_affected justifications consumed by Trivy during CI container scans.
+  security:
+    assessments:
+      self:
+        name: Clio Assessment & OpenSSF Alignment Kit
+        evidence: https://github.com/jordanboyce/clio/blob/master/docs/OPENSSF.md
+        date: "2026-12-24"
+        comment: >-
+          Self-assessment mapping Clio controls to OpenSSF Scorecard, OSPS
+          Baseline v2026, SLSA Build L3, and NIST SP 800-53 / 800-218 (SSDF).
+          See also docs/ASSESSMENT.md for enclave authorization evidence.
+    champions:
+      - name: Jordan Boyce
+        primary: true
+        social: https://github.com/jordanboyce
+    tools:
+      - name: OpenSSF Scorecard
+        type: other
+        version: "v2.6.0"
+        rulesets: ["default"]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: OpenSSF Scorecard SARIF & Public Score
+            location: https://github.com/jordanboyce/clio/security/code-scanning
+            predicate-uri: https://docs.oasis-open.org/sarif/sarif/v2.1.0
+      - name: GitHub CodeQL
+        type: SAST
+        version: "v4.39.7"
+        rulesets: ["security-extended"]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: CodeQL SAST Results (Python & JavaScript/TypeScript)
+            location: https://github.com/jordanboyce/clio/security/code-scanning
+            predicate-uri: https://docs.oasis-open.org/sarif/sarif/v2.1.0
+      - name: Trivy
+        type: container
+        version: "v0.36.0"
+        rulesets: ["default"]
+        comment: VEX-aware container image scanning configured via trivy.yaml and .openvex.json.
+        integration:
+          adhoc: true
+          ci: false
+          release: true
+        results:
+          release:
+            name: Trivy Container Image Scan SARIF
+            location: https://github.com/jordanboyce/clio/security/code-scanning
+            predicate-uri: https://docs.oasis-open.org/sarif/sarif/v2.1.0
+      - name: pip-audit & npm audit
+        type: SCA
+        version: "2.10.1"
+        rulesets: ["default"]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: Dependency Audit Workflow
+            location: https://github.com/jordanboyce/clio/actions/workflows/dependency-audit.yml
+            predicate-uri: https://osv.dev/schema
+      - name: ClusterFuzzLite (Atheris)
+        type: fuzzing
+        version: "v1"
+        rulesets: ["default"]
+        comment: Fuzzes Clio untrusted-input security boundaries (safe_names, access_tiers, prompt_injection_detector, epistemic).
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: ClusterFuzzLite Workflow
+            location: https://github.com/jordanboyce/clio/actions/workflows/cflite.yml
+            predicate-uri: https://docs.oasis-open.org/sarif/sarif/v2.1.0
+      - name: GitHub Secret Scanning & Push Protection
+        type: secret
+        rulesets: ["default"]
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results:
+          ci:
+            name: GitHub Secret Scanning
+            location: https://github.com/jordanboyce/clio/security
+            predicate-uri: https://docs.github.com/code-security/secret-scanning

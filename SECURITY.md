@@ -16,14 +16,37 @@ Include what you can of the following:
   `IDENTITY_PROVIDER`, `PRIVATE_COLLECTIONS`, whether MCP tokens are in use.
 - Steps to reproduce, and what an attacker gains.
 
-Reports are acknowledged as soon as possible, normally within a week, and the
-fix lands on `master` and in a new image tag. Credit is given in the release
-note unless you prefer otherwise.
+### Coordinated Vulnerability Disclosure (CVD) timelines
+
+- **Acknowledgement:** within 7 calendar days (target: 72 hours for critical issues).
+- **Triage & remediation:** confirmed vulnerabilities are patched on `master` and
+  published in a new signed container image release and GitHub Release.
+- **Advisory publication:** a GitHub Security Advisory (with CVE where applicable)
+  is published once the fix is available. Credit is given in the advisory and
+  release notes unless you prefer to remain anonymous.
 
 ## Supported versions
 
-Fixes go to the current `master` branch and the `latest` image tag only. There
-are no long-term support branches.
+Fixes go to the current `master` branch and the newest tagged release (`latest`
+and versioned image tags). There are no backported long-term support branches.
+
+## Supply-chain security & OpenSSF alignment
+
+Clio aligns with **OpenSSF Scorecard**, **OpenSSF OSPS Baseline v2026**,
+**OpenSSF Security Insights v2.2.0**
+([`.github/security-insights.yml`](.github/security-insights.yml)),
+**SLSA Build Level 3**, **Sigstore Cosign**, **SPDX + CycloneDX SBOMs**, and
+**OpenVEX** ([`.openvex.json`](.openvex.json)).
+
+- Verify published container images (Cosign signature, SLSA Build L3 provenance,
+  CycloneDX & SPDX SBOMs, and VEX-aware Trivy scan) with:
+  ```bash
+  bash scripts/verify_image.sh ghcr.io/jordanboyce/clio:latest --out ./audit-artifacts
+  ```
+- Full control mappings and auditor commands live in
+  [docs/OPENSSF.md](docs/OPENSSF.md) and [docs/ASSESSMENT.md](docs/ASSESSMENT.md).
+- Known upstream advisories evaluated as non-exploitable in Clio's runtime are
+  documented transparently in [`.openvex.json`](.openvex.json).
 
 ## Deploying safely
 
@@ -42,6 +65,7 @@ front, and read the security section of the README and these guides:
 
 ## Secrets in this repository
 
-There are none. The example environment files contain placeholders only, and
-the full git history was audited for credentials in October 2026 with no
-findings. Never commit a real `.env`; it is ignored by `.gitignore`.
+There are none. GitHub Secret Scanning and Push Protection are enabled, the
+example environment files contain placeholders only, and the full git history
+was audited for credentials with no findings. Never commit a real `.env`; it is
+ignored by `.gitignore`.

@@ -1,0 +1,6 @@
+# Trivy scanner configuration — applies Clio's machine-readable OpenVEX
+# statements (.openvex.json) so documented non-affected advisories are
+# transparently tracked rather than silently suppressed.
+vulnerability:
+  vex:
+    - .openvex.json

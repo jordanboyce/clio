@@ -13,6 +13,8 @@ docker/nginx/clio.conf.template
 
 # How to check it
 scripts/check_deployment.sh
+scripts/verify_image.sh
+.openvex.json
 
 # SAPHIRE desktop bridge (clio:// deep links & SAPHIRE 9 upgrade guide)
 scripts/saphire_bridge/clio_uri_handler.py
@@ -30,6 +32,7 @@ docs/SECURE_PROFILE.md
 docs/CLASSIFICATION.md
 docs/DEPLOYMENT.md
 docs/APP_API.md
+docs/OPENSSF.md
 docs/api/openapi-v1.json
 
 # For agents: one sets it up, the other uses it afterwards

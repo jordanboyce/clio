@@ -1,6 +1,6 @@
-# The workflows pin every action to a commit SHA, so a moved or hijacked tag
-# cannot change what runs with this repository's tokens. Dependabot proposes
-# the SHA of each new release, with its version in the trailing comment.
+# The workflows pin every action to a commit SHA and the Dockerfile pins every
+# base image to an immutable multi-arch digest, so a moved or hijacked tag
+# cannot change what runs. Dependabot keeps both current automatically.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -9,4 +9,12 @@ updates:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      docker-base:
         patterns: ["*"]

@@ -97,21 +97,28 @@ not have to read about.
 ## Supply chain
 
 - MIT-licensed, full source on GitHub; no binary blobs.
-- Container images build from a pinned base with pinned lockfiles (`constraints*.txt`)
-  and pinned GitHub Actions; `pip-audit` and `npm audit` run in CI on every push.
+- Aligned with **OpenSSF Scorecard**, **OSPS Baseline v2026**, **OpenSSF
+  Security Insights v2.2.0** (`.github/security-insights.yml`), and **SLSA
+  Build Level 3** — full control matrix and auditor commands in
+  [docs/OPENSSF.md](OPENSSF.md).
+- Container images build from **immutable digest-pinned base images**
+  (`@sha256:...`) with pinned lockfiles (`constraints*.txt`), pinned GitHub
+  Actions (40-char SHAs), CodeQL SAST, ClusterFuzzLite fuzzing, and scheduled
+  `pip-audit` / `npm audit` / VEX-aware Trivy scans (`.openvex.json`).
 - Every published GHCR image is **keyless-signed with Sigstore Cosign** and
-  carries an attached **OCI SPDX SBOM** and **SLSA Build Provenance**
-  (`provenance: mode=max`). Verify the signature, extract both attestations,
-  and get the immutable digest to pin in one command:
+  carries an attached **OCI SPDX SBOM**, **CycloneDX SBOM attestation**, and
+  **SLSA Build Level 3 provenance** (`provenance: mode=max` +
+  `actions/attest-build-provenance`). Verify the signature, SLSA/SBOM
+  attestations, extract both SBOMs, and get the immutable digest to pin in one
+  command:
 
 ```bash
-bash scripts/verify_image.sh ghcr.io/jordanboyce/clio:latest --out ./supply-chain
+bash scripts/verify_image.sh ghcr.io/jordanboyce/clio:latest --out ./supply-chain --scan
 ```
 
-- Or inspect manually with `cosign verify` and
-  `docker buildx imagetools inspect <image>@<digest> --format '{{json .SBOM}}'`.
-  For standalone CycloneDX output on a locally built tarball, `syft` still works:
-  `syft ghcr.io/jordanboyce/clio:<tag> -o cyclonedx-json > clio-sbom.json`.
+- Every tagged release (`v*`) also publishes a **signed GitHub Release** with
+  immutable image digests, SPDX + CycloneDX SBOM archives, `.openvex.json`,
+  and a Cosign-signed SHA-256 checksum bundle.
 - For audit-ready Q&A records, Ask exports **SHA-256-sealed Evidence Packets**
   in one click, and `python scripts/evidence_packet.py verify packet.json`
   re-verifies the integrity seal and deterministic answer check offline.

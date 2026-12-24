@@ -1,0 +1,51 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/jordanboyce/clio/blob/master/.openvex.json",
+  "author": "Jordan Boyce <https://github.com/jordanboyce>",
+  "role": "Clio Maintainer",
+  "timestamp": "2026-12-24T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3447",
+        "aliases": [
+          "CVE-2025-47273"
+        ],
+        "description": "setuptools path traversal when building source distributions / PackageIndex downloads on macOS/host filesystems."
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/clio?repository_url=ghcr.io/jordanboyce/clio",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/setuptools"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Clio's runtime container runs on Linux with a read-only root filesystem and never builds Python sdists or invokes setuptools.package_index at runtime. setuptools is pinned below 82 solely by upstream torch constraints and will be bumped once torch allows setuptools>=84.1."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-xmj3-9gf7-h52w",
+        "description": "setuptools legacy egg installation vulnerability on Windows."
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/clio?repository_url=ghcr.io/jordanboyce/clio",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/setuptools"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Clio container images run Debian Linux and never install legacy Python .egg packages at runtime."
+    }
+  ]
+}

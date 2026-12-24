@@ -246,6 +246,7 @@ def fetch_ghcr_child_digests(owner: str, package: str, digests: Iterable[str], t
     for digest in digests:
         if not digest.startswith("sha256:"):
             continue
+        children: Set[str] = set()
         manifest_url = f"https://ghcr.io/v2/{repo}/manifests/{digest}"
         try:
             req = urllib.request.Request(
@@ -254,15 +255,35 @@ def fetch_ghcr_child_digests(owner: str, package: str, digests: Iterable[str], t
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            children = {
+            children.update(
                 m["digest"]
                 for m in (data.get("manifests") or [])
                 if isinstance(m, dict) and m.get("digest")
-            }
-            if children:
-                out[digest] = children
+            )
         except Exception:  # noqa: BLE001
-            continue
+            pass
+        # Also protect OCI 1.1 referrers (Cosign v3 bundles, SLSA provenance,
+        # and CycloneDX SBOM attestations attached to this digest).
+        referrers_url = f"https://ghcr.io/v2/{repo}/referrers/{digest}"
+        try:
+            req = urllib.request.Request(
+                referrers_url,
+                headers={
+                    "Authorization": f"Bearer {reg_token}",
+                    "Accept": "application/vnd.oci.image.index.v1+json",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                ref_data = json.loads(resp.read().decode("utf-8"))
+            children.update(
+                m["digest"]
+                for m in (ref_data.get("manifests") or [])
+                if isinstance(m, dict) and m.get("digest")
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        if children:
+            out[digest] = children
     return out
 
 

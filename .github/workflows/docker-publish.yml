@@ -25,6 +25,16 @@
 #             other variants' caches out of the repository's 10 GB.
 #   gpu-bge   :bge-gpu, :1.2.3-bge-gpu, :1.2-bge-gpu  the GPU image built
 #             around BAAI/bge-small-en-v1.5, as :bge is to :latest.
+#
+# Supply-chain controls (OpenSSF / SLSA Build L3 / DOE-INL container audit):
+#   - Every published digest is smoke-tested hardened & offline before tagging.
+#   - Scanned with Trivy (VEX-aware via .openvex.json) with SARIF uploaded to
+#     GitHub Code Scanning.
+#   - Ships OCI-attached BuildKit SPDX SBOM + SLSA provenance (mode=max),
+#     Syft CycloneDX SBOM, GitHub Artifact Attestations (SLSA provenance +
+#     CycloneDX SBOM), and keyless Sigstore Cosign signatures.
+#   - Version tags (v*) publish a signed GitHub Release with immutable image
+#     digests, SBOM archive, SHA-256 checksums, and Cosign bundle signatures.
 name: Publish image
 
 on:
@@ -44,21 +54,30 @@ on:
         type: boolean
         default: false
 
+# Least-privilege default (OpenSSF Scorecard Token-Permissions); write scopes
+# are granted strictly to the jobs that need them.
 permissions:
   contents: read
-  packages: write
-  # For keyless signing: GitHub's identity is what the signature attests to.
-  id-token: write
 
 jobs:
   # Nothing is built from a commit whose tests fail (E1).
   tests:
+    permissions:
+      contents: read
     uses: ./.github/workflows/tests.yml
 
   publish:
     name: publish (${{ matrix.variant }})
     needs: tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      # Keyless Sigstore Cosign signing + GitHub Artifact Attestations (SLSA L3).
+      id-token: write
+      attestations: write
+      # Trivy container scan SARIF upload to GitHub Code Scanning.
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +125,12 @@ jobs:
           df -h /
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - id: names
+        name: Resolve lowercase registry reference
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
         if: inputs.arm64
@@ -123,7 +148,7 @@ jobs:
         with:
           # Lowercased by the action — a registry path cannot carry the
           # capitals a GitHub owner name may have.
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.names.outputs.repo }}
           # The variant suffix lands on every tag (1.2.3-slim, sha-abc-bge);
           # the moving tag is the variant's own name, without the suffix:
           # plain :slim and :bge, not :latest-slim or :bge-bge.
@@ -144,7 +169,7 @@ jobs:
         with:
           context: .
           # Pushed by digest, untagged: see the tags step after the smoke test.
-          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ steps.names.outputs.repo }},push-by-digest=true,name-canonical=true,push=true
           # What a site's review asks for: what is in the image, and how it was
           # made. Both travel with the image in the registry. docs/ENTERPRISE.md
           # shows how to read them and check the signature below.
@@ -176,8 +201,9 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           EMBEDDING_MODEL: ${{ matrix.embedding_model }}
+          REPO: ${{ steps.names.outputs.repo }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}"
+          image="${REPO}@${DIGEST}"
           for attempt in 1 2 3; do
             if docker pull --platform linux/amd64 "$image"; then
               break
@@ -191,25 +217,90 @@ jobs:
           done
           scripts/smoke_image.sh "$image" "$EMBEDDING_MODEL"
 
+      # VEX-aware container vulnerability scan (Trivy) on the exact pulled digest.
+      # Reports findings to GitHub Code Scanning without stranding emergency
+      # patch releases when an upstream Debian/PyTorch advisory lands overnight.
+      - name: Scan container image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: "${{ steps.names.outputs.repo }}@${{ steps.build.outputs.digest }}"
+          format: sarif
+          output: "trivy-${{ matrix.variant }}.sarif"
+          severity: "CRITICAL,HIGH,MEDIUM"
+          trivy-config: trivy.yaml
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: "trivy-${{ matrix.variant }}.sarif"
+          category: "trivy-${{ matrix.variant }}"
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: "${{ steps.names.outputs.repo }}@${{ steps.build.outputs.digest }}"
+          format: cyclonedx-json
+          output-file: "release-meta/clio-${{ matrix.variant }}.cdx.json"
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Extract BuildKit SPDX SBOM and record digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REPO: ${{ steps.names.outputs.repo }}
+          VARIANT: ${{ matrix.variant }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          mkdir -p release-meta
+          docker buildx imagetools inspect "${REPO}@${DIGEST}" --format '{{json .SBOM}}' > "release-meta/clio-${VARIANT}.spdx.json"
+          printf '%s  %s@%s\n' "${VARIANT}" "${REPO}" "${DIGEST}" > "release-meta/digest-${VARIANT}.txt"
+
       - name: Tag the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           TAGS: ${{ steps.meta.outputs.tags }}
           MOVING: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.moving || '' }}
+          REPO: ${{ steps.names.outputs.repo }}
         run: |
-          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
           args=()
           for tag in $TAGS; do args+=(--tag "$tag"); done
-          for mtag in $MOVING; do args+=(--tag "$repo:$mtag"); done
+          for mtag in $MOVING; do args+=(--tag "$REPO:$mtag"); done
           if [ ${#args[@]} -eq 0 ]; then echo "No tags to add"; exit 0; fi
-          docker buildx imagetools create "${args[@]}" "$repo@$DIGEST"
+          docker buildx imagetools create "${args[@]}" "$REPO@$DIGEST"
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      # SLSA Build Level 3 provenance attestation + CycloneDX SBOM attestation
+      # recorded in GitHub's immutable attestation store and pushed to GHCR.
+      - name: Attest SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.repo }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
 
-      - name: Sign the image
+      - name: Attest CycloneDX SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.names.outputs.repo }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: "release-meta/clio-${{ matrix.variant }}.cdx.json"
+          push-to-registry: true
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the image with Sigstore Cosign
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}"
+          REPO: ${{ steps.names.outputs.repo }}
+        run: cosign sign --yes "${REPO}@${DIGEST}"
+
+      - name: Upload variant supply-chain bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "supply-chain-${{ matrix.variant }}"
+          path: release-meta/
+          retention-days: 7
 
       - name: Summarise
         run: |
@@ -217,10 +308,111 @@ jobs:
             echo "### Published (${{ matrix.variant }}, ${{ matrix.embedding_model }})"
             echo '```'
             echo "${{ steps.meta.outputs.tags }}"
+            echo "${{ steps.names.outputs.repo }}@${{ steps.build.outputs.digest }}"
             echo '```'
-            echo "Pull it on the target host, or carry it in with"
-            echo '`scripts/package_image.sh` for a network with no registry access.'
+            echo "Attestations: Sigstore Cosign signature, SLSA Build L3 provenance, OCI SPDX + CycloneDX SBOMs, Trivy VEX-aware SARIF."
+            echo "Verify with \`bash scripts/verify_image.sh ${{ steps.names.outputs.repo }}@${{ steps.build.outputs.digest }}\`."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Publish a signed GitHub Release on every semver tag (v*), satisfying
+  # OpenSSF Scorecard Signed-Releases and OSPS Baseline OSPS-BR-02/06/07.
+  release:
+    name: publish signed GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download supply-chain bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: supply-chain-*
+          path: release-staging
+          merge-multiple: true
+
+      - name: Package immutable digests, SBOMs, VEX, and checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-assets
+          cat release-staging/digest-*.txt | sort > "release-assets/clio-${TAG}-image-digests.txt"
+          cp .openvex.json "release-staging/clio-${TAG}.openvex.json"
+          tar -czf "release-assets/clio-${TAG}-sboms.tar.gz" -C release-staging \
+            --exclude='digest-*.txt' .
+          (
+            cd release-assets
+            sha256sum "clio-${TAG}-image-digests.txt" "clio-${TAG}-sboms.tar.gz" > "clio-${TAG}-checksums.sha256"
+          )
+          ls -la release-assets
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign and verify release checksums with Sigstore Cosign v3
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cosign sign-blob --yes \
+            --bundle "release-assets/clio-${TAG}-checksums.sha256.sigstore.json" \
+            "release-assets/clio-${TAG}-checksums.sha256"
+          cosign verify-blob \
+            --bundle "release-assets/clio-${TAG}-checksums.sha256.sigstore.json" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/docker-publish\.yml@refs/tags/v.*$" \
+            "release-assets/clio-${TAG}-checksums.sha256"
+
+      - name: Attest release artifacts (SLSA Build Provenance)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/clio-${{ github.ref_name }}-image-digests.txt
+            release-assets/clio-${{ github.ref_name }}-sboms.tar.gz
+            release-assets/clio-${{ github.ref_name }}-checksums.sha256
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## Clio ${TAG}
+
+          ### Immutable Container Image Digests
+          \`\`\`
+          $(cat "release-assets/clio-${TAG}-image-digests.txt")
+          \`\`\`
+
+          ### Supply-Chain Verification (OpenSSF / SLSA Build L3 / Sigstore)
+          Every container image and release asset is built in GitHub Actions with pinned base digests, scanned with Trivy (VEX-aware), accompanied by SPDX + CycloneDX SBOMs, attested via SLSA Build Provenance, and keyless-signed with Sigstore Cosign:
+
+          \`\`\`bash
+          # Verify container image signature, SLSA attestation, and extract SBOMs
+          bash scripts/verify_image.sh ghcr.io/${GITHUB_REPOSITORY,,}:${TAG#v}-slim --out ./supply-chain
+
+          # Verify signed release checksums
+          cosign verify-blob \\
+            --bundle clio-${TAG}-checksums.sha256.sigstore.json \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
+            --certificate-identity-regexp '^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/docker-publish\.yml@refs/tags/v.*$' \\
+            clio-${TAG}-checksums.sha256
+          sha256sum -c clio-${TAG}-checksums.sha256
+          \`\`\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Clio ${TAG}" \
+              --notes-file release-notes.md
+          fi
 
   # Prune outdated GHCR image versions after every successful publish: keeps
   # all moving tags (:latest, :gpu, :slim, :bge, :bge-gpu, :bge-slim), the
@@ -236,6 +428,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Prune outdated package versions
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -244,4 +438,3 @@ jobs:
             --owner "${{ github.repository_owner }}" \
             --package "${{ github.event.repository.name }}" \
             --keep-releases 5
-
