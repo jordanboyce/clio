@@ -206,6 +206,12 @@ def _strip_documents(db_path: Path, document_ids: Iterable[str]) -> List[int]:
             except sqlite3.OperationalError:
                 pass  # pre-4.0 database without traceability tables
             try:
+                from services.adapters import adapter_registry
+
+                adapter_registry.notify_document_deleted(conn, ids)
+            except Exception:
+                pass
+            try:
                 conn.execute(f"DELETE FROM pra_entities WHERE source_document_id IN ({marks})", ids)
             except sqlite3.OperationalError:
                 pass

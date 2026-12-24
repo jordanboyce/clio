@@ -232,9 +232,11 @@ class MetadataStore:
             conn.execute(self._DOCUMENT_FIGURES_INDEX_DDL)
             self._ensure_custom_metadata_table(conn)
             self._ensure_entity_registry_tables(conn)
+            from services.access_tiers import ensure_access_tier_columns
             from services.adapters import adapter_registry
             from services.traceability_store import ensure_v4_core_tables
 
+            ensure_access_tier_columns(conn)
             ensure_v4_core_tables(conn)
             adapter_registry.ensure_all_schemas(conn)
 
@@ -2377,11 +2379,11 @@ class MetadataStore:
 
     def set_document_governance(self, document_id: str, *, sensitivity=..., policy_status=None,
                                 policy_flags=..., injection_review=..., classification=...,
-                                sensitivity_manual=...):
+                                sensitivity_manual=..., access_tier=...):
         """Update the governance columns of one document.
 
-        ``sensitivity`` and ``policy_flags`` use Ellipsis as "leave alone" so
-        None can mean "clear the override" / "no flags".
+        ``sensitivity``, ``policy_flags``, and ``access_tier`` use Ellipsis as
+        "leave alone" so None can mean "clear the override" / "no flags".
         """
         updates, params = [], []
         if sensitivity is not ...:
@@ -2402,13 +2404,48 @@ class MetadataStore:
         if classification is not ...:
             updates.append("classification = ?")
             params.append(classification or None)
+        if access_tier is not ...:
+            updates.append("access_tier = ?")
+            params.append(access_tier or None)
         if not updates:
             return
         params.append(document_id)
         with sqlite_connect(self.db_path) as conn:
             self._ensure_v3_1_columns(conn)
+            if access_tier is not ...:
+                from services.access_tiers import ensure_access_tier_columns
+
+                ensure_access_tier_columns(conn)
             conn.execute(f"UPDATE documents SET {', '.join(updates)} WHERE document_id = ?", params)
             conn.commit()
+
+    def set_document_access_tier(self, document_id: str, access_tier: Optional[str]) -> bool:
+        """Set or clear a document's explicit 5-tier access_tier label."""
+        from services.access_tiers import ensure_access_tier_columns, normalize_access_tier
+
+        normalized = normalize_access_tier(access_tier, allow_none=True, fail_closed=False)
+        with sqlite_connect(self.db_path) as conn:
+            ensure_access_tier_columns(conn)
+            changed = conn.execute(
+                "UPDATE documents SET access_tier = ? WHERE document_id = ?",
+                (normalized, document_id),
+            ).rowcount
+            conn.commit()
+        return bool(changed)
+
+    def set_chunk_access_tier(self, chunk_id: str, access_tier: Optional[str]) -> bool:
+        """Set or clear a chunk-level 5-tier access_tier override."""
+        from services.access_tiers import ensure_access_tier_columns, normalize_access_tier
+
+        normalized = normalize_access_tier(access_tier, allow_none=True, fail_closed=False)
+        with sqlite_connect(self.db_path) as conn:
+            ensure_access_tier_columns(conn)
+            changed = conn.execute(
+                "UPDATE chunks SET access_tier = ? WHERE chunk_id = ?",
+                (normalized, chunk_id),
+            ).rowcount
+            conn.commit()
+        return bool(changed)
 
     def set_document_public_url(self, document_id: str, url: Optional[str]) -> bool:
         """Record where a source is published on the web (None clears it).

@@ -44,6 +44,7 @@ from api import (
     mcp,
     pra,
     research,
+    research_portfolio,
     search,
     sharing,
     system,
@@ -1011,7 +1012,7 @@ async def _call_with_user_context(request, call_next):
         reset_request_groups(groups_token)
         reset_request_identity(identity_token)
 
-for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, pra, finance, tasks, bootstrap, llamacpp, workbench):
+for module in (system, documents, search, chat, artifacts, collections, custom_file_types, mcp, sharing, expertise, admin, apps, governance, research, research_portfolio, pra, finance, tasks, bootstrap, llamacpp, workbench):
     app.include_router(module.router)
 
 

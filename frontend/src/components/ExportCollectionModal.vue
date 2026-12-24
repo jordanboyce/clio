@@ -6,6 +6,7 @@
         <button role="tab" class="tab" :class="{ 'tab-active': mode === 'bundle' }" :aria-selected="mode === 'bundle'" @click="setMode('bundle')">For another Clio</button>
         <button role="tab" class="tab" :class="{ 'tab-active': mode === 'site' }" :aria-selected="mode === 'site'" @click="setMode('site')">For a website</button>
         <button role="tab" class="tab" :class="{ 'tab-active': mode === 'portable' }" :aria-selected="mode === 'portable'" data-testid="export-tab-portable" @click="setMode('portable')">Portable &amp; data</button>
+        <button role="tab" class="tab" :class="{ 'tab-active': mode === 'pack' }" :aria-selected="mode === 'pack'" data-testid="export-tab-pack" @click="setMode('pack')">Portal (.clio-pack)</button>
       </div>
       <div class="flex-1 min-h-0 overflow-y-auto pr-1">
       <p v-if="mode === 'bundle'" class="text-sm text-base-content/70 mt-3 mb-4">
@@ -16,11 +17,118 @@
         Files a website can search with no server behind it, to put into the site's own pages or serve as a
         ready-made search page. Each result can link to the page its source is on.
       </p>
+      <p v-else-if="mode === 'pack'" class="text-sm text-base-content/70 mt-3 mb-4">
+        Compiled, zero-reindex <code>.clio-pack</code> v2 bundle with pre-indexed FTS5 + Float32 vectors,
+        PDF citation coordinates, hard ceiling filtering, Leakage Pre-Flight Check, and signed <code>security_attestation.json</code>.
+      </p>
       <p v-else class="text-sm text-base-content/70 mt-3 mb-4">
         Open formats for Obsidian, Git, Gephi, notebooks, evaluation pipelines, or standalone agent skills.
       </p>
 
-      <template v-if="mode === 'portable'">
+      <template v-if="mode === 'pack'">
+        <div class="space-y-3" data-testid="pack-export-panel">
+          <!-- Explicit hard ceiling selector -->
+          <div class="space-y-1.5">
+            <label class="text-xs font-medium text-base-content/80 block" for="pack-ceiling-select">
+              Hard Access Ceiling (required)
+            </label>
+            <select
+              id="pack-ceiling-select"
+              v-model="packCeiling"
+              class="select select-bordered select-sm w-full font-mono"
+              data-testid="pack-ceiling-select"
+              @change="loadPackPreview()"
+            >
+              <option v-for="t in ACCESS_TIERS" :key="t.id" :value="t.id">
+                {{ t.id }} — {{ t.label }}
+              </option>
+            </select>
+            <p class="text-[11px] text-base-content/60">
+              {{ selectedCeilingInfo?.desc }} Any source, passage, vector, FTS row, or internal note above this ceiling is physically excluded.
+            </p>
+          </div>
+
+          <div v-if="packLoading" class="py-6 text-center"><span class="loading loading-spinner loading-sm" /></div>
+          <div v-else-if="packError" role="alert" class="alert alert-error text-xs">{{ packError }}</div>
+          <div v-else-if="packPreview" class="space-y-3">
+            <ModelFact :embedding="packPreview.embedding">
+              <div class="text-xs text-base-content/70 mt-1.5 tabular-nums space-y-0.5" data-testid="pack-preview-summary">
+                <div>
+                  <strong>{{ packPreview.documents_included }}</strong> source{{ packPreview.documents_included === 1 ? '' : 's' }} included
+                  <span v-if="packPreview.documents_excluded" class="text-warning"> · {{ packPreview.documents_excluded }} excluded above ceiling</span>
+                </div>
+                <div>
+                  <strong>{{ packPreview.chunks_included.toLocaleString() }}</strong> passages &amp; FTS5/vector rows
+                  <span v-if="packPreview.chunks_excluded" class="text-warning"> · {{ packPreview.chunks_excluded.toLocaleString() }} stripped</span>
+                </div>
+                <div>
+                  <strong>{{ packPreview.milestones_included }}</strong> milestone{{ packPreview.milestones_included === 1 ? '' : 's' }}
+                  <span v-if="packPreview.milestones_excluded" class="text-warning"> · {{ packPreview.milestones_excluded }} excluded</span>
+                  · {{ packPreview.verified_briefs }} verified / {{ packPreview.draft_briefs }} draft persona briefs
+                </div>
+              </div>
+            </ModelFact>
+
+            <!-- Tier breakdown badges -->
+            <div class="flex flex-wrap gap-1.5 text-[11px]">
+              <span
+                v-for="(count, tier) in (packPreview.tier_breakdown || {})"
+                :key="tier"
+                v-show="count > 0"
+                class="badge badge-xs gap-1"
+                :class="tierBadgeClass(tier)"
+              >
+                {{ tier }}: {{ count }}
+              </span>
+            </div>
+
+            <!-- Warnings from dry-run -->
+            <div v-for="(warn, idx) in (packPreview.warnings || [])" :key="idx" role="note" class="alert alert-warning text-xs py-2">
+              <span>{{ warn }}</span>
+            </div>
+
+            <!-- Compile options -->
+            <div class="rounded-box border border-base-300 px-3 py-2.5 space-y-2 text-xs">
+              <label class="flex items-center justify-between gap-2">
+                <span class="font-medium text-base-content/80">Bundle version (semver)</span>
+                <input
+                  v-model="packVersion"
+                  type="text"
+                  class="input input-bordered input-xs w-32 font-mono"
+                  placeholder="2.0.0"
+                  data-testid="pack-version-input"
+                />
+              </label>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input v-model="packIncludeSources" type="checkbox" class="checkbox checkbox-xs" />
+                <span>Include permitted content-addressed source files (<code>assets/sha256/</code>)</span>
+              </label>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input v-model="packRenderPreviews" type="checkbox" class="checkbox checkbox-xs" />
+                <span>Pre-render PDF page previews (<code>previews/sha256/</code>)</span>
+              </label>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input v-model="packRequireVerifiedBriefs" type="checkbox" class="checkbox checkbox-xs" />
+                <span>Require <code>ENGINEER_VERIFIED</code> persona briefs only</span>
+              </label>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input v-model="packStrictCitations" type="checkbox" class="checkbox checkbox-xs" />
+                <span>Enforce strict claim-locked citations</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Inline Leakage Pre-Flight Failure findings -->
+          <div v-if="packExportError" role="alert" class="alert alert-error text-xs flex-col items-start gap-1.5" data-testid="pack-export-error">
+            <span class="font-semibold">{{ packExportError }}</span>
+            <ul v-if="packLeakFindings.length" class="list-disc pl-4 space-y-0.5 font-mono text-[11px] max-h-40 overflow-y-auto w-full">
+              <li v-for="(f, i) in packLeakFindings" :key="i">[{{ f.rule }}] {{ f.where }}: {{ f.detail }}</li>
+            </ul>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="mode === 'portable'">
         <div v-if="portableLoading" class="py-6 text-center"><span class="loading loading-spinner loading-sm"></span></div>
         <div role="alert" v-else-if="portableError" class="alert alert-error text-sm">{{ portableError }}</div>
         <div v-else-if="portable" class="space-y-3" data-testid="portable-export-panel">
@@ -868,8 +976,20 @@
           Est. total: {{ formatBytes(siteTotalBytes) }}
         </span>
         <button class="btn btn-ghost" @click="modal.close()">Cancel</button>
+        <button
+          v-if="mode === 'pack'"
+          type="button"
+          class="btn btn-primary"
+          :disabled="!packPreview || packDownloading"
+          data-testid="pack-download"
+          @click="downloadPack"
+        >
+          <span v-if="packDownloading" class="loading loading-spinner loading-xs" aria-hidden="true" />
+          <Download v-else :size="16" />
+          {{ packDownloading ? 'Compiling .clio-pack…' : 'Compile & download .clio-pack' }}
+        </button>
         <a
-          v-if="mode === 'portable'"
+          v-else-if="mode === 'portable'"
           class="btn btn-primary"
           :class="{ 'btn-disabled': !portableHref || portableDownloading }"
           :aria-disabled="!portableHref || portableDownloading"
@@ -920,6 +1040,7 @@ import { useModal } from '../composables/useModal'
 import { formatBytes } from '../utils/format'
 import { useUiStore } from '../stores/uiStore'
 import { useSelectionStore } from '../stores/selectionStore'
+import { ACCESS_TIERS, portfolioApi, tierBadgeClass } from '../utils/portfolioApi'
 import ModelFact from './ModelFact.vue'
 
 const ui = useUiStore()
@@ -930,6 +1051,21 @@ const preview = ref(null)
 const loading = ref(false)
 const error = ref('')
 const includeSources = ref(false)
+
+// "Portal (.clio-pack)": ceiling-gated compiled bundle.
+const packCeiling = ref('PUBLIC_RELEASED')
+const packVersion = ref('2.0.0')
+const packIncludeSources = ref(true)
+const packRenderPreviews = ref(true)
+const packStrictCitations = ref(true)
+const packRequireVerifiedBriefs = ref(false)
+const packPreview = ref(null)
+const packLoading = ref(false)
+const packError = ref('')
+const packDownloading = ref(false)
+const packExportError = ref('')
+const packLeakFindings = ref([])
+const selectedCeilingInfo = computed(() => ACCESS_TIERS.find((t) => t.id === packCeiling.value) || ACCESS_TIERS[0])
 
 // "For a website": read only when the tab is opened.
 const mode = ref('bundle')
@@ -1630,8 +1766,61 @@ function libraryStyle() {
 // offered the first collection's counts, blockers and options.
 let opening = 0
 
+async function loadPackPreview() {
+  if (!target.value) return
+  const asked = opening
+  packError.value = ''
+  packExportError.value = ''
+  packLeakFindings.value = []
+  packLoading.value = true
+  try {
+    const data = await portfolioApi.packPreview(target.value.id, packCeiling.value)
+    if (asked === opening) packPreview.value = data
+  } catch (err) {
+    if (asked === opening) packError.value = err?.message || 'Could not preview .clio-pack export.'
+  } finally {
+    if (asked === opening) packLoading.value = false
+  }
+}
+
+async function downloadPack() {
+  if (!target.value || packDownloading.value) return
+  packDownloading.value = true
+  packExportError.value = ''
+  packLeakFindings.value = []
+  try {
+    const { blob, filename } = await portfolioApi.exportPack(target.value.id, {
+      ceiling: packCeiling.value,
+      bundle_version: (packVersion.value || '2.0.0').trim(),
+      include_sources: packIncludeSources.value,
+      render_previews: packRenderPreviews.value,
+      strict_citations: packStrictCitations.value,
+      require_verified_briefs: packRequireVerifiedBriefs.value,
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    ui.notify(`Compiled & downloaded ${filename} (${packCeiling.value}).`, 'success')
+    modal.close()
+  } catch (err) {
+    packExportError.value = err?.message || 'Could not compile .clio-pack bundle.'
+    packLeakFindings.value = Array.isArray(err?.findings) ? err.findings : []
+  } finally {
+    packDownloading.value = false
+  }
+}
+
 async function setMode(next) {
   mode.value = next
+  if (next === 'pack') {
+    if (!packPreview.value && !packLoading.value) await loadPackPreview()
+    return
+  }
   if (next === 'portable') {
     if (!portable.value && !portableLoading.value) await loadPortablePreview()
     return
@@ -1690,10 +1879,22 @@ function started() {
 
 async function open(collection, options = {}) {
   const asked = ++opening
-  const initialMode = options?.mode && ['bundle', 'site', 'portable'].includes(options.mode) ? options.mode : 'bundle'
+  const initialMode = options?.mode && ['bundle', 'site', 'portable', 'pack'].includes(options.mode) ? options.mode : 'bundle'
   target.value = collection
   includeSources.value = false
   mode.value = initialMode
+  packCeiling.value = options?.ceiling || 'PUBLIC_RELEASED'
+  packVersion.value = '2.0.0'
+  packIncludeSources.value = true
+  packRenderPreviews.value = true
+  packStrictCitations.value = true
+  packRequireVerifiedBriefs.value = false
+  packPreview.value = null
+  packLoading.value = false
+  packError.value = ''
+  packDownloading.value = false
+  packExportError.value = ''
+  packLeakFindings.value = []
   site.value = null
   siteLoading.value = false
   siteError.value = ''
@@ -1745,6 +1946,10 @@ async function open(collection, options = {}) {
   error.value = ''
   loading.value = initialMode === 'bundle'
   modal.open()
+  if (initialMode === 'pack') {
+    await loadPackPreview()
+    return
+  }
   if (initialMode === 'portable') {
     await loadPortablePreview()
     return

@@ -364,6 +364,12 @@
           </template>
         </ResearchMap>
 
+        <ResearchPortfolioPanel
+          v-else-if="view === 'portfolio'"
+          :collection-id="collectionId"
+          :can-write="canWrite"
+        />
+
         <ResearchWriting
           v-else-if="view === 'write'"
           :collection-id="collectionId"
@@ -493,7 +499,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Download, Library, ListChecks, MessageSquare, Network, NotebookPen, Quote } from 'lucide-vue-next'
+import { Compass, Download, Library, ListChecks, MessageSquare, Network, NotebookPen, Quote } from 'lucide-vue-next'
 import ClassificationBadge from './ClassificationBadge.vue'
 import ResearchPaperPanel from './ResearchPaperPanel.vue'
 import ResearchReviews from './ResearchReviews.vue'
@@ -503,6 +509,7 @@ import { lazyView } from '../utils/lazyView'
 // The map brings the canvas force graph; load it only when the map is opened.
 // lazyView says what is loading, and offers Try again if the chunk fails (F19).
 const ResearchMap = lazyView(() => import('./ResearchMap.vue'), { name: 'Library map' })
+const ResearchPortfolioPanel = lazyView(() => import('./ResearchPortfolioPanel.vue'), { name: 'Research portfolio' })
 import { researchApi, VERDICTS, authorsLine, checkReasons, displayTitle, doubtful, isDocument, propertiesLine, propertyLabel, visibleProperties } from '../utils/researchApi.js'
 import { createJobPoller, finishNotice, isActive } from '../utils/researchJobs.js'
 import { useModal } from '../composables/useModal'
@@ -528,6 +535,7 @@ const DEFAULT_PRESETS = [
 const ALL_VIEWS = [
   { id: 'library', label: 'Catalog', short: 'Catalog', icon: Library },
   { id: 'map', label: 'Map', short: 'Map', icon: Network },
+  { id: 'portfolio', label: 'Portfolio', short: 'Portfolio', icon: Compass },
   { id: 'reviews', label: 'Reviews', short: 'Reviews', icon: NotebookPen, papers: true },
   { id: 'write', label: 'Cite & check', short: 'Cite', icon: Quote, papers: true },
 ]

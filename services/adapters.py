@@ -123,7 +123,11 @@ class AdapterRegistry:
             if self._defaults_loaded:
                 return
             self._defaults_loaded = True
-            for module_path in ("adapters.regulatory_nrc", "adapters.pra_saphire"):
+            for module_path in (
+                "adapters.regulatory_nrc",
+                "adapters.pra_saphire",
+                "adapters.research_portfolio",
+            ):
                 try:
                     mod = __import__(module_path, fromlist=["create_adapter"])
                     factory = getattr(mod, "create_adapter", None)

@@ -1,0 +1,125 @@
+{
+  "taxonomy_id": "lwrs_plant_optimization",
+  "name": "DOE LWRS Plant Optimization Pathway",
+  "version": "1.0.0",
+  "description": "Configurable R&D portfolio taxonomy for DOE Light Water Reactor Sustainability (LWRS) Plant Optimization and Modernization research.",
+  "research_pillars": [
+    {
+      "id": "Digital Infrastructure",
+      "label": "Digital Infrastructure",
+      "description": "Modern digital I&C architectures, plant networks, cybersecurity, and scalable computing platforms."
+    },
+    {
+      "id": "Data Architecture & Analytics",
+      "label": "Data Architecture & Analytics",
+      "description": "Unified plant data lakes, equipment condition monitoring, predictive analytics, and risk-informed AI."
+    },
+    {
+      "id": "Human & Technology Integration",
+      "label": "Human & Technology Integration",
+      "description": "Human factors engineering, control room modernization, AI decision support, and operator trust."
+    },
+    {
+      "id": "Integrated Operations",
+      "label": "Integrated Operations",
+      "description": "Cross-functional automated workflows spanning operations, maintenance, work management, and PRA/risk."
+    }
+  ],
+  "plant_functions": [
+    "Operations",
+    "Maintenance",
+    "Engineering",
+    "Compliance"
+  ],
+  "transformation_horizons": [
+    {
+      "id": "NEAR_TERM",
+      "label": "Near-Term (Now)",
+      "target_year": 2026
+    },
+    {
+      "id": "HORIZON_2028",
+      "label": "2028 Target State",
+      "target_year": 2028
+    },
+    {
+      "id": "HORIZON_2035",
+      "label": "2035 Autonomous & Integrated Fleet",
+      "target_year": 2035
+    }
+  ],
+  "milestone_statuses": [
+    "PLANNED",
+    "IN_PROGRESS",
+    "PILOTED",
+    "PUBLISHED"
+  ],
+  "personas": [
+    {
+      "id": "UTILITY_EXECUTIVE",
+      "label": "Utility Executive / Business Case",
+      "short_label": "Executive ROI",
+      "focus_keywords": [
+        "cost", "roi", "savings", "o&m", "payback", "business case", "investment",
+        "budget", "outage", "capacity factor", "labor hours", "fleet", "economic"
+      ]
+    },
+    {
+      "id": "PLANT_ENGINEER",
+      "label": "Plant / PRA / I&C Engineer",
+      "short_label": "Plant Engineer",
+      "focus_keywords": [
+        "architecture", "sensor", "i&c", "digital", "pra", "saphire", "model",
+        "diagnostic", "monitoring", "algorithm", "failure", "work package", "integration",
+        "latency", "telemetry", "equipment"
+      ]
+    },
+    {
+      "id": "REGULATORY_REVIEWER",
+      "label": "Licensing & Regulatory Reviewer",
+      "short_label": "Regulatory / Licensing",
+      "focus_keywords": [
+        "nrc", "licensing", "10 cfr", "50.59", "50.69", "safety", "regulatory",
+        "compliance", "verification", "validation", "nqa-1", "cybersecurity",
+        "audit", "defense-in-depth", "human factors", "nureg"
+      ]
+    }
+  ],
+  "capability_problems": [
+    {
+      "id": "automated_operator_rounds",
+      "label": "Automated Operator Rounds & Continuous Monitoring",
+      "plant_function": "Operations",
+      "research_pillar": "Data Architecture & Analytics",
+      "keywords": ["operator rounds", "automated rounds", "continuous monitoring", "wireless sensor", "remote monitoring", "anomaly detection"]
+    },
+    {
+      "id": "ai_work_package_generation",
+      "label": "AI-Assisted Work-Package Generation & Maintenance Scheduling",
+      "plant_function": "Maintenance",
+      "research_pillar": "Integrated Operations",
+      "keywords": ["work package", "work-package", "work order", "backlog", "maintenance scheduling", "preventive maintenance"]
+    },
+    {
+      "id": "digital_ic_business_case",
+      "label": "Digital I&C Modernization & Obsolescence Business Cases",
+      "plant_function": "Engineering",
+      "research_pillar": "Digital Infrastructure",
+      "keywords": ["digital i&c", "obsolescence", "business case", "control room", "fpga", "plc", "instrumentation"]
+    },
+    {
+      "id": "gra_pra_risk_integration",
+      "label": "Generation Risk Assessment (GRA) & PRA Integration",
+      "plant_function": "Compliance",
+      "research_pillar": "Integrated Operations",
+      "keywords": ["generation risk", "gra ", "saphire", "pra integration", "risk-informed", "50.69"]
+    },
+    {
+      "id": "llm_engineering_governance",
+      "label": "Trustworthy AI & LLM Governance for Engineering Procedures",
+      "plant_function": "Compliance",
+      "research_pillar": "Human & Technology Integration",
+      "keywords": ["llm", "large language model", "hallucination", "trustworthy ai", "ai governance", "engineering procedures"]
+    }
+  ]
+}
