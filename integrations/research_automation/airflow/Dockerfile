@@ -8,7 +8,7 @@
 # The base is the official image, pinned by version and Python. Nothing is added
 # to Airflow's own dependencies: the package is standard library only and is
 # installed with --no-deps, so Airflow's constraint set is left exactly as shipped.
-ARG AIRFLOW_IMAGE=apache/airflow:3.4.0-python3.12
+ARG AIRFLOW_IMAGE=apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
 
 FROM ${AIRFLOW_IMAGE} AS runtime
 
