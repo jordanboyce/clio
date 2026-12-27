@@ -34,6 +34,10 @@ _UNLOAD_SWEEP_INTERVAL_S = 60
 # come over a network. A healthy endpoint answers within this; a blocked one
 # carries on in the background while the collection works by keyword.
 EMBEDDING_BUILD_WAIT_SECONDS = 5.0
+# Brief grace period for a newly spawned local build thread so immediate
+# failures (missing backend, fast error) surface reliably without blocking on
+# an actual multi-second model download.
+EMBEDDING_LOCAL_PROBE_SECONDS = 0.05
 
 
 def _stored_embedding(indexes_dir) -> dict:
@@ -275,8 +279,15 @@ class IndexerManager:
             # Only the first caller waits, so opening many collections does not
             # add up to minutes while one attempt is under way.
             # A local model that is not on disk is a download, which a short
-            # wait cannot see through; only a remote endpoint gets one.
-            wait = EMBEDDING_BUILD_WAIT_SECONDS if started_here and not local else 0
+            # wait cannot see through; give it only a brief probe window so
+            # immediate failures surface deterministically without blocking on
+            # a real download.
+            if not started_here:
+                wait = 0
+            elif local:
+                wait = min(EMBEDDING_BUILD_WAIT_SECONDS, EMBEDDING_LOCAL_PROBE_SECONDS)
+            else:
+                wait = EMBEDDING_BUILD_WAIT_SECONDS
             return build.result(timeout=wait)
         except FutureTimeout:
             if local:

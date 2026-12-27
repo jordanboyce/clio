@@ -77,6 +77,7 @@ def site(monkeypatch, tmp_path):
     monkeypatch.setattr(im.settings, "embedding_model", CUSTOM)
     monkeypatch.setattr(collection_service, "base_dir", tmp_path)
     monkeypatch.setattr(DeferredEmbeddingService, "RETRY_AFTER_SECONDS", 0.0)
+    embedding_status.reset()
     this.collection = collection_service.create_collection(name="Site", embedding_model=CUSTOM)["id"]
     yield this
     embedding_status.reset()

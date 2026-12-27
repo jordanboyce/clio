@@ -3,8 +3,8 @@
   "@id": "https://github.com/jordanboyce/clio/blob/master/.openvex.json",
   "author": "Jordan Boyce <https://github.com/jordanboyce>",
   "role": "Clio Maintainer",
-  "timestamp": "2026-12-24T00:00:00Z",
-  "version": 1,
+  "timestamp": "2026-12-27T00:00:00Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -46,6 +46,28 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "Clio container images run Debian Linux and never install legacy Python .egg packages at runtime."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-137940",
+        "aliases": [
+          "GHSA-rr9w-vmjp-9cg9"
+        ],
+        "description": "Pillow PIL.ImageMath integer division/modulo overflow (INT32_MIN / -1) when evaluating untrusted ImageMath expressions."
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/clio?repository_url=ghcr.io/jordanboyce/clio",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/pillow"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Clio never imports or invokes PIL.ImageMath anywhere in its codebase; Pillow is used strictly for PDF page image handling and OCR input. pillow==13.0.0 is currently the latest upstream PyPI release, and this statement will be retired once a patched Pillow release ships."
     }
   ]
 }
