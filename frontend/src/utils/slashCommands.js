@@ -7,12 +7,15 @@ import { formatBytes } from './format'
 // instant, deterministic.
 
 export const SLASH_COMMANDS = {
+  '/compare': 'Compare sources side by side in a cited matrix',
   '/stats': 'Show collection statistics',
   '/docs': 'List indexed documents',
   '/export': 'Download the full file list as CSV',
   '/tools': 'Show what the assistant can do',
   '/help': 'Show available slash commands',
 }
+
+const INLINE_COMMANDS = new Set(['/stats', '/docs', '/export', '/tools', '/help'])
 
 export const filterCommands = (input) => {
   const trimmed = (input || '').trim().toLowerCase()
@@ -22,11 +25,29 @@ export const filterCommands = (input) => {
   )
 }
 
+export const isCompareCommand = (input) => {
+  const trimmed = (input || '').trim()
+  if (!trimmed.startsWith('/')) return false
+  const first = trimmed.split(/\s+/)[0].toLowerCase()
+  return first === '/compare'
+}
+
+export const buildComparePrompt = (input, selectedCount = 0) => {
+  const criteria = (input || '').trim().replace(/^\/compare\b/i, '').trim()
+  const target = selectedCount > 0
+    ? `the ${selectedCount} selected source${selectedCount === 1 ? '' : 's'}`
+    : 'the most relevant sources in this scope'
+  if (criteria) {
+    return `Compare ${target} side by side across these criteria: ${criteria}. Cite [Source N] in every populated cell and note where a source does not state a value.`
+  }
+  return `Compare ${target} side by side across their key scope, assumptions, limits, requirements, dates, and conclusions. Cite [Source N] in every populated cell and note where a source does not state a value.`
+}
+
 export const isSlashCommand = (input) => {
   const trimmed = (input || '').trim()
   if (!trimmed.startsWith('/')) return false
   const first = trimmed.split(/\s+/)[0].toLowerCase()
-  return Object.prototype.hasOwnProperty.call(SLASH_COMMANDS, first)
+  return INLINE_COMMANDS.has(first)
 }
 
 const formatStats = (collection, stats) => {

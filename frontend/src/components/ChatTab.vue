@@ -35,6 +35,20 @@
         <div class="flex items-center gap-0.5">
 
           <button
+            v-if="hasAnswerTurns"
+            type="button"
+            class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-base-content"
+            :disabled="promotingReport"
+            title="Save this chat as a cited report"
+            aria-label="Save this chat as a cited report"
+            data-testid="promote-to-report"
+            @click="promoteThreadToReport"
+          >
+            <span v-if="promotingReport" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+            <FileText v-else :size="13" aria-hidden="true" />
+          </button>
+
+          <button
             v-if="messages.length > 0"
             class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-base-content"
             title="Export this chat as Markdown"
@@ -138,7 +152,12 @@
             <span class="text-base-content/50">· answers stay inside the selection</span>
           </template>
           <template v-else>{{ collectionStore.currentCollection?.name || 'Current collection' }}<template v-if="statsStore.loaded"> · All {{ documentCount.toLocaleString() }} {{ documentCount === 1 ? 'source' : 'sources' }}</template></template>
+          <template v-if="focusSummaryText">
+            <span class="text-base-content/40"> · </span>
+            <span class="text-primary font-medium" data-testid="active-focus-summary">{{ focusSummaryText }}</span>
+          </template>
         </span>
+        <button v-if="hasFocusFilter" type="button" class="btn btn-ghost btn-xs" @click="clearFocusFilters" title="Reset focus filters">Reset focus</button>
         <button v-if="scope === 'all' && selectionActive" class="btn btn-ghost btn-xs h-auto py-2" @click="scope = 'current'">Use selection</button>
         <button v-if="!sourcesOpen" class="btn btn-ghost btn-xs" @click="$emit('show-sources')" title="Change the selection in the Sources panel">Sources</button>
         <button v-if="selectionActive" class="btn btn-ghost btn-xs" @click="selectionStore.clear()" title="Use every source again" aria-label="Clear source selection">Clear</button>
@@ -216,6 +235,10 @@
         </button>
         <button class="side-icon-btn side-icon-btn-sm text-base-content/60" @click="dismissError" aria-label="Dismiss error"><X :size="13" aria-hidden="true" /></button>
       </div>
+
+      <!-- Reading room + optional side-by-side Source Reader -->
+      <div class="flex-1 min-h-0 flex gap-3">
+      <div class="flex-1 min-w-0 flex flex-col h-full min-h-0">
 
       <!-- Message list -->
       <div ref="messagesContainer" class="flex-1 overflow-y-auto space-y-4 min-h-0 pr-1">
@@ -536,11 +559,45 @@
                   </template>
                 </details>
 
+                <!-- Live retrieved source chips while the model thinks / streams -->
+                <div
+                  v-if="msg.streaming && msg.sources?.length"
+                  class="mt-2 mb-1.5 flex flex-wrap items-center gap-1.5 no-print"
+                  data-testid="streaming-sources"
+                >
+                  <span class="text-[11px] font-medium text-base-content/50">Sources found:</span>
+                  <button
+                    v-for="(src, sIdx) in msg.sources.slice(0, 6)"
+                    :key="`${src.document_id}-${src.page_number}-${sIdx}`"
+                    type="button"
+                    class="btn btn-xs btn-ghost h-auto min-h-0 py-0.5 px-2 gap-1 font-normal border border-base-300 text-base-content/75 hover:border-primary/40"
+                    :title="src.filename"
+                    @click="openSourceReader({ index: sIdx, sourceNumber: sIdx + 1, sources: msg.sources })"
+                  >
+                    <span class="font-mono text-[10px] text-primary">{{ sIdx + 1 }}</span>
+                    <span class="truncate max-w-[10rem] text-[11px]">{{ src.filename }}</span>
+                    <span v-if="src.page_number" class="text-[10px] text-base-content/45">{{ locationLabel(src.filename, src.page_number) }}</span>
+                  </button>
+                  <span v-if="msg.sources.length > 6" class="text-[11px] text-base-content/50">
+                    +{{ msg.sources.length - 6 }} more
+                  </span>
+                </div>
+
                 <!-- Synthesized prose answer — streams in below the tool cards so
                      auto-scroll keeps the final response visible. -->
                 <div v-if="!msg.slashCommand && (msg.content || msg.streaming)" class="relative"
                   :class="{ 'mt-3': msg.structuredResults && msg.structuredResults.length > 0 }">
-                  <AnswerEvidence :content="msg.content" :sources="msg.sources || []" :checks="msg.answerChecks || []" :uncited="msg.uncitedClaims || []" :searched="msg.searched || ''" :streaming="msg.streaming" answer />
+                  <AnswerEvidence
+                    :content="msg.content"
+                    :sources="msg.sources || []"
+                    :checks="msg.answerChecks || []"
+                    :uncited="msg.uncitedClaims || []"
+                    :searched="msg.searched || ''"
+                    :streaming="msg.streaming"
+                    :reader-mode="isWideViewport"
+                    answer
+                    @inspect-source="openSourceReader"
+                  />
                   <!-- Blinking cursor while streaming -->
                   <span v-if="msg.streaming && msg.content" class="answer-caret" aria-hidden="true"></span>
                   <!-- Post-tool "Synthesizing…" hint: tools finished, prose not started -->
@@ -571,6 +628,10 @@
                     <Search v-else :size="10" aria-hidden="true" />
                     {{ depthLabel(msg.depth) }}
                   </span>
+                  <template v-if="msg.answerStyle && msg.answerStyle !== 'default'">
+                    <span aria-hidden="true">·</span>
+                    <span>{{ answerStyleLabel(msg.answerStyle) }}</span>
+                  </template>
                   <template v-if="msg.cached">
                     <span aria-hidden="true">·</span>
                     <span :title="msg.cachedQuestion ? `Cached answer originally generated for: ${msg.cachedQuestion}` : 'Served from the answer cache'">
@@ -598,6 +659,49 @@
                       <Search :size="11" aria-hidden="true" />
                       <span class="text-xs">Go deeper</span>
                     </button>
+                    <!-- Rewrite: re-synthesize in another format or with another configured provider -->
+                    <div class="dropdown dropdown-top dropdown-end" data-testid="rewrite-menu">
+                      <button
+                        type="button"
+                        tabindex="0"
+                        class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 gap-1 text-base-content/50 hover:text-base-content"
+                        title="Rewrite this answer in a different format or with another model"
+                        aria-label="Rewrite this answer"
+                        aria-haspopup="menu"
+                        :disabled="loading"
+                      >
+                        <Sparkles :size="11" aria-hidden="true" />
+                        <span class="text-xs">Rewrite</span>
+                        <ChevronDown :size="10" aria-hidden="true" />
+                      </button>
+                      <ul tabindex="0" class="dropdown-content z-[80] menu menu-xs p-1.5 shadow-lg bg-base-100 border border-base-300 rounded-box w-52">
+                        <li class="menu-title px-2 py-0.5 text-[10px]">Format</li>
+                        <li v-for="st in ANSWER_STYLES" :key="st.key">
+                          <button
+                            type="button"
+                            class="flex items-center justify-between text-xs"
+                            :data-testid="`rewrite-style-${st.key}`"
+                            @click="rewriteWith(index, { style: st.key, depth: st.key === 'compare' ? 'deep' : '' })"
+                          >
+                            <span>{{ st.label }}</span>
+                            <Check v-if="(msg.answerStyle || 'default') === st.key" :size="11" class="text-primary" aria-hidden="true" />
+                          </button>
+                        </li>
+                        <template v-if="otherProvidersFor(msg).length">
+                          <li class="menu-title px-2 pt-1.5 pb-0.5 text-[10px] border-t border-base-300/60 mt-1">Model provider</li>
+                          <li v-for="pid in otherProvidersFor(msg)" :key="pid">
+                            <button
+                              type="button"
+                              class="text-xs"
+                              :data-testid="`rewrite-provider-${pid}`"
+                              @click="rewriteWith(index, { provider: pid })"
+                            >
+                              {{ providerDisplayName(pid) }}
+                            </button>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
                     <button
                       class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 gap-1 text-base-content/50 hover:text-base-content"
                       :title="msg.cached ? 'Bypass the cache and generate a fresh answer' : 'Generate this answer again'"
@@ -810,6 +914,78 @@
                   Deep search
                 </button>
               </div>
+              <!-- Focus / scope pill: constrain retrieval directly from the composer -->
+              <div class="dropdown dropdown-top" data-testid="focus-pill">
+                <button
+                  type="button"
+                  tabindex="0"
+                  class="btn btn-xs rounded-full gap-1 border"
+                  :class="hasFocusFilter || scope === 'all' ? 'border-primary/50 bg-primary/10 text-primary' : 'btn-ghost border-base-300 text-base-content/65'"
+                  title="Focus which sources Ask searches"
+                  aria-label="Focus sources"
+                  aria-haspopup="menu"
+                  @click="onFocusPillOpen"
+                >
+                  <Layers :size="11" aria-hidden="true" />
+                  <span class="max-w-[8rem] truncate">{{ focusPillLabel }}</span>
+                  <ChevronDown :size="10" aria-hidden="true" />
+                </button>
+                <div tabindex="0" class="dropdown-content z-[80] mb-1.5 w-64 rounded-box border border-base-300 bg-base-100 p-2 shadow-xl space-y-2 text-xs">
+                  <div>
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 px-1 mb-1">Scope</div>
+                    <div class="join w-full">
+                      <button
+                        type="button"
+                        class="btn btn-xs join-item flex-1"
+                        :class="scope === 'current' ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                        @click="scope = 'current'"
+                      >This collection</button>
+                      <button
+                        type="button"
+                        class="btn btn-xs join-item flex-1"
+                        :class="scope === 'all' ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                        @click="scope = 'all'"
+                      >All collections</button>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 px-1 mb-1">Source type</div>
+                    <div class="flex flex-wrap gap-1">
+                      <button
+                        v-for="opt in FOCUS_FORMAT_OPTIONS"
+                        :key="opt.key"
+                        type="button"
+                        class="btn btn-xs h-6 min-h-0 px-2"
+                        :class="focusFormat === opt.key ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                        :data-testid="`focus-format-${opt.key}`"
+                        @click="focusFormat = opt.key"
+                      >{{ opt.label }}</button>
+                    </div>
+                  </div>
+                  <label class="flex items-center justify-between gap-2 px-1 pt-1 border-t border-base-300/60 cursor-pointer select-none">
+                    <span>Include older versions</span>
+                    <input
+                      v-model="includeSuperseded"
+                      type="checkbox"
+                      class="toggle toggle-xs toggle-primary"
+                      data-testid="focus-include-superseded"
+                    />
+                  </label>
+                  <div v-if="scope === 'current' && tasksWithSources.length" class="pt-1 border-t border-base-300/60">
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 px-1 mb-1">Governing task</div>
+                    <ul class="menu menu-xs p-0 max-h-32 overflow-y-auto">
+                      <li v-for="task in tasksWithSources" :key="task.id">
+                        <button
+                          type="button"
+                          class="text-xs truncate"
+                          :data-testid="`focus-task-${task.id}`"
+                          @click="applyTaskScope(task)"
+                        >{{ task.name }}</button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
               <span v-if="rerank" class="badge badge-xs badge-outline badge-primary hidden sm:inline-flex">Rerank</span>
             </div>
 
@@ -858,6 +1034,22 @@
           <span class="kbd-hint">Enter</span> {{ findsInstead ? 'to find passages' : 'to send' }} · <span class="kbd-hint">Shift</span> <span class="kbd-hint">Enter</span> for a new line · <span class="kbd-hint">/</span> for commands
         </p>
       </div>
+      </div>
+
+      <!-- Side-by-side Source Reader pane (desktop lg+) -->
+      <div
+        v-if="readerOpen && readerSources.length"
+        class="hidden lg:flex flex-col w-80 xl:w-96 flex-shrink-0 min-h-0"
+      >
+        <SourceReaderPane
+          :open="readerOpen"
+          :sources="readerSources"
+          :active-index="readerIndex"
+          @select="readerIndex = $event"
+          @close="closeReader"
+        />
+      </div>
+      </div>
 
       <!-- Spoken, not shown: when an answer starts and when it has landed. -->
       <div class="sr-only" role="status" aria-live="polite" data-testid="answer-announcement">{{ answerAnnouncement }}</div>
@@ -869,6 +1061,7 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, toRef } fro
 import { aiText } from '../utils/terminology'
 import http from '../utils/http'
 import AnswerEvidence from './AnswerEvidence.vue'
+import SourceReaderPane from './SourceReaderPane.vue'
 import { answerWithReferences, buildEvidencePacket } from '../utils/answerEvidence'
 import { answerWithCitations, citeSources, copyRich, styleLabel, useCitationStyle } from '../utils/citations.js'
 import { countOf } from '../utils/format'
@@ -882,6 +1075,7 @@ import { useProviderStore } from '../stores/providerStore'
 import { useStatsStore } from '../stores/statsStore'
 import { useSelectionStore } from '../stores/selectionStore'
 import { useSearchStore } from '../stores/searchStore'
+import { useTasksStore } from '../stores/tasksStore'
 import { useUiStore } from '../stores/uiStore'
 import { validationMessage } from '../utils/http'
 import { copyOrShow } from '../utils/clipboard'
@@ -889,7 +1083,7 @@ import { addSampleSources, isSampleSet, SAMPLE_FILES, SAMPLE_QUESTIONS } from '.
 import { locationLabel } from '../utils/fileTypes'
 import SlashCommandPicker from './SlashCommandPicker.vue'
 import AISettingsDrawer from './AISettingsDrawer.vue'
-import { runSlashCommand, isSlashCommand } from '../utils/slashCommands'
+import { runSlashCommand, isSlashCommand, isCompareCommand, buildComparePrompt } from '../utils/slashCommands'
 import { MOD } from '../utils/shortcuts'
 import { presentChatError } from '../utils/chatErrors'
 import {
@@ -913,9 +1107,179 @@ const providerStore = useProviderStore()
 const statsStore = useStatsStore()
 const selectionStore = useSelectionStore()
 const searchStore = useSearchStore()
+const tasksStore = useTasksStore()
 const ui = useUiStore()
 // The sidebar selection scopes this conversation (see stores/selectionStore).
 const selectionActive = computed(() => selectionStore.active)
+
+// ── Side-by-side Source Reader pane (desktop lg+) ────────────────────────
+const WIDE_VIEWPORT_QUERY = '(min-width: 1024px)'
+const wideQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(WIDE_VIEWPORT_QUERY) : null
+const isWideViewport = ref(Boolean(wideQuery?.matches))
+const onWideViewportChange = (e) => { isWideViewport.value = Boolean(e.matches) }
+
+const readerOpen = ref(false)
+const readerSources = ref([])
+const readerIndex = ref(0)
+
+const openSourceReader = ({ index = 0, sources = [] } = {}) => {
+  if (!Array.isArray(sources) || !sources.length) return
+  readerSources.value = sources
+  readerIndex.value = Math.max(0, Math.min(index, sources.length - 1))
+  readerOpen.value = true
+}
+
+const closeReader = () => {
+  readerOpen.value = false
+}
+
+watch(() => collectionStore.currentCollectionId, () => {
+  closeReader()
+  readerSources.value = []
+})
+
+// ── Composer Focus / Scope filters ───────────────────────────────────────
+const FOCUS_FORMAT_OPTIONS = [
+  { key: 'all', label: 'All types', formats: null },
+  { key: 'pdf', label: 'PDFs & reports', formats: ['pdf'] },
+  { key: 'tables', label: 'Tables', formats: ['csv', 'xlsx', 'xls', 'tsv'] },
+  { key: 'notes', label: 'Notes & text', formats: ['md', 'txt', 'html', 'docx', 'rtf'] },
+  { key: 'code', label: 'Code', formats: ['py', 'js', 'ts', 'go', 'rs', 'java', 'c', 'cpp', 'sh', 'sql'] },
+]
+
+const focusFormat = ref('all')
+const includeSuperseded = ref(false)
+
+const activeFocusFilters = computed(() => {
+  const filters = {}
+  const opt = FOCUS_FORMAT_OPTIONS.find(o => o.key === focusFormat.value)
+  if (opt?.formats) filters.source_formats = opt.formats
+  if (includeSuperseded.value) filters.include_superseded = true
+  return Object.keys(filters).length ? filters : null
+})
+
+const hasFocusFilter = computed(() => focusFormat.value !== 'all' || includeSuperseded.value)
+
+const focusPillLabel = computed(() => {
+  const parts = []
+  if (scope.value === 'all') parts.push('All collections')
+  const opt = FOCUS_FORMAT_OPTIONS.find(o => o.key === focusFormat.value)
+  if (opt && opt.key !== 'all') parts.push(opt.label)
+  if (includeSuperseded.value) parts.push('+ older')
+  return parts.length ? parts.join(' · ') : 'Focus'
+})
+
+const focusSummaryText = computed(() => {
+  const parts = []
+  const opt = FOCUS_FORMAT_OPTIONS.find(o => o.key === focusFormat.value)
+  if (opt && opt.key !== 'all') parts.push(opt.label)
+  if (includeSuperseded.value) parts.push('including older versions')
+  return parts.join(' · ')
+})
+
+const clearFocusFilters = () => {
+  focusFormat.value = 'all'
+  includeSuperseded.value = false
+}
+
+const tasksWithSources = computed(() =>
+  (tasksStore.tasks || []).filter(t => Array.isArray(t.citations) && t.citations.length > 0),
+)
+
+const onFocusPillOpen = () => {
+  const cid = collectionStore.currentCollectionId
+  if (cid && scope.value === 'current') tasksStore.load(cid)
+}
+
+const applyTaskScope = (task) => {
+  const ids = [...new Set((task?.citations || []).map(c => c.document_id).filter(Boolean))]
+  if (!ids.length) return
+  scope.value = 'current'
+  selectionStore.selectMany(ids)
+  ui.notify(`Scoped Ask to ${countOf(ids.length, 'source')} from "${task.name}".`, 'info')
+}
+
+// ── Rewrite styles & per-answer provider swap ────────────────────────────
+const ANSWER_STYLES = [
+  { key: 'default', label: 'Balanced' },
+  { key: 'concise', label: 'Concise' },
+  { key: 'table', label: 'Structured table' },
+  { key: 'brief', label: 'Technical briefing' },
+  { key: 'compare', label: 'Compare sources' },
+]
+
+const answerStyleLabel = (key) => ANSWER_STYLES.find(s => s.key === key)?.label || key
+const styleOverride = ref('')
+const providerOverride = ref('')
+
+const otherProvidersFor = (msg) => {
+  const current = msg?.provider || selectedProvider.value
+  return configuredProviders.value.filter(pid => pid && pid !== current)
+}
+
+// ── Promote Ask thread to a saved Report (no model call) ─────────────────
+const promotingReport = ref(false)
+
+const threadTurns = computed(() => {
+  const turns = []
+  const msgs = messages.value || []
+  for (let i = 0; i < msgs.length; i += 1) {
+    const m = msgs[i]
+    if (m?.role !== 'assistant' || m.streaming || m.slashCommand || !m.content?.trim()) continue
+    let question = ''
+    for (let j = i - 1; j >= 0; j -= 1) {
+      if (msgs[j]?.role === 'user' && msgs[j]?.content?.trim()) {
+        question = msgs[j].content.trim()
+        break
+      }
+    }
+    if (!question) continue
+    turns.push({
+      question,
+      answer: m.content.trim(),
+      depth: m.depth || null,
+      sources: (m.sources || []).map(s => ({
+        document_id: s.document_id,
+        filename: s.filename || '',
+        page_number: Number.isFinite(s.page_number) ? s.page_number : 1,
+        text_snippet: s.text_snippet || '',
+        similarity_score: typeof s.similarity_score === 'number' ? Math.max(0, Math.min(1, s.similarity_score)) : 0,
+        chunk_id: s.chunk_id || null,
+        source_format: s.source_format || null,
+        sensitivity: s.sensitivity || null,
+      })),
+    })
+  }
+  return turns
+})
+
+const hasAnswerTurns = computed(() => threadTurns.value.length > 0 && Boolean(collectionStore.currentCollectionId))
+
+const promoteThreadToReport = async () => {
+  const cid = collectionStore.currentCollectionId
+  if (!cid || !threadTurns.value.length || promotingReport.value) return
+  promotingReport.value = true
+  try {
+    const lastAnswered = [...messages.value].reverse().find(m => m.role === 'assistant' && !m.streaming && m.content)
+    const { data } = await http.post(
+      `/api/artifacts/from-thread?collection_id=${encodeURIComponent(cid)}`,
+      {
+        title: activeSessionTitle.value && activeSessionTitle.value !== 'New chat'
+          ? activeSessionTitle.value
+          : threadTurns.value[0].question.slice(0, 120),
+        artifact_type: 'briefing',
+        turns: threadTurns.value,
+        provider: lastAnswered?.provider || selectedProvider.value || null,
+        model: lastAnswered?.aiUsage?.synthesis?.model || null,
+      },
+    )
+    ui.notify(`Saved "${data?.title || 'Report'}" in Reports.`, 'success', { duration: 4500 })
+  } catch (err) {
+    ui.toastError(err, 'Could not save this chat as a report')
+  } finally {
+    promotingReport.value = false
+  }
+}
 
 // documentCount is the real "is there anything indexed" signal — CSV/XLSX
 // files live entirely in the structured SQL store and produce zero chunks,
@@ -1582,9 +1946,14 @@ const onKeydown = (e) => {
 }
 
 const onSlashSelect = (cmd) => {
-  // Auto-run on pick — the commands take no arguments today.
-  inputMessage.value = cmd
   slashPickerOpen.value = false
+  if (cmd === '/compare') {
+    inputMessage.value = '/compare '
+    nextTick(() => chatInputRef.value?.focus())
+    return
+  }
+  // Auto-run on pick — the metadata commands take no arguments today.
+  inputMessage.value = cmd
   sendMessage()
 }
 
@@ -1606,13 +1975,13 @@ const runInlineSlashCommand = async (input) => {
   await scrollToBottom()
 }
 
-// Set by "Regenerate" / "Go deeper": the next send bypasses the semantic
-// answer cache (and its result replaces the entry).
+// Set by "Regenerate" / "Go deeper" / "Rewrite": the next send bypasses the
+// semantic answer cache (and its result replaces the entry).
 const forceFresh = ref(false)
 
 // Ask the question behind an answer again — always fresh, optionally at a
-// different depth ("Go deeper" reruns a quick answer as a deep search).
-const rerunAnswer = async (index, { depth: nextDepth } = {}) => {
+// different depth ("Go deeper"), answer style, or provider ("Rewrite").
+const rerunAnswer = async (index, { depth: nextDepth, style: nextStyle, provider: nextProvider } = {}) => {
   if (loading.value) return
   const msgs = messages.value
   let userIdx = -1
@@ -1624,17 +1993,32 @@ const rerunAnswer = async (index, { depth: nextDepth } = {}) => {
   // arrived, so a failed regenerate loses nothing (C3).
   forceFresh.value = true
   depthOverride.value = nextDepth || ''
+  styleOverride.value = nextStyle || ''
+  providerOverride.value = nextProvider || ''
   try {
     await sendMessage({
       question: msgs[userIdx].content,
       history: msgs.slice(0, userIdx + 1),
       replaces: msgs.slice(userIdx + 1).map(m => m.id),
-      rerun: { answerId: msgs[index].id, depth: nextDepth || '' },
+      rerun: {
+        answerId: msgs[index].id,
+        depth: nextDepth || '',
+        style: nextStyle || '',
+        provider: nextProvider || '',
+      },
     })
   } finally {
     forceFresh.value = false
     depthOverride.value = ''
+    styleOverride.value = ''
+    providerOverride.value = ''
   }
+}
+
+const rewriteWith = (index, opts = {}) => {
+  // Close DaisyUI focus-based dropdown before re-running.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  return rerunAnswer(index, opts)
 }
 
 // Retry what failed: the regenerate, or the last question, which stays in
@@ -1645,7 +2029,13 @@ const retryLast = async () => {
   const msgs = messages.value
   if (retry.rerun) {
     const i = msgs.findIndex(m => m.id === retry.rerun.answerId)
-    if (i !== -1) return rerunAnswer(i, { depth: retry.rerun.depth })
+    if (i !== -1) {
+      return rerunAnswer(i, {
+        depth: retry.rerun.depth,
+        style: retry.rerun.style,
+        provider: retry.rerun.provider,
+      })
+    }
   }
   const userIdx = msgs.map(m => m.id).lastIndexOf(retry.questionId)
   if (userIdx === -1) return
@@ -1665,7 +2055,11 @@ const sendMessage = async (resend = null) => {
   if (loading.value) return
   if (!again && !inputMessage.value.trim()) return
 
-  const userContent = again ? again.question : inputMessage.value.trim()
+  const rawContent = again ? again.question : inputMessage.value.trim()
+  const compareCmd = !again && isCompareCommand(rawContent)
+  const userContent = compareCmd
+    ? buildComparePrompt(rawContent, scope.value === 'current' && selectionStore.active ? selectionStore.count : 0)
+    : rawContent
 
   if (!again) inputMessage.value = ''
   error.value = ''
@@ -1673,9 +2067,9 @@ const sendMessage = async (resend = null) => {
   chatStore.ask.retry = null
   slashPickerOpen.value = false
 
-  // Intercept slash commands before hitting the LLM — zero tokens, instant.
-  if (isSlashCommand(userContent)) {
-    await runInlineSlashCommand(userContent)
+  // Intercept zero-token slash commands before hitting the LLM — instant.
+  if (isSlashCommand(rawContent)) {
+    await runInlineSlashCommand(rawContent)
     return
   }
 
@@ -1685,7 +2079,7 @@ const sendMessage = async (resend = null) => {
     // The deployment's own model arrives with the server's provider list;
     // until then "none connected" is not known yet.
     if (!providerStore.serverLoaded) {
-      inputMessage.value = userContent
+      inputMessage.value = rawContent
       error.value = aiText('Still checking which AI models are connected. Try again in a moment.')
       return
     }
@@ -1711,10 +2105,33 @@ const sendMessage = async (resend = null) => {
   const stream = chatStore.addStreamingMessage(collectionId)
   await scrollToBottom()
 
+  const activeProvider = providerOverride.value || selectedProvider.value
+  const activeDepth = depthOverride.value || (compareCmd ? 'deep' : depth.value)
+  const activeStyle = styleOverride.value || (compareCmd ? 'compare' : '')
+
   try {
-    const providerHeaders = buildProviderHeaders(selectedProvider.value)
+    const providerHeaders = buildProviderHeaders(activeProvider)
     // Pass only role+content to the API (strip UI-only fields like timestamps).
     const apiMessages = history.map(m => ({ role: m.role, content: m.content }))
+
+    const payload = {
+      messages: apiMessages,
+      provider: getAPIProviderName(activeProvider),
+      top_k: topK.value,
+      mode: searchMode.value,
+      scope: scope.value,
+      rerank: rerank.value,
+      use_cache: !forceFresh.value && !compareCmd,
+      cache_threshold: typeof cacheThreshold.value === 'number' ? cacheThreshold.value : null,
+      depth: activeDepth,
+      related: true,
+      // Selected sources bound the whole turn server-side (retrieval,
+      // tool calls, tables, overview, cache). Ids belong to the current
+      // collection, so they only travel with scope=current.
+      document_ids: scope.value === 'current' && selectionStore.active ? selectionStore.currentIds : null,
+    }
+    if (activeFocusFilters.value) payload.filters = activeFocusFilters.value
+    if (activeStyle && activeStyle !== 'default') payload.answer_style = activeStyle
 
     const controller = new AbortController()
     chatStore.setController(controller)
@@ -1724,22 +2141,7 @@ const sendMessage = async (resend = null) => {
         method: 'POST',
         signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...providerHeaders },
-        body: JSON.stringify({
-          messages: apiMessages,
-          provider: getAPIProviderName(selectedProvider.value),
-          top_k: topK.value,
-          mode: searchMode.value,
-          scope: scope.value,
-          rerank: rerank.value,
-          use_cache: !forceFresh.value,
-          cache_threshold: typeof cacheThreshold.value === 'number' ? cacheThreshold.value : null,
-          depth: depthOverride.value || depth.value,
-          related: true,
-          // Selected sources bound the whole turn server-side (retrieval,
-          // tool calls, tables, overview, cache). Ids belong to the current
-          // collection, so they only travel with scope=current.
-          document_ids: scope.value === 'current' && selectionStore.active ? selectionStore.currentIds : null,
-        }),
+        body: JSON.stringify(payload),
       }
     )
 
@@ -1809,7 +2211,7 @@ const sendMessage = async (resend = null) => {
         } else if (event.type === 'text_delta') {
           chatStore.appendStreamingText(stream, event.delta || '')
         } else if (event.type === 'sources') {
-          // Sources will be committed in 'done'
+          chatStore.setStreamingSources(stream, event.sources || [])
         } else if (event.type === 'related') {
           chatStore.setStreamingRelated(stream, event.questions || [])
         } else if (event.type === 'done') {
@@ -1824,10 +2226,11 @@ const sendMessage = async (resend = null) => {
             answerChecks: event.answer_checks || [],
             uncitedClaims: event.uncited_claims || [],
             searched: event.searched || '',
-            depth: event.depth || (depthOverride.value || depth.value),
-            // Provider and scope stamp the answer for its badge.
-            provider: selectedProvider.value,
+            depth: event.depth || activeDepth,
+            // Provider, scope and style stamp the answer for its provenance line.
+            provider: activeProvider,
             scope: scope.value,
+            answerStyle: activeStyle,
           })
           if (again?.replaces?.length) chatStore.removeMessages(stream, again.replaces)
         } else if (event.type === 'error') {
@@ -1842,7 +2245,7 @@ const sendMessage = async (resend = null) => {
     const unfinished = chatStore.getStreamingMessage(stream)
     if (unfinished?.streaming) {
       if (unfinished.content) {
-        chatStore.finalizeStreamingMessage(stream, { depth: depthOverride.value || depth.value, provider: selectedProvider.value, scope: scope.value })
+        chatStore.finalizeStreamingMessage(stream, { depth: activeDepth, provider: activeProvider, scope: scope.value, answerStyle: activeStyle })
         setChatError('The connection closed before the answer finished, so it may be cut short. Ask again for the full answer.')
       } else {
         chatStore.removeStreamingMessage(stream)
@@ -1853,7 +2256,7 @@ const sendMessage = async (resend = null) => {
     if (err?.name === 'AbortError') {
       // The reader stopped: keep whatever prose arrived, drop an empty turn.
       const partial = chatStore.getStreamingMessage(stream)
-      if (partial?.content) chatStore.finalizeStreamingMessage(stream, { depth: depthOverride.value || depth.value, provider: selectedProvider.value, scope: scope.value })
+      if (partial?.content) chatStore.finalizeStreamingMessage(stream, { depth: activeDepth, provider: activeProvider, scope: scope.value, answerStyle: activeStyle })
       else chatStore.removeStreamingMessage(stream)
     } else {
       keepPartialOrFail(stream, err.message, failed)
@@ -1896,7 +2299,7 @@ const keepPartialOrFail = (stream, message, retry) => {
     setChatError(message, retry)
     return
   }
-  chatStore.finalizeStreamingMessage(stream, { depth: depthOverride.value || depth.value, provider: selectedProvider.value, scope: scope.value })
+  chatStore.finalizeStreamingMessage(stream, { depth: depthOverride.value || depth.value, provider: providerOverride.value || selectedProvider.value, scope: scope.value })
   setChatError(message)
   error.value = `The answer stopped part-way: ${String(error.value || 'the connection failed').replace(/\.$/, '')}. ` +
     'What was written so far is kept above. Ask again for the full answer.'
@@ -1910,6 +2313,7 @@ const dismissError = () => {
 
 const clearChat = async () => {
   if (await ui.confirm({ title: 'Clear this chat?', message: 'Its messages cannot be brought back.', confirmLabel: 'Clear', danger: true })) {
+    closeReader()
     chatStore.clearMessages(collectionStore.currentCollectionId)
   }
 }
@@ -1946,6 +2350,7 @@ watch(() => providerStore.version, refreshProviders)
 onMounted(async () => {
   scrollToBottom()
   window.addEventListener('clio:prefill-chat', handlePrefill)
+  wideQuery?.addEventListener?.('change', onWideViewportChange)
 
   // Pick up providers whose key lives on the server (team deployments):
   // they become selectable without the user ever entering a key.
@@ -1957,6 +2362,7 @@ onBeforeUnmount(() => {
   // The answer keeps arriving into the chat store while another tab is open
   // (C2); only Stop ends it.
   window.removeEventListener('clio:prefill-chat', handlePrefill)
+  wideQuery?.removeEventListener?.('change', onWideViewportChange)
   clearInterval(clockTimer)
   if (autoScrollTimer) {
     clearTimeout(autoScrollTimer)

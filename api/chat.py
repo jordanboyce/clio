@@ -231,6 +231,9 @@ def _request_fingerprint(chat_request: ChatRequest, collection_ids: list[str], m
     f_fp = canonical_filter_fingerprint(_chat_filters_dict(chat_request))
     if f_fp:
         parts.append(f"filters={f_fp}")
+    style = getattr(chat_request, "answer_style", None)
+    if style and style != "default":
+        parts.append(f"style={style}")
     for cid in collection_ids:
         parts.append(f"{cid}:corpus={_corpus_version(cid)}:guidance={_collection_guidance_version(cid)}")
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
@@ -395,8 +398,36 @@ def _tools_for_depth(chat_request: ChatRequest, tools_spec: list, tool_tables) -
             if (t.get("name") or (t.get("function") or {}).get("name")) in _TABLE_TOOL_NAMES]
 
 
+_ANSWER_STYLE_INSTRUCTIONS = {
+    "concise": (
+        "Presentation style — Concise: answer in 2 to 4 tight sentences or at most 5 short bullets. "
+        "Lead with the direct conclusion, keep exact numbers, dates, and identifiers, and cite [Source N] inline."
+    ),
+    "table": (
+        "Presentation style — Structured table: open with a one-sentence takeaway, then present the "
+        "findings in a clean Markdown table with clear columns. Cite [Source N] inside each cell that states "
+        "a fact, number, or condition; write 'Not stated' rather than guessing when a source omits a field."
+    ),
+    "brief": (
+        "Presentation style — Technical briefing: organize the answer under short Markdown headings: "
+        "'## Summary', '## Key Findings' (bulleted with inline [Source N] citations), and "
+        "'## Open Questions & Gaps' (naming anything the sources do not settle)."
+    ),
+    "compare": (
+        "Presentation style — Source comparison matrix: compare the relevant sources side by side in a "
+        "Markdown table where rows are key criteria (such as scope, requirements, limits, assumptions, "
+        "dates, or conclusions) and columns are the sources being compared. Put [Source N] citations in "
+        "every populated cell, write 'Not stated' for missing cells, and follow the table with a short "
+        "'## Key Differences & Gaps' bullet list."
+    ),
+}
+
+
 def _depth_instructions(chat_request: ChatRequest) -> str:
-    return QUICK_ANSWER_INSTRUCTIONS if _is_quick(chat_request) else RESEARCH_INSTRUCTIONS
+    base = QUICK_ANSWER_INSTRUCTIONS if _is_quick(chat_request) else RESEARCH_INSTRUCTIONS
+    style = getattr(chat_request, "answer_style", None)
+    extra = _ANSWER_STYLE_INSTRUCTIONS.get(style or "")
+    return f"{base} {extra}" if extra else base
 
 
 def _followups(chat_request: ChatRequest, provider, ai_service, question: str,
@@ -1181,6 +1212,10 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         # Evidence keeps citation numbering stable as tool calls discover more
         # passages; its `results` list is the source list for the whole turn.
         evidence = ChatEvidence(filtered)
+        # Emit initial retrieved sources before model synthesis so the reader
+        # sees what passages were found while a local or enclave model thinks.
+        if evidence.results:
+            yield {"type": "sources", "sources": _source_dicts(evidence.results, base_url)}
 
         if matched_none:
             collection_overview = "(No documents matched the active metadata filters.)"
@@ -1313,9 +1348,12 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
                 for tc in tool_calls:
                     yield {"type": "tool_start", "tool": tc["name"], "args": tc.get("input") or {}}
                 messages.append(turn["assistant_message"])
+                prev_evidence_count = len(evidence.results)
                 results = run_tools([{"tool": tc["name"], **(tc.get("input") or {})} for tc in tool_calls])
                 for tc, res in zip(tool_calls, results):
                     yield {"type": "tool_end", "tool": tc["name"], "result": res}
+                if len(evidence.results) > prev_evidence_count:
+                    yield {"type": "sources", "sources": _source_dicts(evidence.results, base_url)}
                 messages.extend(_tool_result_messages(tool_calls, results, is_anthropic))
 
             if native and not answer:
@@ -1395,9 +1433,12 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
                 for call in calls:
                     yield {"type": "tool_start", "tool": call.get("tool") or "unknown",
                            "args": {k: v for k, v in call.items() if k != "tool"}}
+                prev_evidence_count = len(evidence.results)
                 results = run_tools(calls)
                 for call, res in zip(calls, results):
                     yield {"type": "tool_end", "tool": call.get("tool") or "unknown", "result": res}
+                if len(evidence.results) > prev_evidence_count:
+                    yield {"type": "sources", "sources": _source_dicts(evidence.results, base_url)}
                 suffix = (
                     (suffix + "\n\n" if suffix else "")
                     + f"Assistant (previous turn):\n{raw.strip()}\n\n"

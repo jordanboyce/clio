@@ -249,13 +249,20 @@ export const useChatStore = defineStore('chat', () => {
     if (msg && text) msg.status = { stage: stage || '', text, since: Date.now() }
   }
 
+  // Sources arrive early (right after retrieval) and whenever deep-search tools
+  // discover additional passages so chips stream in while the model thinks.
+  const setStreamingSources = (stream, sources) => {
+    const msg = getStreamingMessage(stream)
+    if (msg && Array.isArray(sources)) msg.sources = sources
+  }
+
   // Suggested follow-ups arrive as their own event after the answer text.
   const setStreamingRelated = (stream, questions) => {
     const msg = getStreamingMessage(stream)
     if (msg) msg.relatedQuestions = Array.isArray(questions) ? questions : []
   }
 
-  const finalizeStreamingMessage = (stream, { sources, usage, structuredResults, cached, cachedQuestion, cachedSimilarity, relatedQuestions, depth, provider, scope, answerChecks, uncitedClaims, searched } = {}) => {
+  const finalizeStreamingMessage = (stream, { sources, usage, structuredResults, cached, cachedQuestion, cachedSimilarity, relatedQuestions, depth, provider, scope, answerChecks, uncitedClaims, searched, answerStyle } = {}) => {
     const msg = getStreamingMessage(stream)
     if (!msg) return
     msg.streaming = false
@@ -268,6 +275,7 @@ export const useChatStore = defineStore('chat', () => {
     if (depth) msg.depth = depth
     if (provider) msg.provider = provider
     if (scope) msg.scope = scope
+    if (answerStyle && answerStyle !== 'default') msg.answerStyle = answerStyle
     if (usage) msg.aiUsage = { synthesis: { ...usage }, total_input_tokens: usage.input_tokens || 0, total_output_tokens: usage.output_tokens || 0 }
     if (cached) {
       msg.cached = true
@@ -412,6 +420,7 @@ export const useChatStore = defineStore('chat', () => {
     addStreamingToolCall,
     resolveStreamingToolCall,
     addStreamingThinking,
+    setStreamingSources,
     setStreamingRelated,
     setStreamingStatus,
     finalizeStreamingMessage,

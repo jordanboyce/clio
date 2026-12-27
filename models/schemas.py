@@ -34,6 +34,9 @@ def normalize_depth(depth: str) -> str:
 # "quick" or "deep".
 AnswerDepth = Annotated[Literal["quick", "deep", "research"], AfterValidator(normalize_depth)]
 
+# Optional presentation style for Ask / Rewrite responses.
+AnswerStyle = Literal["default", "concise", "table", "brief", "compare"]
+
 
 class ChunkMetadata(BaseModel):
     """Metadata for a single text chunk."""
@@ -540,6 +543,11 @@ class ChatRequest(BaseModel):
         True,
         description="Suggest follow-up questions after the answer (one extra fast-model call).",
     )
+    answer_style: Optional[AnswerStyle] = Field(
+        None,
+        description="Optional answer presentation style: 'default', 'concise', 'table', "
+                    "'brief' (technical briefing), or 'compare' (multi-source comparison matrix).",
+    )
 
 
 class ChatResponse(BaseModel):
@@ -618,6 +626,41 @@ class ArtifactRequest(BaseModel):
         None, max_length=1000,
         description="Limit the artifact to these sources (document ids in the current collection)",
     )
+
+
+class ThreadReportSource(BaseModel):
+    """A source citation carried by a chat turn being promoted to a report."""
+
+    document_id: str = Field(..., min_length=1, max_length=128)
+    filename: str = Field("", max_length=512)
+    page_number: int = Field(1, ge=0, le=100000)
+    text_snippet: str = Field("", max_length=8000)
+    similarity_score: float = Field(0.0, ge=0.0, le=1.0)
+    chunk_id: Optional[str] = Field(None, max_length=256)
+    source_format: Optional[str] = Field(None, max_length=64)
+    sensitivity: Optional[str] = Field(None, max_length=128)
+
+
+class ThreadReportTurn(BaseModel):
+    """One question-and-answer pair from an Ask thread."""
+
+    question: str = Field(..., min_length=1, max_length=4000)
+    answer: str = Field(..., min_length=1, max_length=64000)
+    sources: List[ThreadReportSource] = Field(default_factory=list, max_length=50)
+    depth: Optional[str] = Field(None, max_length=32)
+
+
+class ThreadReportRequest(BaseModel):
+    """Promote an Ask thread directly into a saved collection report without a model call."""
+
+    title: str = Field(..., min_length=1, max_length=200, description="Report title")
+    artifact_type: Literal["briefing", "summary"] = Field(
+        "briefing",
+        description="Saved report kind ('briefing' supports standalone HTML and slides export)",
+    )
+    turns: List[ThreadReportTurn] = Field(..., min_length=1, max_length=50)
+    provider: Optional[str] = Field(None, max_length=64)
+    model: Optional[str] = Field(None, max_length=128)
 
 
 class ArtifactSourceChange(BaseModel):

@@ -1,5 +1,12 @@
 <template>
-  <div>
+  <div
+    class="relative"
+    @mouseover="onCitationHover"
+    @mouseout="onCitationLeave"
+    @focusin="onCitationFocus"
+    @focusout="onCitationLeave"
+    @keydown.esc="closePopover"
+  >
     <!-- Required AI disclaimer label (CLIO_PROFILE=public or REQUIRE_AI_DISCLAIMER=true) -->
     <div
       v-if="disclaimerLabel"
@@ -11,6 +18,61 @@
     </div>
     <!-- eslint-disable-next-line vue/no-v-html -- renderEvidenceMarkdown sanitizes with DOMPurify, then adds controls from text nodes only -->
     <div class="chat-markdown" :class="{ 'is-answer': answer }" @click="reviewCitation" v-html="html"></div>
+
+    <!-- Hover / focus citation preview popover (Perplexity-style in-place check) -->
+    <div
+      v-if="hoveredSource"
+      class="citation-popover fixed z-[140] w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-base-300 bg-base-100 shadow-xl p-3 text-left no-print"
+      :style="popoverStyle"
+      role="tooltip"
+      data-testid="citation-popover"
+      @mouseenter="cancelClosePopover"
+      @mouseleave="scheduleClosePopover"
+    >
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono text-[11px] font-semibold text-primary">[Source {{ hoveredIndex + 1 }}]</span>
+            <span v-if="hoveredSource.page_number" class="font-mono text-[11px] text-base-content/55">
+              {{ locationLabel(hoveredSource.filename, hoveredSource.page_number) }}
+            </span>
+            <span
+              v-if="showLabel(hoveredSource.sensitivity)"
+              class="badge badge-xs"
+              :class="labelBadgeClass(hoveredSource.sensitivity)"
+            >{{ hoveredSource.sensitivity }}</span>
+          </div>
+          <p class="text-xs font-semibold text-base-content truncate mt-0.5" :title="hoveredSource.filename">
+            {{ hoveredSource.filename }}
+          </p>
+        </div>
+      </div>
+      <p v-if="hoveredSource.superseded_by" class="mt-1 text-[11px] text-warning font-medium">
+        Older version — replaced by {{ hoveredSource.superseded_by.filename || hoveredSource.superseded_by }}
+      </p>
+      <p class="mt-1.5 text-xs leading-relaxed text-base-content/80 line-clamp-4 whitespace-pre-wrap break-words">
+        {{ hoveredSnippet }}
+      </p>
+      <div class="mt-2 pt-2 border-t border-base-300/60 flex items-center justify-between gap-2 text-[11px]">
+        <button
+          type="button"
+          class="link link-primary font-medium"
+          data-testid="popover-inspect"
+          @click="inspectHovered"
+        >Inspect passage</button>
+        <a
+          v-if="sourceHref(hoveredSource)"
+          :href="sourceHref(hoveredSource)"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 text-base-content/65 hover:text-base-content"
+        >
+          <span>{{ hoveredSource.source_format === 'pdf' && hoveredSource.page_number ? `Page ${hoveredSource.page_number}` : 'Open original' }}</span>
+          <ExternalLink :size="11" aria-hidden="true" />
+        </a>
+      </div>
+    </div>
+
     <!-- Specifics the answer states that no evidence holds: sentences that
          cite nothing, checked against every passage, the question, the
          overview and table results (services/answer_check.py). -->
@@ -33,6 +95,49 @@
       <button type="button" class="link link-primary" @click="openAll">Review them</button>,
       or try Find for the exact words if you expected an answer.
     </p>
+
+    <!-- Cited figures & diagrams rail: surfaces real plots/schematics from cited
+         passages directly beside the answer (only when figures exist). -->
+    <div
+      v-if="answer && !streaming && citedFigures.length"
+      class="mt-3 pt-2 border-t border-base-300/60"
+      data-testid="cited-figures-rail"
+    >
+      <div class="text-[11px] font-medium text-base-content/55 mb-1.5">
+        Figures from cited sources
+      </div>
+      <div class="flex items-stretch gap-2 overflow-x-auto pb-1">
+        <a
+          v-for="fig in citedFigures"
+          :key="fig.key"
+          :href="fig.href"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="group flex-shrink-0 w-36 rounded-lg border border-base-300 bg-base-200/40 hover:border-primary/50 overflow-hidden transition-colors"
+          :title="fig.caption || fig.alt"
+          :aria-label="`Open ${fig.alt}`"
+        >
+          <div class="h-20 bg-base-200 flex items-center justify-center overflow-hidden">
+            <img
+              :src="fig.href"
+              :alt="fig.alt"
+              loading="lazy"
+              decoding="async"
+              class="w-full h-full object-contain"
+              @error="failedFigures.add(fig.key)"
+            >
+          </div>
+          <div class="px-2 py-1 text-[11px] leading-tight">
+            <div class="flex items-center gap-1 text-base-content/60 font-mono">
+              <span class="text-primary font-semibold">[{{ fig.sourceNumber }}]</span>
+              <span class="truncate">{{ fig.filename }}</span>
+            </div>
+            <p v-if="fig.caption" class="text-base-content/75 truncate mt-0.5">{{ fig.caption }}</p>
+          </div>
+        </a>
+      </div>
+    </div>
+
     <!-- Source strip: every passage behind the answer, one glance, one click
          to the evidence. Numbers match the [Source N] citations in the prose. -->
     <div v-if="sources.length && !streaming" class="mt-3 flex flex-wrap gap-1.5" role="list" aria-label="Sources" @click="reviewCitation">
@@ -113,9 +218,9 @@
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { AlertTriangle, ChevronRight, ExternalLink, ShieldCheck } from 'lucide-vue-next'
-import { citesASource, closestFiles, renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
+import { citesASource, closestFiles, figureAlt, figureHref, renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
 import { locationLabel } from '../utils/fileTypes'
 import { labelBadgeClass, showLabel } from '../utils/governance'
 import { isPlainClick, praHref, praTargetFor } from '../utils/praFormat'
@@ -141,7 +246,13 @@ const props = defineProps({
   answer: Boolean,
   // Optional server-provided AI disclaimer override.
   disclaimer: { type: String, default: '' },
+  // When true, clicking a citation opens the parent's side-by-side reader
+  // pane instead of expanding the inline drawer at the bottom.
+  readerMode: { type: Boolean, default: false },
 })
+
+const emit = defineEmits(['inspect-source'])
+
 const activePinia = getCurrentInstance()?.appContext?.config?.globalProperties?.$pinia || null
 const userStore = activePinia ? useUserStore(activePinia) : null
 const disclaimerLabel = computed(() => {
@@ -169,6 +280,118 @@ const verificationStatus = computed(() => {
 const id = useId()
 const selected = ref(null)
 const evidencePanel = ref(null)
+
+// ── Cited figures & diagrams rail ────────────────────────────────────────
+const failedFigures = reactive(new Set())
+watch(() => props.sources, () => failedFigures.clear())
+
+const citedFigures = computed(() => {
+  const seen = new Set()
+  const out = []
+  for (let i = 0; i < (props.sources || []).length; i += 1) {
+    const src = props.sources[i]
+    for (const fig of src?.figures || []) {
+      const href = figureHref(src, fig)
+      if (!href) continue
+      const key = `${src.document_id}:${fig.figure_number}:${href}`
+      if (seen.has(key) || failedFigures.has(key)) continue
+      seen.add(key)
+      out.push({
+        key,
+        href,
+        alt: figureAlt(src, fig),
+        caption: fig.caption || '',
+        sourceNumber: i + 1,
+        filename: src.filename || '',
+      })
+      if (out.length >= 8) return out
+    }
+  }
+  return out
+})
+
+// ── Citation hover / focus popover ───────────────────────────────────────
+const hoveredIndex = ref(-1)
+const popoverPos = ref({ top: 0, left: 0 })
+let hoverCloseTimer = null
+
+const hoveredSource = computed(() => {
+  if (hoveredIndex.value < 0 || hoveredIndex.value >= props.sources.length) return null
+  return props.sources[hoveredIndex.value] || null
+})
+
+const hoveredSnippet = computed(() => {
+  const raw = String(hoveredSource.value?.text_snippet || '').replace(/\s+/g, ' ').trim()
+  if (!raw) return 'No passage preview available.'
+  return raw.length > 280 ? `${raw.slice(0, 277)}…` : raw
+})
+
+const popoverStyle = computed(() => ({
+  top: `${popoverPos.value.top}px`,
+  left: `${popoverPos.value.left}px`,
+}))
+
+function cancelClosePopover() {
+  if (hoverCloseTimer) {
+    clearTimeout(hoverCloseTimer)
+    hoverCloseTimer = null
+  }
+}
+
+function closePopover() {
+  cancelClosePopover()
+  hoveredIndex.value = -1
+}
+
+function scheduleClosePopover() {
+  cancelClosePopover()
+  hoverCloseTimer = setTimeout(() => {
+    hoveredIndex.value = -1
+  }, 140)
+}
+
+function openPopoverForButton(button) {
+  const num = Number(button?.dataset?.sourceNumber || button?.dataset?.sourceChip)
+  if (!Number.isFinite(num) || num < 1 || num > props.sources.length) return
+  cancelClosePopover()
+  hoveredIndex.value = num - 1
+  const rect = button.getBoundingClientRect?.()
+  if (!rect) return
+  const POPOVER_W = 320
+  const POPOVER_H = 190
+  const vw = window.innerWidth || 1024
+  const vh = window.innerHeight || 768
+  const left = Math.max(12, Math.min(rect.left, vw - POPOVER_W - 12))
+  const placeAbove = rect.bottom + POPOVER_H + 12 > vh && rect.top > POPOVER_H + 12
+  const top = placeAbove ? Math.max(12, rect.top - POPOVER_H - 8) : Math.min(vh - 48, rect.bottom + 8)
+  popoverPos.value = { top: Math.round(top), left: Math.round(left) }
+}
+
+function onCitationHover(event) {
+  const button = event.target?.closest?.('button[data-source-number], button[data-source-chip]')
+  if (button) openPopoverForButton(button)
+}
+
+function onCitationFocus(event) {
+  const button = event.target?.closest?.('button[data-source-number], button[data-source-chip]')
+  if (button) openPopoverForButton(button)
+}
+
+function onCitationLeave(event) {
+  const button = event.target?.closest?.('button[data-source-number], button[data-source-chip]')
+  if (!button) return
+  const related = event.relatedTarget
+  if (related?.closest?.('[data-testid="citation-popover"]')) return
+  scheduleClosePopover()
+}
+
+function inspectHovered() {
+  const idx = hoveredIndex.value
+  if (idx < 0) return
+  closePopover()
+  openSourceAt(idx + 1)
+}
+
 // Markdown and sanitising run over the whole answer, so while text streams
 // in they run a few times a second, not once per piece of text (C1).
 const RENDER_EVERY_MS = 150
@@ -191,7 +414,10 @@ watch(() => [props.content, props.sources, props.streaming, props.checks, props.
     renderTimer = setTimeout(render, RENDER_EVERY_MS)
   }
 }, { immediate: true })
-onBeforeUnmount(() => clearTimeout(renderTimer))
+onBeforeUnmount(() => {
+  clearTimeout(renderTimer)
+  cancelClosePopover()
+})
 
 // Printed (or saved as a PDF), an answer carries its evidence: the passages
 // open for the print and go back to how the reader had them afterwards.
@@ -238,15 +464,28 @@ function openAll() {
   evidencePanel.value.scrollIntoView?.({ block: 'nearest' })
 }
 
-async function reviewCitation(event) {
-  const button = event.target.closest('button[data-source-number], button[data-source-chip]')
-  if (!button || !evidencePanel.value) return
-  selected.value = Number(button.dataset.sourceNumber || button.dataset.sourceChip)
+async function openSourceAt(sourceNumber) {
+  if (!Number.isFinite(sourceNumber) || sourceNumber < 1 || sourceNumber > props.sources.length) return
+  selected.value = sourceNumber
+  emit('inspect-source', {
+    index: sourceNumber - 1,
+    sourceNumber,
+    sources: props.sources,
+  })
+  if (!evidencePanel.value) return
   evidencePanel.value.open = true
   await nextTick()
   const passage = evidencePanel.value.querySelector(`[id="${id}-source-${selected.value}"]`)
   passage?.focus({ preventScroll: true })
-  passage?.scrollIntoView?.({ block: 'nearest' })
+  if (!props.readerMode) passage?.scrollIntoView?.({ block: 'nearest' })
+}
+
+async function reviewCitation(event) {
+  const button = event.target.closest('button[data-source-number], button[data-source-chip]')
+  if (!button) return
+  closePopover()
+  const num = Number(button.dataset.sourceNumber || button.dataset.sourceChip)
+  await openSourceAt(num)
 }
 </script>
 

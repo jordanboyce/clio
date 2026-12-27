@@ -14,6 +14,9 @@ was deleted while quarantined, looks absent to everyone but a reviewer.
 """
 
 import logging
+import re
+import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import List, Optional
 
@@ -32,6 +35,7 @@ from models.schemas import (
     ChatMessage,
     ChatRequest,
     ChatResponse,
+    ThreadReportRequest,
 )
 from services import artifact_jobs, artifact_store, audit, governance
 from services import artifacts as artifacts_service
@@ -216,6 +220,109 @@ def generate_artifact(
         )
     except artifact_jobs.JobQueueFull as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    return reader.summary_fields(artifact)
+
+
+_SOURCE_REF_RE = re.compile(r"\[Source\s+(\d+)\]", re.IGNORECASE)
+
+
+def _compile_thread_report(
+    body: ThreadReportRequest,
+    reader: _Reader,
+) -> tuple[str, List[dict], List[str]]:
+    """Compile Ask turns into one Markdown report with unified [Source N] numbering.
+
+    Only sources belonging to this collection and not hidden/quarantined are
+    carried into the saved report's citation list.
+    """
+    unified: List[dict] = []
+    source_index: dict[tuple, int] = {}
+    doc_ids: List[str] = []
+    sections: List[str] = []
+
+    def register(src) -> Optional[int]:
+        if src.document_id not in reader.documents or src.document_id in reader.hidden_ids:
+            return None
+        key = (src.document_id, src.chunk_id or src.page_number, (src.text_snippet or "")[:120])
+        if key in source_index:
+            return source_index[key]
+        doc = reader.documents[src.document_id]
+        entry = {
+            "document_id": src.document_id,
+            "filename": doc.get("filename") or src.filename or "",
+            "page_number": src.page_number,
+            "text_snippet": src.text_snippet,
+            "similarity_score": src.similarity_score,
+            "chunk_id": src.chunk_id,
+            "source_format": src.source_format or doc.get("source_format"),
+            "sensitivity": doc.get("sensitivity") or src.sensitivity,
+        }
+        unified.append(entry)
+        num = len(unified)
+        source_index[key] = num
+        if src.document_id not in doc_ids:
+            doc_ids.append(src.document_id)
+        return num
+
+    for turn in body.turns:
+        local_map: dict[int, int] = {}
+        for idx, src in enumerate(turn.sources, start=1):
+            mapped = register(src)
+            if mapped is not None:
+                local_map[idx] = mapped
+
+        def _remap(match: re.Match) -> str:
+            old_num = int(match.group(1))
+            new_num = local_map.get(old_num)
+            return f"[Source {new_num}]" if new_num is not None else match.group(0)
+
+        answer_md = _SOURCE_REF_RE.sub(_remap, turn.answer.strip())
+        question_heading = " ".join(turn.question.split()).strip()
+        sections.append(f"## {question_heading}\n\n{answer_md}")
+
+    content = "\n\n---\n\n".join(sections)
+    return content, unified, doc_ids
+
+
+@router.post("/api/artifacts/from-thread", response_model=ArtifactSummary, tags=["artifacts"],
+             status_code=status.HTTP_201_CREATED,
+             summary="Save an Ask thread directly as a cited report (no model call)")
+def create_artifact_from_thread(
+    body: ThreadReportRequest,
+    collection_id: str = "default",
+) -> dict:
+    """Promote an Ask investigation into a saved collection report immediately.
+
+    Deterministic and offline-safe: makes no model calls, unifies [Source N]
+    numbering across turns, strips hidden/quarantined sources, and records live
+    source hashes so change tracking and governance work identically to
+    generated reports.
+    """
+    indexer = _indexer(collection_id)
+    require_collection_access(collection_id, get_request_user(), write=True)
+    user = get_request_user()
+    reader = _Reader(indexer)
+
+    content, unified_sources, doc_ids = _compile_thread_report(body, reader)
+    title = " ".join(body.title.split()).strip()[:200] or "Research brief"
+    now = datetime.now(timezone.utc).isoformat()
+    artifact = _store(indexer, collection_id).create(
+        uuid.uuid4().hex[:12],
+        artifact_type=body.artifact_type,
+        title=title,
+        status="done",
+        focus=body.turns[0].question[:240],
+        document_ids=doc_ids or None,
+        provider=body.provider,
+        model=body.model,
+        content=content,
+        sources=unified_sources,
+        source_documents=_source_documents(doc_ids or None, unified_sources, reader.documents),
+        created_by=user,
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+    )
     return reader.summary_fields(artifact)
 
 
