@@ -2,8 +2,8 @@
 # Schema: https://github.com/ossf/security-insights/blob/v2.2.0/spec/schema.cue
 header:
   schema-version: 2.2.0
-  last-updated: "2026-12-24"
-  last-reviewed: "2026-12-24"
+  last-updated: "2026-12-27"
+  last-reviewed: "2026-12-27"
   url: https://raw.githubusercontent.com/jordanboyce/clio/master/.github/security-insights.yml
   comment: >-
     Machine-readable security posture aligned with OpenSSF Scorecard, OpenSSF
