@@ -50,9 +50,27 @@
       <p v-if="hoveredSource.superseded_by" class="mt-1 text-[11px] text-warning font-medium">
         Older version — replaced by {{ hoveredSource.superseded_by.filename || hoveredSource.superseded_by }}
       </p>
-      <p class="mt-1.5 text-xs leading-relaxed text-base-content/80 line-clamp-4 whitespace-pre-wrap break-words">
-        {{ hoveredSnippet }}
+      <p
+        v-if="hoveredCheck"
+        class="mt-1 text-[11px] text-warning font-medium"
+        data-testid="popover-check-warning"
+      >
+        {{ hoveredCheck.reason === 'polarity_mismatch' ? 'Polarity differs from passage' : 'Not matched in passage' }}<template v-if="hoveredCheck.missing?.length">: {{ hoveredCheck.missing.join(', ') }}</template>
       </p>
+      <div class="mt-1.5 flex items-start gap-2">
+        <img
+          v-if="hoveredPreviewUrl"
+          :src="hoveredPreviewUrl"
+          :alt="previewAlt(hoveredSource)"
+          loading="lazy"
+          decoding="async"
+          class="w-12 h-16 object-cover rounded border border-base-300 bg-base-200 flex-shrink-0"
+          data-testid="popover-preview"
+        >
+        <p class="text-xs leading-relaxed text-base-content/80 line-clamp-4 whitespace-pre-wrap break-words min-w-0 flex-1">
+          {{ hoveredSnippet }}
+        </p>
+      </div>
       <div class="mt-2 pt-2 border-t border-base-300/60 flex items-center justify-between gap-2 text-[11px]">
         <button
           type="button"
@@ -107,17 +125,19 @@
         Figures from cited sources
       </div>
       <div class="flex items-stretch gap-2 overflow-x-auto pb-1">
-        <a
+        <div
           v-for="fig in citedFigures"
           :key="fig.key"
-          :href="fig.href"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="group flex-shrink-0 w-36 rounded-lg border border-base-300 bg-base-200/40 hover:border-primary/50 overflow-hidden transition-colors"
-          :title="fig.caption || fig.alt"
-          :aria-label="`Open ${fig.alt}`"
+          class="group flex-shrink-0 w-36 rounded-lg border border-base-300 bg-base-200/40 hover:border-primary/50 overflow-hidden transition-colors flex flex-col"
         >
-          <div class="h-20 bg-base-200 flex items-center justify-center overflow-hidden">
+          <a
+            :href="fig.href"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="h-20 bg-base-200 flex items-center justify-center overflow-hidden"
+            :title="fig.caption || fig.alt"
+            :aria-label="`Open ${fig.alt}`"
+          >
             <img
               :src="fig.href"
               :alt="fig.alt"
@@ -126,15 +146,22 @@
               class="w-full h-full object-contain"
               @error="failedFigures.add(fig.key)"
             >
-          </div>
+          </a>
           <div class="px-2 py-1 text-[11px] leading-tight">
             <div class="flex items-center gap-1 text-base-content/60 font-mono">
-              <span class="text-primary font-semibold">[{{ fig.sourceNumber }}]</span>
+              <button
+                type="button"
+                class="text-primary font-semibold hover:underline flex-shrink-0"
+                :title="`Inspect source ${fig.sourceNumber}: ${fig.filename}`"
+                :aria-label="`Inspect source ${fig.sourceNumber}`"
+                :data-testid="`figure-inspect-${fig.sourceNumber}`"
+                @click="openSourceAt(fig.sourceNumber)"
+              >[{{ fig.sourceNumber }}]</button>
               <span class="truncate">{{ fig.filename }}</span>
             </div>
             <p v-if="fig.caption" class="text-base-content/75 truncate mt-0.5">{{ fig.caption }}</p>
           </div>
-        </a>
+        </div>
       </div>
     </div>
 
@@ -220,7 +247,7 @@
 <script setup>
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { AlertTriangle, ChevronRight, ExternalLink, ShieldCheck } from 'lucide-vue-next'
-import { citesASource, closestFiles, figureAlt, figureHref, renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
+import { citesASource, closestFiles, figureAlt, figureHref, previewAlt, previewHref, renderEvidenceMarkdown, sourceHref } from '../utils/answerEvidence'
 import { locationLabel } from '../utils/fileTypes'
 import { labelBadgeClass, showLabel } from '../utils/governance'
 import { isPlainClick, praHref, praTargetFor } from '../utils/praFormat'
@@ -318,6 +345,14 @@ let hoverCloseTimer = null
 const hoveredSource = computed(() => {
   if (hoveredIndex.value < 0 || hoveredIndex.value >= props.sources.length) return null
   return props.sources[hoveredIndex.value] || null
+})
+
+const hoveredPreviewUrl = computed(() => (hoveredSource.value ? previewHref(hoveredSource.value) : ''))
+
+const hoveredCheck = computed(() => {
+  if (props.streaming || hoveredIndex.value < 0) return null
+  const num = hoveredIndex.value + 1
+  return (props.checks || []).find(c => Array.isArray(c?.sources) && c.sources.includes(num)) || null
 })
 
 const hoveredSnippet = computed(() => {

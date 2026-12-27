@@ -254,6 +254,8 @@ def _cache_context(chat_request: ChatRequest, collection_id: str, model: str = "
         return None
     if chat_request.messages[:-1]:
         return None
+    if getattr(chat_request, "reuse_chunk_ids", None):
+        return None
 
     try:
         if chat_request.scope == "all":
@@ -1059,6 +1061,70 @@ def _timed_turn(turn):
         f"{k} {v:.0f}" for k, v in stage_timing.rounded(timings).items()))
 
 
+def _load_reused_passages(
+    indexer,
+    collection_id: str,
+    chunk_ids: list[str],
+    selected_ids: list[str] | None,
+    base_url: str,
+) -> list[tuple]:
+    """Resolve client-requested chunk_ids directly from the live index.
+
+    Enforces document existence, quarantine/blocklist hiding, outside-consumer
+    data controls, and active selection/filter scope so a rewrite never bypasses
+    governance or spoofs passage text.
+    """
+    from models.schemas import SearchResult
+    from services import supersede
+    from services.governance import effective_sensitivity, is_hidden
+
+    cleaned = list(dict.fromkeys(str(c).strip() for c in (chunk_ids or []) if str(c).strip()))[:25]
+    if not cleaned:
+        return []
+    store = indexer.vector_store.metadata_store
+    chunks = store.get_chunks_by_chunk_ids(cleaned)
+    if not chunks:
+        return []
+    docs = {d["document_id"]: d for d in indexer.list_documents()}
+    col = collection_service.get_collection(collection_id) or {}
+    col_sensitivity = col.get("sensitivity")
+    allowed = set(selected_ids) if selected_ids is not None else None
+
+    results: list[SearchResult] = []
+    for cid in cleaned:
+        chunk = chunks.get(cid)
+        if not chunk:
+            continue
+        doc_id = chunk.get("document_id")
+        doc = docs.get(doc_id)
+        if not doc or is_hidden(doc) or data_controls.document_withheld(doc):
+            continue
+        if allowed is not None and doc_id not in allowed:
+            continue
+        page = chunk.get("page_number") or 1
+        pdf_url = f"{base_url}/documents/{doc_id}/pdf?collection_id={collection_id}"
+        page_url = f"{pdf_url}#page={page}"
+        results.append(SearchResult(
+            filename=doc.get("filename") or chunk.get("filename") or "",
+            page_number=page,
+            text_snippet=chunk.get("text") or "",
+            similarity_score=1.0,
+            document_id=doc_id,
+            chunk_id=cid,
+            pdf_url=pdf_url,
+            page_url=page_url,
+            source_format=chunk.get("source_format") or doc.get("source_format"),
+            extraction_method=chunk.get("extraction_method"),
+            sensitivity=effective_sensitivity(doc, col_sensitivity),
+            classification=doc.get("classification"),
+        ))
+    if results:
+        info = store.get_supersede_info([r.document_id for r in results])
+        if info:
+            supersede.annotate_superseded(results, info)
+    return [(r, collection_id) for r in results]
+
+
 def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
               provider_args: dict, cache_ctx, cache_entry, cancel=None):  # noqa: C901
     turn_started = time.time()
@@ -1121,19 +1187,6 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
 
     try:
         # ---------- retrieval ----------------------------------------------
-        # Follow-up questions ("what date was that?") reference prior turns the
-        # index knows nothing about; rewriting them into self-contained queries
-        # is what makes multi-turn retrieval work. Single-turn queries skip the
-        # extra provider call.
-        prior = [{"role": m.role, "content": m.content} for m in chat_request.messages[:-1]]
-        if prior:
-            search_query = yield from _model_call(
-                provider, ai_service.fast_model, ai_service.reformulate_query, prior, latest_query,
-            )
-        else:
-            search_query = latest_query
-        yield _search_status(chat_request, collection_id)
-
         # The user's source selection and/or metadata filters constrain everything
         # downstream: retrieval, the inlined tables, the overview and every tool call.
         try:
@@ -1141,46 +1194,76 @@ def _run_turn(chat_request: ChatRequest, collection_id: str, base_url: str,
         except ValueError as e:
             yield {"type": "error", "message": str(e), "_status": 400}
             return
-        hits: list[tuple] = []
-        if chat_request.scope == "all":
-            # Asking across everything leaves out what the model may not be given.
-            overview_ids = [c["id"] for c in collection_service.get_all_collections()
-                            if not data_controls.collection_withheld(c)]
-            targets = []
-            for cid in overview_ids:
-                try:
-                    targets.append((cid, get_indexer(cid)))
-                except Exception as e:
-                    logger.warning(f"Chat: search failed for collection '{cid}': {e}")
-            hits = search_collections(
-                targets, search_query, chat_request.top_k, mode=chat_request.mode,
-                filters=effective_filters,
-                on_error=lambda cid, e: logger.warning(f"Chat: search failed for collection '{cid}': {e}"),
-            )
-        else:
-            overview_ids = [collection_id]
+
+        reused_hits: list[tuple] = []
+        reuse_ids = getattr(chat_request, "reuse_chunk_ids", None)
+        if reuse_ids and chat_request.scope != "all" and not matched_none:
             try:
                 indexer = get_indexer(collection_id)
             except ValueError as e:
                 yield {"type": "error", "message": str(e), "_status": 404}
                 return
-            if matched_none:
-                hits = []
-            else:
-                found = indexer.search(
-                    query=search_query, top_k=chat_request.top_k, mode=chat_request.mode,
-                    filters=effective_filters,
+            reused_hits = _load_reused_passages(indexer, collection_id, reuse_ids, selected_ids, base_url)
+
+        hits: list[tuple] = []
+        if reused_hits:
+            overview_ids = [collection_id]
+            hits = reused_hits
+            yield {"type": "status", "stage": "search", "text": "Reusing retrieved passages…"}
+        else:
+            # Follow-up questions ("what date was that?") reference prior turns the
+            # index knows nothing about; rewriting them into self-contained queries
+            # is what makes multi-turn retrieval work. Single-turn queries skip the
+            # extra provider call.
+            prior = [{"role": m.role, "content": m.content} for m in chat_request.messages[:-1]]
+            if prior:
+                search_query = yield from _model_call(
+                    provider, ai_service.fast_model, ai_service.reformulate_query, prior, latest_query,
                 )
-                hits = [(r, collection_id) for r in found["results"]]
+            else:
+                search_query = latest_query
+            yield _search_status(chat_request, collection_id)
+
+            if chat_request.scope == "all":
+                # Asking across everything leaves out what the model may not be given.
+                overview_ids = [c["id"] for c in collection_service.get_all_collections()
+                                if not data_controls.collection_withheld(c)]
+                targets = []
+                for cid in overview_ids:
+                    try:
+                        targets.append((cid, get_indexer(cid)))
+                    except Exception as e:
+                        logger.warning(f"Chat: search failed for collection '{cid}': {e}")
+                hits = search_collections(
+                    targets, search_query, chat_request.top_k, mode=chat_request.mode,
+                    filters=effective_filters,
+                    on_error=lambda cid, e: logger.warning(f"Chat: search failed for collection '{cid}': {e}"),
+                )
+            else:
+                overview_ids = [collection_id]
+                try:
+                    indexer = get_indexer(collection_id)
+                except ValueError as e:
+                    yield {"type": "error", "message": str(e), "_status": 404}
+                    return
+                if matched_none:
+                    hits = []
+                else:
+                    found = indexer.search(
+                        query=search_query, top_k=chat_request.top_k, mode=chat_request.mode,
+                        filters=effective_filters,
+                    )
+                    hits = [(r, collection_id) for r in found["results"]]
 
         context_results = [r for r, _ in hits]
         result_collection_ids = [cid for _, cid in hits]
         rerank_usage = None
         # The model's rerank is one more full model call before the answer
         # can start (1-4 s on a local model). When the local cross-encoder
-        # already ordered these passages it only reorders the same few, so
-        # it is skipped, as Find skips it (services/indexing/indexer.py).
-        if chat_request.rerank and context_results and not _reranked_locally(context_results):
+        # already ordered these passages (or we are reusing verified passages
+        # for a fast rewrite) it is skipped, as Find skips it.
+        if (not reused_hits and chat_request.rerank and context_results
+                and not _reranked_locally(context_results)):
             context_results, result_collection_ids, rerank_usage = yield from _model_call(
                 provider, ai_service.fast_model, _rerank_context,
                 ai_service, latest_query, context_results, result_collection_ids, chat_request.top_k,

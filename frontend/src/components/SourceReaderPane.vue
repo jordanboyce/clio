@@ -19,7 +19,7 @@
           type="button"
           class="btn btn-ghost btn-xs btn-square"
           :disabled="activeIndex <= 0"
-          title="Previous cited source"
+          title="Previous cited source (Left arrow)"
           aria-label="Previous cited source"
           data-testid="reader-prev"
           @click="$emit('select', activeIndex - 1)"
@@ -30,7 +30,7 @@
           type="button"
           class="btn btn-ghost btn-xs btn-square"
           :disabled="activeIndex >= sources.length - 1"
-          title="Next cited source"
+          title="Next cited source (Right arrow)"
           aria-label="Next cited source"
           data-testid="reader-next"
           @click="$emit('select', activeIndex + 1)"
@@ -40,7 +40,7 @@
         <button
           type="button"
           class="btn btn-ghost btn-xs btn-square"
-          title="Close source reader"
+          title="Close source reader (Esc)"
           aria-label="Close source reader"
           data-testid="reader-close"
           @click="$emit('close')"
@@ -133,18 +133,34 @@
           <span>{{ activeSource.source_format === 'pdf' && activeSource.page_number ? `Open page ${activeSource.page_number}` : 'Open original' }}</span>
           <ExternalLink :size="12" aria-hidden="true" />
         </a>
+        <button
+          v-if="activeSource.text_snippet"
+          type="button"
+          class="btn btn-xs btn-ghost border border-base-300 gap-1"
+          :title="`Copy passage with ${styleLabel(citationStyle)} citation`"
+          aria-label="Copy passage with citation"
+          data-testid="reader-copy-quote"
+          @click="copyPassageWithCitation"
+        >
+          <Check v-if="copiedQuote" :size="12" class="text-success" aria-hidden="true" />
+          <Quote v-else :size="12" aria-hidden="true" />
+          <span>{{ copiedQuote ? 'Copied' : 'Copy quote' }}</span>
+        </button>
       </div>
     </div>
   </aside>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted } from 'vue'
-import { BookOpen, ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Quote, X } from 'lucide-vue-next'
 import { previewHref, sourceHref } from '../utils/answerEvidence'
 import { locationLabel } from '../utils/fileTypes'
 import { labelBadgeClass, showLabel } from '../utils/governance'
 import { isPlainClick, praHref, praTargetFor } from '../utils/praFormat'
+import { styleLabel, useCitationStyle } from '../utils/citations.js'
+import { researchApi } from '../utils/researchApi.js'
+import { copyOrShow } from '../utils/clipboard'
 import { useUiStore } from '../stores/uiStore'
 import SupersedeNote from './SupersedeNote.vue'
 import InstructionTextNote from './InstructionTextNote.vue'
@@ -155,9 +171,14 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   sources: { type: Array, default: () => [] },
   activeIndex: { type: Number, default: 0 },
+  collectionId: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'select'])
+
+const citationStyle = useCitationStyle()
+const copiedQuote = ref(false)
+let copyTimer = null
 
 const activeSource = computed(() => {
   if (!props.sources.length) return null
@@ -171,13 +192,56 @@ function openModel(event, source) {
   useUiStore().openPra(praTargetFor(source))
 }
 
+async function copyPassageWithCitation() {
+  const src = activeSource.value
+  if (!src?.text_snippet) return
+  const snippet = String(src.text_snippet).trim()
+  let text = `“${snippet}” (${src.filename}${src.page_number ? `, ${locationLabel(src.filename, src.page_number)}` : ''})`
+  if (props.collectionId && src.document_id) {
+    try {
+      const out = await researchApi.citations(props.collectionId, {
+        passages: [{ document_id: src.document_id, page: src.page_number || null }],
+        style: citationStyle.value,
+      })
+      const cite = out?.passages?.[0]
+      if (cite?.in_text) {
+        text = `“${snippet}” ${cite.in_text}${cite.reference ? `\n\n${cite.reference}` : ''}`
+      }
+    } catch {
+      // Fallback to filename/page citation when no formatted record is available.
+    }
+  }
+  if (!(await copyOrShow(text, 'Quote with citation'))) return
+  copiedQuote.value = true
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => { copiedQuote.value = false }, 1600)
+}
+
+function isEditableTarget(el) {
+  if (!el) return false
+  const tag = (el.tagName || '').toUpperCase()
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable)
+}
+
 function onKeydown(event) {
   if (!props.open) return
   if (event.key === 'Escape') {
     emit('close')
+    return
+  }
+  if (isEditableTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key === 'ArrowLeft' && props.activeIndex > 0) {
+    event.preventDefault()
+    emit('select', props.activeIndex - 1)
+  } else if (event.key === 'ArrowRight' && props.activeIndex < props.sources.length - 1) {
+    event.preventDefault()
+    emit('select', props.activeIndex + 1)
   }
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  clearTimeout(copyTimer)
+})
 </script>

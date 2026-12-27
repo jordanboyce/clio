@@ -548,6 +548,12 @@ class ChatRequest(BaseModel):
         description="Optional answer presentation style: 'default', 'concise', 'table', "
                     "'brief' (technical briefing), or 'compare' (multi-source comparison matrix).",
     )
+    reuse_chunk_ids: Optional[List[str]] = Field(
+        None, max_length=25,
+        description="Optional chunk IDs from a prior turn in this collection to reuse directly "
+                    "for fast format/model rewrites without re-running retrieval. The server "
+                    "re-loads each chunk from the live index and enforces all governance rules.",
+    )
 
 
 class ChatResponse(BaseModel):

@@ -220,3 +220,61 @@ def test_promote_thread_requires_write_access(report_client):
         },
     )
     assert res.status_code == 403
+
+
+def test_reuse_chunk_ids_skips_retrieval_and_enforces_quarantine(tmp_path, monkeypatch):
+    """Fast cached-passage rewrites load authorized chunks directly from the
+    live index without re-running retrieval, while strictly filtering out
+    quarantined/hidden documents."""
+    monkeypatch.setattr(config.settings, "enable_reranker", False, raising=False)
+    indexer = build_collection(
+        tmp_path,
+        {
+            "nureg-0800.pdf": ["Section 15.1 sets the peak cladding limit at 2200 F."],
+            "held-memo.pdf": ["Quarantined internal draft."],
+        },
+    )
+    docs = {d["filename"]: d for d in indexer.list_documents()}
+    d1 = docs["nureg-0800.pdf"]["document_id"]
+    d_held = docs["held-memo.pdf"]["document_id"]
+    indexer.vector_store.metadata_store.set_document_governance(d_held, policy_status="quarantined")
+
+    c1 = indexer.vector_store.metadata_store.get_chunks_by_document(d1)[0]["chunk_id"]
+    c_held = indexer.vector_store.metadata_store.get_chunks_by_document(d_held)[0]["chunk_id"]
+
+    provider = _Streaming(["Limit is 2200 F [Source 1]."])
+    provider.QUALITY_MODEL = "llama3.2"
+    provider.FAST_MODEL = "llama3.2"
+
+    # If indexer.search were called, fail immediately — reuse_chunk_ids must skip it.
+    monkeypatch.setattr(indexer, "search", lambda *a, **k: (_ for _ in ()).throw(AssertionError("search called")))
+    monkeypatch.setattr(chat, "get_indexer", lambda cid: indexer)
+    monkeypatch.setattr(chat, "_build_provider", lambda *a, **k: provider)
+    monkeypatch.setattr(chat, "_build_collection_overview", lambda *a, **k: "")
+    monkeypatch.setattr(chat, "_expertise_block", lambda *a, **k: "")
+    monkeypatch.setattr(chat, "collect_structured_tables", lambda *a, **k: ([], {}))
+    monkeypatch.setattr(chat, "record_chat_usage", lambda *a, **k: None)
+    monkeypatch.setattr(chat.collection_service, "get_collection", lambda cid: {"id": cid, "name": "Lab"})
+
+    res = _chat_client().post(
+        "/api/chat/stream?collection_id=lab",
+        json={
+            "messages": [{"role": "user", "content": "What is the peak cladding limit?"}],
+            "provider": "ollama",
+            "use_cache": False,
+            "depth": "quick",
+            "related": False,
+            "answer_style": "table",
+            "reuse_chunk_ids": [c1, c_held],
+        },
+    )
+    assert res.status_code == 200
+    events = _events(res)
+    status_texts = [e.get("text", "") for e in events if e.get("type") == "status"]
+    assert any("Reusing retrieved passages" in t for t in status_texts)
+    done = events[-1]
+    assert done["type"] == "done"
+    returned_doc_ids = [s["document_id"] for s in done["sources"]]
+    assert returned_doc_ids == [d1]
+    assert d_held not in returned_doc_ids
+

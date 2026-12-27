@@ -156,6 +156,15 @@
             <span class="text-base-content/40"> · </span>
             <span class="text-primary font-medium" data-testid="active-focus-summary">{{ focusSummaryText }}</span>
           </template>
+          <span
+            v-if="collectionGuide && scope === 'current'"
+            class="ml-1.5 inline-flex items-center gap-1 rounded-full border border-base-300 bg-base-200/70 px-1.5 py-0.5 text-[10px] font-medium text-base-content/70 align-middle"
+            :title="`Collection guide active: ${collectionGuide}`"
+            data-testid="space-guide-badge"
+          >
+            <ScrollText :size="10" aria-hidden="true" />
+            <span>Space guide</span>
+          </span>
         </span>
         <button v-if="hasFocusFilter" type="button" class="btn btn-ghost btn-xs" @click="clearFocusFilters" title="Reset focus filters">Reset focus</button>
         <button v-if="scope === 'all' && selectionActive" class="btn btn-ghost btn-xs h-auto py-2" @click="scope = 'current'">Use selection</button>
@@ -234,6 +243,33 @@
           <RefreshCw :size="11" aria-hidden="true" /> Retry
         </button>
         <button class="side-icon-btn side-icon-btn-sm text-base-content/60" @click="dismissError" aria-label="Dismiss error"><X :size="13" aria-hidden="true" /></button>
+      </div>
+
+      <!-- Saved report confirmation bar with one-click jump to Reports -->
+      <div
+        v-if="lastSavedReport"
+        class="notice flex-shrink-0 items-center justify-between gap-2 text-xs no-print"
+        role="status"
+        data-testid="saved-report-banner"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <Check :size="14" class="text-success flex-shrink-0" aria-hidden="true" />
+          <span class="truncate">Saved “{{ lastSavedReport.title }}” in Reports.</span>
+        </div>
+        <div class="flex items-center gap-1 flex-shrink-0">
+          <button
+            type="button"
+            class="btn btn-xs btn-primary"
+            data-testid="open-saved-report"
+            @click="openSavedReport"
+          >Open in Reports</button>
+          <button
+            type="button"
+            class="btn btn-xs btn-ghost btn-square"
+            aria-label="Dismiss saved report notice"
+            @click="lastSavedReport = null"
+          ><X :size="12" aria-hidden="true" /></button>
+        </div>
       </div>
 
       <!-- Reading room + optional side-by-side Source Reader -->
@@ -386,10 +422,31 @@
                   <span :class="{ 'text-warning': msg.status?.stage === 'retry' }">{{ streamStatusText(msg, 'Thinking…') }}</span>
                 </div>
 
+                <!-- Live research steps timeline while Deep Search / tools run -->
+                <ol
+                  v-if="msg.streaming && liveResearchSteps(msg).length > 0"
+                  class="mt-2 mb-2 space-y-1 border-s-2 border-base-300 ps-3 text-xs no-print"
+                  aria-label="Research steps"
+                  data-testid="research-steps"
+                >
+                  <li
+                    v-for="(step, sIdx) in liveResearchSteps(msg)"
+                    :key="sIdx"
+                    class="flex items-center gap-2 text-base-content/75"
+                  >
+                    <span v-if="step.pending" class="loading loading-spinner loading-xs text-primary flex-shrink-0" aria-hidden="true"></span>
+                    <CircleAlert v-else-if="step.error" :size="12" class="text-warning flex-shrink-0" aria-hidden="true" />
+                    <Check v-else :size="12" class="text-success flex-shrink-0" aria-hidden="true" />
+                    <span class="font-medium">{{ toolLabel(step) }}</span>
+                    <span v-if="toolDetail(step)" class="font-mono text-[11px] text-base-content/55 truncate max-w-[16rem]">{{ toolDetail(step) }}</span>
+                    <span v-if="stepResultHint(step)" class="text-[11px] text-base-content/50 ml-auto flex-shrink-0">{{ stepResultHint(step) }}</span>
+                  </li>
+                </ol>
+
                 <!-- Structured query / metric results (rendered BEFORE the prose answer
                      so the synthesized response lands at the bottom of the message,
                      where the auto-scroll anchor keeps it in view as it streams) -->
-                <details v-if="msg.structuredResults && msg.structuredResults.length > 0" class="mt-3 space-y-2" :open="msg.streaming || msg.structuredResults.some(sr => sr.error || sr.result?.partial_failure)">
+                <details v-if="msg.structuredResults && msg.structuredResults.length > 0" class="mt-3 space-y-2" :open="(!msg.streaming && msg.structuredResults.some(sr => sr.error || sr.result?.partial_failure))">
                   <summary class="cursor-pointer text-xs text-base-content/70 py-2" aria-live="polite">
                     Search activity · {{ countOf(msg.structuredResults.filter(sr => sr.tool !== '_thinking').length, 'step') }}
                     <span v-if="msg.streaming"> · Working…</span>
@@ -659,7 +716,7 @@
                       <Search :size="11" aria-hidden="true" />
                       <span class="text-xs">Go deeper</span>
                     </button>
-                    <!-- Rewrite: re-synthesize in another format or with another configured provider -->
+                    <!-- Rewrite: re-synthesize in another format, model, or configured provider -->
                     <div class="dropdown dropdown-top dropdown-end" data-testid="rewrite-menu">
                       <button
                         type="button"
@@ -669,24 +726,41 @@
                         aria-label="Rewrite this answer"
                         aria-haspopup="menu"
                         :disabled="loading"
+                        @click="loadRewriteModels(msg)"
                       >
                         <Sparkles :size="11" aria-hidden="true" />
                         <span class="text-xs">Rewrite</span>
                         <ChevronDown :size="10" aria-hidden="true" />
                       </button>
-                      <ul tabindex="0" class="dropdown-content z-[80] menu menu-xs p-1.5 shadow-lg bg-base-100 border border-base-300 rounded-box w-52">
+                      <ul tabindex="0" class="dropdown-content z-[80] menu menu-xs p-1.5 shadow-lg bg-base-100 border border-base-300 rounded-box w-56 max-h-80 overflow-y-auto">
                         <li class="menu-title px-2 py-0.5 text-[10px]">Format</li>
                         <li v-for="st in ANSWER_STYLES" :key="st.key">
                           <button
                             type="button"
                             class="flex items-center justify-between text-xs"
                             :data-testid="`rewrite-style-${st.key}`"
-                            @click="rewriteWith(index, { style: st.key, depth: st.key === 'compare' ? 'deep' : '' })"
+                            @click="rewriteWith(index, { style: st.key, depth: st.key === 'compare' ? 'deep' : '', reuseSources: st.key !== 'compare' })"
                           >
                             <span>{{ st.label }}</span>
                             <Check v-if="(msg.answerStyle || 'default') === st.key" :size="11" class="text-primary" aria-hidden="true" />
                           </button>
                         </li>
+                        <template v-if="rewriteModelsFor(msg).length">
+                          <li class="menu-title px-2 pt-1.5 pb-0.5 text-[10px] border-t border-base-300/60 mt-1">
+                            Switch model ({{ providerDisplayName(msg.provider || selectedProvider) }})
+                          </li>
+                          <li v-for="m in rewriteModelsFor(msg)" :key="m.id">
+                            <button
+                              type="button"
+                              class="flex items-center justify-between text-xs"
+                              :data-testid="`rewrite-model-${m.id}`"
+                              @click="rewriteWith(index, { model: m.id, provider: msg.provider || selectedProvider, reuseSources: true })"
+                            >
+                              <span class="truncate">{{ m.label || m.id }}</span>
+                              <Check v-if="msg.aiUsage?.synthesis?.model === m.id" :size="11" class="text-primary flex-shrink-0" aria-hidden="true" />
+                            </button>
+                          </li>
+                        </template>
                         <template v-if="otherProvidersFor(msg).length">
                           <li class="menu-title px-2 pt-1.5 pb-0.5 text-[10px] border-t border-base-300/60 mt-1">Model provider</li>
                           <li v-for="pid in otherProvidersFor(msg)" :key="pid">
@@ -694,7 +768,7 @@
                               type="button"
                               class="text-xs"
                               :data-testid="`rewrite-provider-${pid}`"
-                              @click="rewriteWith(index, { provider: pid })"
+                              @click="rewriteWith(index, { provider: pid, reuseSources: true })"
                             >
                               {{ providerDisplayName(pid) }}
                             </button>
@@ -971,6 +1045,20 @@
                       data-testid="focus-include-superseded"
                     />
                   </label>
+                  <div class="pt-1 border-t border-base-300/60">
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 px-1 mb-1">Default format (this collection)</div>
+                    <div class="flex flex-wrap gap-1">
+                      <button
+                        v-for="st in SPACE_STYLE_OPTIONS"
+                        :key="st.key"
+                        type="button"
+                        class="btn btn-xs h-6 min-h-0 px-2"
+                        :class="defaultStyle === st.key ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                        :data-testid="`space-style-${st.key}`"
+                        @click="defaultStyle = st.key"
+                      >{{ st.label }}</button>
+                    </div>
+                  </div>
                   <div v-if="scope === 'current' && tasksWithSources.length" class="pt-1 border-t border-base-300/60">
                     <div class="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 px-1 mb-1">Governing task</div>
                     <ul class="menu menu-xs p-0 max-h-32 overflow-y-auto">
@@ -1045,10 +1133,33 @@
           :open="readerOpen"
           :sources="readerSources"
           :active-index="readerIndex"
+          :collection-id="collectionStore.currentCollectionId"
           @select="readerIndex = $event"
           @close="closeReader"
         />
       </div>
+      </div>
+
+      <!-- Compact slide-over Source Reader on smaller screens (< lg) -->
+      <div
+        v-if="readerOpen && readerSources.length"
+        class="lg:hidden fixed inset-0 z-[150] flex justify-end no-print"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Source reader"
+        @click.self="closeReader"
+      >
+        <div class="absolute inset-0 bg-base-content/25" aria-hidden="true" @click="closeReader"></div>
+        <div class="relative z-10 w-full max-w-sm h-full bg-base-100 shadow-2xl flex flex-col">
+          <SourceReaderPane
+            :open="readerOpen"
+            :sources="readerSources"
+            :active-index="readerIndex"
+            :collection-id="collectionStore.currentCollectionId"
+            @select="readerIndex = $event"
+            @close="closeReader"
+          />
+        </div>
       </div>
 
       <!-- Spoken, not shown: when an answer starts and when it has landed. -->
@@ -1138,7 +1249,8 @@ watch(() => collectionStore.currentCollectionId, () => {
   readerSources.value = []
 })
 
-// ── Composer Focus / Scope filters ───────────────────────────────────────
+// ── Composer Focus / Per-Collection Space Defaults ───────────────────────
+const SPACE_PREFS_KEY = 'clio_space_prefs_v1'
 const FOCUS_FORMAT_OPTIONS = [
   { key: 'all', label: 'All types', formats: null },
   { key: 'pdf', label: 'PDFs & reports', formats: ['pdf'] },
@@ -1147,8 +1259,68 @@ const FOCUS_FORMAT_OPTIONS = [
   { key: 'code', label: 'Code', formats: ['py', 'js', 'ts', 'go', 'rs', 'java', 'c', 'cpp', 'sh', 'sql'] },
 ]
 
+const SPACE_STYLE_OPTIONS = [
+  { key: 'default', label: 'Balanced' },
+  { key: 'concise', label: 'Concise' },
+  { key: 'table', label: 'Table' },
+  { key: 'brief', label: 'Briefing' },
+]
+
+function readAllSpacePrefs() {
+  try {
+    const raw = localStorage.getItem(SPACE_PREFS_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeSpacePrefs(cid, prefs) {
+  if (!cid) return
+  try {
+    const all = readAllSpacePrefs()
+    if (prefs.focusFormat === 'all' && !prefs.includeSuperseded && prefs.defaultStyle === 'default') {
+      delete all[cid]
+    } else {
+      all[cid] = prefs
+    }
+    localStorage.setItem(SPACE_PREFS_KEY, JSON.stringify(all))
+  } catch { /* storage quota or private mode */ }
+}
+
 const focusFormat = ref('all')
 const includeSuperseded = ref(false)
+const defaultStyle = ref('default')
+const lastSavedReport = ref(null)
+let loadingSpacePrefs = false
+
+const applySpacePrefsFor = (cid) => {
+  loadingSpacePrefs = true
+  try {
+    const saved = cid ? readAllSpacePrefs()[cid] : null
+    focusFormat.value = saved?.focusFormat || 'all'
+    includeSuperseded.value = Boolean(saved?.includeSuperseded)
+    defaultStyle.value = saved?.defaultStyle || 'default'
+  } finally {
+    loadingSpacePrefs = false
+  }
+}
+
+watch(() => collectionStore.currentCollectionId, (cid) => {
+  applySpacePrefsFor(cid)
+  lastSavedReport.value = null
+}, { immediate: true })
+
+watch([focusFormat, includeSuperseded, defaultStyle], () => {
+  if (loadingSpacePrefs) return
+  writeSpacePrefs(collectionStore.currentCollectionId, {
+    focusFormat: focusFormat.value,
+    includeSuperseded: includeSuperseded.value,
+    defaultStyle: defaultStyle.value,
+  })
+})
+
+const collectionGuide = computed(() => (collectionStore.currentCollection?.guide || '').trim())
 
 const activeFocusFilters = computed(() => {
   const filters = {}
@@ -1158,7 +1330,9 @@ const activeFocusFilters = computed(() => {
   return Object.keys(filters).length ? filters : null
 })
 
-const hasFocusFilter = computed(() => focusFormat.value !== 'all' || includeSuperseded.value)
+const hasFocusFilter = computed(() =>
+  focusFormat.value !== 'all' || includeSuperseded.value || defaultStyle.value !== 'default',
+)
 
 const focusPillLabel = computed(() => {
   const parts = []
@@ -1166,6 +1340,7 @@ const focusPillLabel = computed(() => {
   const opt = FOCUS_FORMAT_OPTIONS.find(o => o.key === focusFormat.value)
   if (opt && opt.key !== 'all') parts.push(opt.label)
   if (includeSuperseded.value) parts.push('+ older')
+  if (defaultStyle.value !== 'default') parts.push(answerStyleLabel(defaultStyle.value))
   return parts.length ? parts.join(' · ') : 'Focus'
 })
 
@@ -1174,12 +1349,14 @@ const focusSummaryText = computed(() => {
   const opt = FOCUS_FORMAT_OPTIONS.find(o => o.key === focusFormat.value)
   if (opt && opt.key !== 'all') parts.push(opt.label)
   if (includeSuperseded.value) parts.push('including older versions')
+  if (defaultStyle.value !== 'default') parts.push(`${answerStyleLabel(defaultStyle.value)} format`)
   return parts.join(' · ')
 })
 
 const clearFocusFilters = () => {
   focusFormat.value = 'all'
   includeSuperseded.value = false
+  defaultStyle.value = 'default'
 }
 
 const tasksWithSources = computed(() =>
@@ -1199,7 +1376,25 @@ const applyTaskScope = (task) => {
   ui.notify(`Scoped Ask to ${countOf(ids.length, 'source')} from "${task.name}".`, 'info')
 }
 
-// ── Rewrite styles & per-answer provider swap ────────────────────────────
+// ── Live research steps timeline ─────────────────────────────────────────
+const liveResearchSteps = (msg) =>
+  (msg?.structuredResults || []).filter(sr => sr && sr.tool !== '_thinking')
+
+const stepResultHint = (step) => {
+  if (!step || step.pending) return ''
+  if (step.error) return 'failed'
+  const r = step.result
+  if (!r) return ''
+  if (typeof r.total_results === 'number') return countOf(r.total_results, 'passage')
+  if (Array.isArray(r.results)) return countOf(r.results.length, 'passage')
+  if (typeof r.total_pages === 'number') return countOf(r.total_pages, 'page')
+  if (typeof r.row_count === 'number') return countOf(r.row_count, 'row')
+  if (Array.isArray(r.rows)) return countOf(r.rows.length, 'row')
+  if (Array.isArray(r.tables)) return countOf(r.tables.length, 'table')
+  return ''
+}
+
+// ── Rewrite styles, in-provider model picker & provider swap ─────────────
 const ANSWER_STYLES = [
   { key: 'default', label: 'Balanced' },
   { key: 'concise', label: 'Concise' },
@@ -1211,6 +1406,41 @@ const ANSWER_STYLES = [
 const answerStyleLabel = (key) => ANSWER_STYLES.find(s => s.key === key)?.label || key
 const styleOverride = ref('')
 const providerOverride = ref('')
+const modelOverride = ref('')
+const reuseChunkIdsOverride = ref(null)
+
+const rewriteModelsByProvider = ref({})
+const rewriteModelsLoading = new Set()
+
+const loadRewriteModels = async (msg) => {
+  const pid = msg?.provider || selectedProvider.value
+  if (!pid || rewriteModelsByProvider.value[pid] || rewriteModelsLoading.has(pid)) return
+  rewriteModelsLoading.add(pid)
+  try {
+    const { data } = await http.post('/api/ai/models', {}, {
+      headers: buildProviderHeaders(pid),
+      quiet: true,
+      timeout: 15000,
+    })
+    const records = Array.isArray(data?.records)
+      ? data.records.filter(r => !r?.kinds?.length || r.kinds.includes('chat'))
+      : (data?.models || []).map(id => ({ id, label: id }))
+    rewriteModelsByProvider.value = {
+      ...rewriteModelsByProvider.value,
+      [pid]: records.slice(0, 8),
+    }
+  } catch {
+    rewriteModelsByProvider.value = { ...rewriteModelsByProvider.value, [pid]: [] }
+  } finally {
+    rewriteModelsLoading.delete(pid)
+  }
+}
+
+const rewriteModelsFor = (msg) => {
+  const pid = msg?.provider || selectedProvider.value
+  const list = rewriteModelsByProvider.value[pid] || []
+  return list.length > 1 ? list : []
+}
 
 const otherProvidersFor = (msg) => {
   const current = msg?.provider || selectedProvider.value
@@ -1219,6 +1449,11 @@ const otherProvidersFor = (msg) => {
 
 // ── Promote Ask thread to a saved Report (no model call) ─────────────────
 const promotingReport = ref(false)
+
+const openSavedReport = () => {
+  lastSavedReport.value = null
+  emit('switch-tab', 'artifacts')
+}
 
 const threadTurns = computed(() => {
   const turns = []
@@ -1273,6 +1508,7 @@ const promoteThreadToReport = async () => {
         model: lastAnswered?.aiUsage?.synthesis?.model || null,
       },
     )
+    lastSavedReport.value = { id: data?.id || '', title: data?.title || 'Report' }
     ui.notify(`Saved "${data?.title || 'Report'}" in Reports.`, 'success', { duration: 4500 })
   } catch (err) {
     ui.toastError(err, 'Could not save this chat as a report')
@@ -1980,8 +2216,14 @@ const runInlineSlashCommand = async (input) => {
 const forceFresh = ref(false)
 
 // Ask the question behind an answer again — always fresh, optionally at a
-// different depth ("Go deeper"), answer style, or provider ("Rewrite").
-const rerunAnswer = async (index, { depth: nextDepth, style: nextStyle, provider: nextProvider } = {}) => {
+// different depth ("Go deeper"), answer style, model, or provider ("Rewrite").
+const rerunAnswer = async (index, {
+  depth: nextDepth,
+  style: nextStyle,
+  provider: nextProvider,
+  model: nextModel,
+  reuseSources = false,
+} = {}) => {
   if (loading.value) return
   const msgs = messages.value
   let userIdx = -1
@@ -1989,12 +2231,17 @@ const rerunAnswer = async (index, { depth: nextDepth, style: nextStyle, provider
     if (msgs[i].role === 'user') { userIdx = i; break }
   }
   if (userIdx === -1) return
+  const priorChunkIds = reuseSources && scope.value === 'current'
+    ? [...new Set((msgs[index]?.sources || []).map(s => s?.chunk_id).filter(Boolean))].slice(0, 25)
+    : []
   // The old answer (and anything after it) stays until the new one has
   // arrived, so a failed regenerate loses nothing (C3).
   forceFresh.value = true
   depthOverride.value = nextDepth || ''
   styleOverride.value = nextStyle || ''
   providerOverride.value = nextProvider || ''
+  modelOverride.value = nextModel || ''
+  reuseChunkIdsOverride.value = priorChunkIds.length ? priorChunkIds : null
   try {
     await sendMessage({
       question: msgs[userIdx].content,
@@ -2005,6 +2252,8 @@ const rerunAnswer = async (index, { depth: nextDepth, style: nextStyle, provider
         depth: nextDepth || '',
         style: nextStyle || '',
         provider: nextProvider || '',
+        model: nextModel || '',
+        reuseSources,
       },
     })
   } finally {
@@ -2012,6 +2261,8 @@ const rerunAnswer = async (index, { depth: nextDepth, style: nextStyle, provider
     depthOverride.value = ''
     styleOverride.value = ''
     providerOverride.value = ''
+    modelOverride.value = ''
+    reuseChunkIdsOverride.value = null
   }
 }
 
@@ -2034,6 +2285,8 @@ const retryLast = async () => {
         depth: retry.rerun.depth,
         style: retry.rerun.style,
         provider: retry.rerun.provider,
+        model: retry.rerun.model,
+        reuseSources: Boolean(retry.rerun.reuseSources),
       })
     }
   }
@@ -2107,10 +2360,11 @@ const sendMessage = async (resend = null) => {
 
   const activeProvider = providerOverride.value || selectedProvider.value
   const activeDepth = depthOverride.value || (compareCmd ? 'deep' : depth.value)
-  const activeStyle = styleOverride.value || (compareCmd ? 'compare' : '')
+  const activeStyle = styleOverride.value || (compareCmd ? 'compare' : (defaultStyle.value !== 'default' ? defaultStyle.value : ''))
 
   try {
-    const providerHeaders = buildProviderHeaders(activeProvider)
+    const providerHeaders = { ...buildProviderHeaders(activeProvider) }
+    if (modelOverride.value) providerHeaders['X-AI-Model'] = modelOverride.value
     // Pass only role+content to the API (strip UI-only fields like timestamps).
     const apiMessages = history.map(m => ({ role: m.role, content: m.content }))
 
@@ -2132,6 +2386,7 @@ const sendMessage = async (resend = null) => {
     }
     if (activeFocusFilters.value) payload.filters = activeFocusFilters.value
     if (activeStyle && activeStyle !== 'default') payload.answer_style = activeStyle
+    if (reuseChunkIdsOverride.value?.length) payload.reuse_chunk_ids = reuseChunkIdsOverride.value
 
     const controller = new AbortController()
     chatStore.setController(controller)
